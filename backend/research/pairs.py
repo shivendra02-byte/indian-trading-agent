@@ -155,17 +155,33 @@ def _form(day_idx: int, dates: list[str], series: dict[str, dict[str, float]], p
 
 
 def _lots(pair: dict, px: float, py: float, risk_e: float, p: dict, unit: Callable[[str], float | None]) -> dict:
-    """Whole lots for both legs at ~1R of risk, and the hedge mismatch they leave."""
+    """Whole lots for both legs at ~1R of risk, and the hedge mismatch they leave.
+    ``lot_mix_max`` (metals, 30 Nov 2026): try 1..N lots on each leg and keep the mix closest to
+    the hedge ratio, so one lot of each no longer leaves a big mismatch; the ₹ risk of that mix is
+    recorded (``risk_rupees``) because it can differ from 1R."""
     one_r = rcfg.one_r_rupees()
     uy, ux = unit(pair["y"]), unit(pair["x"])
     if not uy or not ux:
         return {"ok": True, "note": "lot size unknown", "lots_y": None, "lots_x": None, "notional_y": one_r / risk_e}
     target_y = one_r / risk_e                                  # ₹ notional of the y leg
-    lots_y = max(1, round(target_y / (py * uy)))
-    lots_x = max(1, round(pair["b"] * lots_y * py * uy / (px * ux)))
+    mix_max = int(p.get("lot_mix_max") or 0)
+    if mix_max > 0:
+        def mismatch(ly: int, lx: int) -> float:
+            return abs(lx * px * ux / (ly * py * uy) - pair["b"]) / pair["b"] * 100
+        # Smallest mismatch; among equal mismatches (0.5% steps) the notional nearest 1R.
+        mixes = [(ly, lx) for ly in range(1, mix_max + 1) for lx in range(1, mix_max + 1)]
+        # Keep the y leg within 2R of risk when any mix allows it (1 lot each always stays possible).
+        mixes = [m for m in mixes if m[0] * py * uy <= 2 * target_y] or [(1, lx) for lx in range(1, mix_max + 1)]
+        lots_y, lots_x = min(mixes,
+                             key=lambda m: (round(mismatch(*m) * 2), abs(math.log(m[0] * py * uy / target_y))))
+    else:
+        lots_y = max(1, round(target_y / (py * uy)))
+        lots_x = max(1, round(pair["b"] * lots_y * py * uy / (px * ux)))
     hedge = lots_x * px * ux / (lots_y * py * uy)
     imbalance = abs(hedge - pair["b"]) / pair["b"] * 100
-    out = {"lots_y": lots_y, "lots_x": lots_x, "notional_y": lots_y * py * uy, "imbalance_pct": round(imbalance, 1),
+    notional_y = lots_y * py * uy
+    out = {"lots_y": lots_y, "lots_x": lots_x, "notional_y": notional_y, "imbalance_pct": round(imbalance, 1),
+           "risk_rupees": round(notional_y * risk_e, 0), "risk_vs_1r": round(notional_y * risk_e / one_r, 2),
            "ok": imbalance <= float(p.get("max_lot_imbalance_pct", 15))}
     if not out["ok"]:
         out["note"] = f"whole lots leave a {imbalance:.0f}% hedge mismatch"
@@ -179,11 +195,12 @@ def simulate(series: dict[str, dict[str, float]], p: dict, start: str | None = N
              cost_kind: str = "stock_futures") -> tuple[list[dict], dict]:
     dates = sorted({d for c in series.values() for d in c})
     entry_q, exit_q, stop_q = float(p["entry_q"]), float(p["exit_q"]), float(p["stop_q"])
+    max_entry_q = float(p.get("max_entry_q") or stop_q)      # 30 Nov 2026: no fill this close to the stop
     max_hold = int(p.get("max_hold_days", 30))
     cost = rcfg.cost_bps(cost_kind) / 1e4
     trades: list[dict] = []
     funnel = {"formations": 0, "pairs_tested": 0, "pairs_passed": 0, "pairs_chosen": 0, "signals": 0,
-              "skipped_lots": 0, "skipped_beyond_stop": 0}
+              "skipped_lots": 0, "skipped_beyond_stop": 0, "skipped_beyond_max_entry": 0}
     formations: list[dict] = []
     active: list[dict] = []
     open_pos: dict[tuple[str, str], dict] = {}
@@ -206,6 +223,9 @@ def simulate(series: dict[str, dict[str, float]], p: dict, start: str | None = N
                 side = -1 if info["q_signal"] > 0 else 1          # +1 = long the spread
                 if abs(q) >= stop_q or (q > 0) != (info["q_signal"] > 0):
                     funnel["skipped_beyond_stop"] += 1
+                    continue
+                if abs(q) > max_entry_q:
+                    funnel["skipped_beyond_max_entry"] += 1
                     continue
                 risk_e = (stop_q - abs(q)) * pair["iqr"]
                 lots = _lots(pair, px, py, risk_e, p, unit)
@@ -296,6 +316,7 @@ def _close(pos: dict, d: str, e: float, q: float, px: float, py: float, reason: 
                   "cointegrated": pair.get("cointegrated", True), "q_entry": round(pos["q0"], 2),
                   "days": pos["days"], "mfe_r": round(pos["best"], 2), "mae_r": round(pos["worst"], 2),
                   "cost_r": round(cost_r, 3), "imbalance_pct": lots.get("imbalance_pct"),
+                  "risk_rupees": lots.get("risk_rupees"), "risk_vs_1r": lots.get("risk_vs_1r"),
                   "note": "entry/exit 'price' columns show the q-score"},
     }
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bot, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { getJournal, getJournalUsage, getLearningReport, markJournalAction, runAiPanel, trackJournal } from "@/lib/api";
+import { getJournal, getJournalUsage, getLearningReport, getOptionSpreads, markJournalAction, runAiPanel, trackJournal } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -200,6 +200,104 @@ type Usage = {
 const BOOK_LABEL: Record<string, string> = { futures: "futures", mcx: "MCX", cash: "cash", option_spreads: "spreads" };
 
 const DECISIONS = ["", "shortlisted", "approved", "rejected_panel", "not_selected", "below_score", "soft_rejected"];
+
+// Option spreads live in their own table (option_spreads); shown here read-only (30 Nov 2026).
+type SpreadRow = {
+  id: number;
+  symbol: string;
+  strategy: string;
+  signal_date: string;
+  expiry: string;
+  credit: number | null;
+  width: number | null;
+  lots: number | null;
+  legs: { type?: string; strike?: number; side?: string }[] | null;
+  decision: string;
+  panel_decision: string | null;
+  alert: string | null;
+  status: string;
+  last_value: number | null;
+  exit_date: string | null;
+  exit_value: number | null;
+  exit_reason: string | null;
+  pnl_r: number | null;
+  pnl_inr: number | null;
+};
+
+function spreadReview(s: SpreadRow): string {
+  if (s.decision === "approved") return "AI approved";
+  if (s.alert === "sent") return "rules only (alerted)";
+  if (s.decision === "rejected_panel") return "AI rejected";
+  if (s.panel_decision === "not_sent") return "not reviewed";
+  if (!s.panel_decision) return "waiting for review";
+  return s.panel_decision;
+}
+
+function OptionSpreadsSection() {
+  const [rows, setRows] = useState<SpreadRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getOptionSpreads()
+      .then((res) => {
+        const r = res as { open: SpreadRow[]; closed: SpreadRow[] };
+        setRows([...r.open, ...r.closed.slice(0, 30)]);
+      })
+      .catch((e) => setError(errorMessage(e, "Could not load option spreads")));
+  }, []);
+
+  return (
+    <div className="space-y-2">
+      <h2 className="font-semibold">Option spreads</h2>
+      <p className="text-xs text-muted-foreground">
+        Kept in their own book (open, then the last 30 closed). Only AI-approved or alerted spreads count on
+        Today&apos;s P&amp;L and block a new spread on the same index; details on the Option Spreads page.
+      </p>
+      {error ? (
+        <p className="text-xs text-red-600">{error}</p>
+      ) : rows === null ? (
+        <Loader2 className="h-4 w-4 animate-spin" />
+      ) : (
+        <div className="overflow-x-auto rounded-md border">
+          <table className="w-full text-xs">
+            <thead className="bg-muted/50 text-left">
+              <tr>
+                {["Date", "Index", "Spread", "Legs", "Expiry", "Credit / width", "Lots", "Review", "Status", "Value now / exit", "R", "₹"].map((h) => (
+                  <th key={h} className="px-2 py-1.5 font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((s) => (
+                <tr key={s.id} className="border-t">
+                  <td className="px-2 py-1">{s.signal_date}</td>
+                  <td className="px-2 py-1 font-medium">{s.symbol}</td>
+                  <td className="px-2 py-1">{s.strategy.replace(/_/g, " ")}</td>
+                  <td className="px-2 py-1 whitespace-nowrap">
+                    {(s.legs ?? []).map((l) => `${l.side === "short" || l.side === "sell" ? "S" : "B"} ${l.strike ?? ""}${l.type ?? ""}`).join(" · ") || "—"}
+                  </td>
+                  <td className="px-2 py-1">{s.expiry}</td>
+                  <td className="px-2 py-1">{s.credit ?? "—"} / {s.width ?? "—"}</td>
+                  <td className="px-2 py-1">{s.lots ?? "—"}</td>
+                  <td className="px-2 py-1">
+                    <Badge variant={s.decision === "approved" ? "default" : "outline"}>{spreadReview(s)}</Badge>
+                  </td>
+                  <td className="px-2 py-1">{s.status}{s.exit_reason ? ` (${s.exit_reason.replace(/_/g, " ")})` : ""}</td>
+                  <td className="px-2 py-1">{s.status === "closed" ? `${s.exit_value ?? "—"} on ${s.exit_date ?? "—"}` : s.last_value ?? "—"}</td>
+                  <td className={`px-2 py-1 ${s.pnl_r !== null && s.pnl_r < 0 ? "text-red-600" : "text-green-600"}`}>{s.pnl_r ?? "—"}</td>
+                  <td className="px-2 py-1">{s.pnl_inr?.toLocaleString("en-IN") ?? "—"}</td>
+                </tr>
+              ))}
+              {rows.length === 0 && (
+                <tr><td colSpan={12} className="px-2 py-4 text-center text-muted-foreground">No option spreads yet.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function JournalPage() {
   const [report, setReport] = useState<Report | null>(null);
@@ -411,6 +509,8 @@ export default function JournalPage() {
               ₹ figures use notional sizing (₹10,000 risk, max ₹2.5L per stock) and delivery charges, for every record — shadow trades included.
             </p>
           </div>
+
+          <OptionSpreadsSection />
         </>
       ) : null}
     </div>

@@ -170,6 +170,43 @@ class PairsTests(unittest.TestCase):
         self.assertIn("cointegrated", trades[0]["extra"])
 
 
+    def test_max_entry_q_skips_fills_near_the_stop(self):
+        """30 Nov 2026: a fill at |q| above max_entry_q is skipped (counted in the funnel)."""
+        from backend.research.pairs import simulate
+        p = {**rcfg.strategy("pairs_stocks"), "formation_days": 400}
+        _, loose = simulate(self._series(), {**p, "max_entry_q": None}, "2023-01-01", None, unit=lambda s: 100.0)
+        trades, tight = simulate(self._series(), {**p, "max_entry_q": 1.6}, "2023-01-01", None, unit=lambda s: 100.0)
+        self.assertEqual(loose["funnel"]["skipped_beyond_max_entry"], 0)
+        self.assertGreater(tight["funnel"]["skipped_beyond_max_entry"], 0)
+        self.assertTrue(all(abs(t["extra"]["q_entry"]) <= 1.6 for t in trades))
+
+    def test_metals_lot_mix_matches_the_hedge_ratio(self):
+        from backend.research.pairs import _lots
+        pair = {"y": "SILVERM", "x": "GOLDM", "b": 0.5}
+        # 1R (₹10,000) ≈ one lot of the y leg: rounding gives 1 lot each, a 100% mismatch.
+        one_each = _lots(pair, 100.0, 100.0, 10.0, {"max_lot_imbalance_pct": 25}, lambda s: 10.0)
+        mixed = _lots(pair, 100.0, 100.0, 10.0, {"max_lot_imbalance_pct": 25, "lot_mix_max": 4}, lambda s: 10.0)
+        self.assertFalse(one_each["ok"])
+        self.assertEqual((mixed["imbalance_pct"], mixed["lots_y"], mixed["lots_x"]), (0.0, 2, 1))
+        self.assertTrue(mixed["ok"])
+        self.assertEqual((mixed["risk_rupees"], mixed["risk_vs_1r"]), (20_000, 2.0))   # real risk recorded
+
+
+class HourlyCapTests(unittest.TestCase):
+    def test_book_cap_drops_trades_beyond_n_open(self):
+        from backend.research.intraday import apply_position_cap
+        t = lambda sym, a, b: {"symbol": sym, "entry_ts": a, "exit_ts": b, "status": "closed" if b else "open"}  # noqa: E731
+        trades = [t("A", "2026-11-27T10:15", "2026-11-27T14:15"), t("B", "2026-11-27T11:15", None),
+                  t("C", "2026-11-27T12:15", "2026-11-28T10:15"), t("D", "2026-11-27T15:15", None)]
+        kept, dropped = apply_position_cap(trades, 2)
+        self.assertEqual(([k["symbol"] for k in kept], dropped), (["A", "B", "D"], 1))     # C: A and B open
+        held = [t("GOLDM", "2026-11-27T09:00", None)]                                     # the other exchange's run
+        kept, dropped = apply_position_cap(trades, 2, held)
+        self.assertEqual([k["symbol"] for k in kept], ["A", "D"])                         # B, C: GOLDM + A open
+        self.assertEqual(apply_position_cap(trades, None), (trades, 0))
+        self.assertEqual(rcfg.strategy("htf_pullback")["max_open_positions"], 4)
+
+
 class CashMomentumTests(unittest.TestCase):
     def setUp(self):
         rcfg.set_override(None)

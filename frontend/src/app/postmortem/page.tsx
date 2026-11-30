@@ -37,7 +37,7 @@ type Summary = {
   week_end: string;
   min_sample: number;
   closed: number;
-  books: Record<"paper" | "shadow" | "taken" | "all", Stats>;
+  books: Record<"paper" | "shadow" | "taken" | "all", Stats> & { shadow_strategies?: Stats };
   previous_4_weeks: { paper: Stats; all: Stats };
   by_setup: Record<string, Stats>;
   by_setup_all: Record<string, Stats>;
@@ -68,7 +68,7 @@ type Summary = {
   };
   open_at_week_end: { symbol: string; segment: string; setup: string; direction: string; mfe_r: number | null }[];
   backtest_expectation: Record<string, Expectation>;
-  adherence: { shortlisted_week: number; max_open_at_once: number; issues: string[] };
+  adherence: { approved_week?: number; shortlisted_week?: number; max_open_at_once: number; issues: string[] };
 };
 type Trade = {
   id: number;
@@ -101,6 +101,7 @@ type Postmortem = {
 const BOOK_LABEL: Record<string, string> = {
   paper: "Shortlisted (paper book)",
   shadow: "Shadow (tracked, not picked)",
+  shadow_strategies: "Shadow strategies (on trial, never alerted)",
   taken: "Marked as taken by you",
   all: "All closed records",
 };
@@ -380,7 +381,11 @@ export default function PostmortemPage() {
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-sm">Rules followed?</CardTitle></CardHeader>
             <CardContent className="space-y-1 text-xs">
-              <p>{s.adherence.shortlisted_week} shortlisted this week · at most {s.adherence.max_open_at_once} paper positions open at once.</p>
+              <p>
+                {s.adherence.approved_week !== undefined
+                  ? `${s.adherence.approved_week} AI-approved this week · at most ${s.adherence.max_open_at_once} approved positions open at once (shadow strategies not counted).`
+                  : `${s.adherence.shortlisted_week} shortlisted this week · at most ${s.adherence.max_open_at_once} paper positions open at once.`}
+              </p>
               {s.adherence.issues.length === 0 ? (
                 <p className="text-emerald-600">No limit was broken.</p>
               ) : (

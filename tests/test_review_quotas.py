@@ -40,11 +40,11 @@ class QuotaTests(IsolatedStateTestCase, unittest.TestCase):
     def test_config_values(self):
         from backend.decision.config import get_config
         g = get_config().global_
-        self.assertEqual(g.ai_panel.reviews_per_day, {"futures": 3, "mcx": 2, "cash": 2, "option_spreads": 1})
+        self.assertEqual(g.ai_panel.reviews_per_day, {"futures": 3, "mcx": 2, "cash": 2, "option_spreads": 2})
         self.assertEqual(g.ai_panel.top_per_scan_books, {"mcx": 2})
         self.assertEqual((g.ai_panel.reserved_after["futures"].after, g.ai_panel.reserved_after["futures"].reviews),
                          ("13:15", 1))
-        self.assertEqual(g.limits.max_ai_evaluations_day, 8)
+        self.assertEqual(g.limits.max_ai_evaluations_day, 9)
         self.assertEqual(sorted(g.shadow_strategies),
                          ["cash_reversal", "cup_handle", "momentum", "nifty_options", "orb", "reversal",
                           "trend_pullback", "vcp", "wolfe"])

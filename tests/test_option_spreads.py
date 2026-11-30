@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from datetime import date
 from unittest import mock
@@ -250,6 +251,26 @@ class BookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(closed["exit_reason"], "take_profit")
         from backend.journal.panel import evaluations_today
         self.assertEqual(evaluations_today(date.fromisoformat(closed["panel"]["evaluated_at"][:10])), 1)
+
+    def test_unreviewed_spread_does_not_block_the_index(self):
+        """30 Nov 2026: a tracked spread that was never reviewed or alerted no longer blocks."""
+        with mock.patch.dict(os.environ, {"TRADINGAGENTS_AI_PANEL": "off"}):
+            first = spreads.run_eod(date(2025, 11, 19))
+            self.assertEqual(first["new"], ["NIFTY"])
+            again = spreads.run_eod(date(2025, 11, 19))
+            self.assertEqual(again["results"]["NIFTY"], "spread already open")     # waiting for review
+            sp = spreads.spreads("open")[0]
+            spreads._update(sp["id"], "not_sent", {"skipped": "lower credit/width"}, None, "off")
+            third = spreads.run_eod(date(2025, 11, 19))
+        self.assertNotEqual(third["results"]["NIFTY"], "spread already open")
+        self.assertFalse(spreads.blocks_index(spreads.spreads("open")[0]))
+
+    def test_alerted_spreads(self):
+        self.assertTrue(spreads.was_alerted({"decision": "approved", "alert": None}))
+        self.assertTrue(spreads.was_alerted({"decision": "shortlisted", "alert": "sent"}))   # rules-only alert
+        self.assertFalse(spreads.was_alerted({"decision": "shortlisted", "alert": "off"}))
+        self.assertTrue(spreads.blocks_index({"decision": "shortlisted", "panel_decision": None}))
+        self.assertFalse(spreads.blocks_index({"decision": "rejected_panel", "panel_decision": "reject"}))
 
     def test_run_now_on_a_holiday_uses_the_latest_stored_files(self):
         """Asked 24 Nov 2026: "Run now" said "no option file for today" on a holiday."""

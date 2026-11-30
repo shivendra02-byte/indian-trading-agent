@@ -209,7 +209,15 @@ def _closed_between(first: date, last: date) -> list[dict]:
     return rows
 
 
+def _is_shadow_strategy(rec: dict) -> bool:
+    """Setups in ``global.shadow_strategies`` (ORB, NIFTY options, reversal, VCP …): tracked,
+    never reviewed or alerted, so never part of the paper book (30 Nov 2026)."""
+    return get_config().global_.is_shadow(rec["segment"], rec.get("setup"))
+
+
 def _book(rec: dict) -> str:
+    if _is_shadow_strategy(rec):
+        return "shadow_strategy"
     return "paper" if rec["decision"] in PAPER_DECISIONS else "shadow"
 
 
@@ -253,20 +261,23 @@ def _backtest_expectation(segments: set[str]) -> dict:
 
 
 def _adherence(start: date, end: date) -> dict:
-    """Trade limits, open positions and the daily loss stop for the paper book."""
+    """Trade limits, open positions and the daily loss stop, counted like ``panel.limit_block``:
+    only AI-approved trades of live (non-shadow) setups. Shortlisted trades that were never
+    approved and shadow strategies can't break a limit, so they aren't counted (30 Nov 2026)."""
     g = get_config().global_
-    paper = list_records("decision IN ('shortlisted', 'approved') AND signal_date BETWEEN ? AND ?",
-                         (start.isoformat(), end.isoformat()), limit=100_000)
-    per_day = Counter(r["signal_date"] for r in paper)
+    rows = list_records("decision = 'approved' AND signal_date BETWEEN ? AND ?",
+                        (start.isoformat(), end.isoformat()), limit=100_000)
+    approved = [r for r in rows if not g.is_shadow(r["segment"], r.get("setup"))]
+    per_day = Counter(r["signal_date"] for r in approved)
     issues = []
     for day, n in sorted(per_day.items()):
         if n > g.limits.max_new_trades_day:
-            issues.append(f"{day}: {n} shortlisted trades (limit {g.limits.max_new_trades_day} a day)")
-    if len(paper) > g.limits.max_new_trades_week:
-        issues.append(f"{len(paper)} shortlisted trades this week (limit {g.limits.max_new_trades_week})")
-    # Most positions open at once (filled paper trades, by fill/exit time).
+            issues.append(f"{day}: {n} approved trades (limit {g.limits.max_new_trades_day} a day)")
+    if len(approved) > g.limits.max_new_trades_week:
+        issues.append(f"{len(approved)} approved trades this week (limit {g.limits.max_new_trades_week})")
+    # Most positions open at once (filled approved trades, by fill/exit time).
     points = []
-    for r in paper:
+    for r in approved:
         if r.get("fill_ts"):
             points.append((r["fill_ts"], 1))
             points.append((r.get("exit_ts") or "9999", -1))
@@ -275,16 +286,16 @@ def _adherence(start: date, end: date) -> dict:
         cur += step
         peak = max(peak, cur)
     if peak > g.risk.max_open_positions:
-        issues.append(f"{peak} paper positions open at once (limit {g.risk.max_open_positions})")
+        issues.append(f"{peak} approved positions open at once (limit {g.risk.max_open_positions})")
     daily_loss_limit = g.capital * g.drawdown.daily_loss_pct / 100
     loss_by_day = defaultdict(float)
-    for r in paper:
+    for r in approved:
         if r.get("track_status") == "closed" and r.get("pnl_rupees") is not None:
             loss_by_day[(r.get("exit_ts") or "")[:10]] += r["pnl_rupees"]
     for day, pnl in sorted(loss_by_day.items()):
         if pnl <= -daily_loss_limit:
             issues.append(f"{day}: realised ₹{pnl:,.0f} (daily stop ₹{-daily_loss_limit:,.0f})")
-    return {"shortlisted_per_day": dict(sorted(per_day.items())), "shortlisted_week": len(paper),
+    return {"approved_per_day": dict(sorted(per_day.items())), "approved_week": len(approved),
             "max_open_at_once": peak, "issues": issues}
 
 
@@ -343,10 +354,12 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
     trades = [_trade_row(r, tagger(r)) for r in closed]
     paper = [r for r in closed if _book(r) == "paper"]
     shadow = [r for r in closed if _book(r) == "shadow"]
+    shadow_strats = [r for r in closed if _book(r) == "shadow_strategy"]
     taken = [r for r in closed if r.get("user_action") == "taken"]
     prev = _closed_between(start - timedelta(days=28), start - timedelta(days=1))
     prev_paper = [r for r in prev if _book(r) == "paper"]
-    open_now = list_records("track_status = 'open' AND decision IN ('shortlisted', 'approved')", (), limit=1000)
+    open_now = [r for r in list_records("track_status = 'open' AND decision IN ('shortlisted', 'approved')", (), limit=1000)
+                if not _is_shadow_strategy(r)]
     tag_counts = Counter(t for row in trades for t in row["tags"])
     paper_tags = Counter(t for row in trades if row["book"] == "paper" for t in row["tags"])
 
@@ -354,7 +367,9 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
         "week_start": start.isoformat(), "week_end": end.isoformat(),
         "rule_version": get_config().rule_version, "min_sample": MIN_SAMPLE,
         "closed": len(closed),
-        "books": {"paper": stats(paper), "shadow": stats(shadow), "taken": stats(taken), "all": stats(closed)},
+        "books": {"paper": stats(paper), "shadow": stats(shadow), "shadow_strategies": stats(shadow_strats),
+                  "taken": stats(taken), "all": stats(closed)},
+        "shadow_strategies_by_setup": _grouped(shadow_strats, _setup_key),
         "previous_4_weeks": {"paper": stats(prev_paper), "all": stats(prev),
                              "paper_by_setup": _grouped(prev_paper, _setup_key)},
         "by_setup": _grouped(paper or closed, _setup_key),
@@ -403,7 +418,9 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
     return (
         "You are reviewing one week of an Indian F&O/cash swing paper-trading journal for its owner, who executes "
         "trades manually. Results are in R (1R = the planned risk). 'paper' = trades the system shortlisted; "
-        "'shadow' = candidates it tracked but did not pick; 'taken' = trades the owner marked as actually taken. "
+        "'shadow' = candidates it tracked but did not pick; 'shadow_strategies' = setups still on trial "
+        "(never AI-reviewed or alerted, outside every limit; judge them only as candidates to promote); "
+        "'adherence' counts AI-approved trades only, the same as the live limits; 'taken' = trades the owner marked as actually taken. "
         "'your_execution' compares the owner's own fills and exits with the rules' version of the same trades "
         "(deviation_r > 0 = the owner did better than the rules); skip_notes are the owner's reasons for skipping. "
         "'ideas' are trade ideas the owner logged from other sources (posts, chats) with their record by source "

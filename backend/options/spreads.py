@@ -665,6 +665,19 @@ def build_alert(sp: dict, panel: dict | None, kind: str) -> str:
     return "\n".join(lines)
 
 
+def was_alerted(sp: dict) -> bool:
+    """A spread you were told about: AI-approved, or a Telegram alert went out (rules only after
+    an AI error or a used-up review budget). Shown on Today's P&L and followed on Telegram."""
+    return sp.get("decision") == "approved" or sp.get("alert") == "sent"
+
+
+def blocks_index(sp: dict) -> bool:
+    """An open spread that stops a new one on the same index (30 Nov 2026): one you were alerted
+    on, or one still waiting for its review. A spread that was tracked but never reviewed or
+    alerted (``not_sent``: lower score in the run, shadow) no longer blocks."""
+    return was_alerted(sp) or (sp.get("decision") == "shortlisted" and not sp.get("panel_decision"))
+
+
 def _send(text: str) -> str:
     try:
         from backend.notifications.telegram import send_message
@@ -728,7 +741,7 @@ def run_eod(day: date | None = None, llm_call: Callable[[str], tuple[str, str]] 
                 conn.execute("UPDATE option_spreads SET status='closed', last_value=?, exit_date=?, exit_value=?, "
                              "exit_reason=?, pnl_points=?, pnl_r=?, pnl_inr=? WHERE id=?",
                              (val, iso, round(val, 2), reason, p["pnl_points"], p["pnl_r"], p["pnl_inr"], sp["id"]))
-                if sp["decision"] == "approved":
+                if was_alerted(sp):
                     _send(f"🔚 {sp['symbol']} {sp['strategy'].replace('_', ' ')} — close ({reason.replace('_', ' ')}) "
                           f"at {val:.1f} pts · {p['pnl_r']:+.2f}R · ₹{p['pnl_inr']:,.0f} (paper)")
                 closed.append(sp["symbol"])
@@ -739,14 +752,14 @@ def run_eod(day: date | None = None, llm_call: Callable[[str], tuple[str, str]] 
                 "note": "intraday mode: new spreads come from the 15-minute scan; this run only followed "
                         "spreads no 1H check reached today"}
     open_now = spreads("open")
-    held = {s["symbol"] for s in open_now if s["decision"] in ("approved", "shortlisted")}
+    held = {s["symbol"] for s in open_now if blocks_index(s)}
     cache: dict = {}
     results, new = {}, []
     for symbol in cfg["symbols"]:
         if symbol in held:
             results[symbol] = "spread already open"
             continue
-        if len([s for s in open_now if s["decision"] == "approved"]) >= cfg["max_open"]:
+        if len([s for s in open_now if was_alerted(s)]) >= cfg["max_open"]:
             results[symbol] = f"{cfg['max_open']} spreads already open"
             continue
         exps = store.expiries(symbol, iso)
@@ -1005,7 +1018,7 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
         return {"status": "skipped", "reason": "NSE is closed — the spread scan runs after each 15-minute bar "
                                                "in market hours", "alignment": alignment(now)["symbols"]}
     open_now = spreads("open")
-    held = {s["symbol"] for s in open_now if s["decision"] in ("approved", "shortlisted")}
+    held = {s["symbol"] for s in open_now if blocks_index(s)}
     cache, bars = {}, {}
     results, new, signals = {}, [], {}
     for symbol in cfg["symbols"]:
@@ -1022,7 +1035,7 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
         if not ev["signal"]:
             results[symbol] = ev.get("reason") or "no signal"
             continue
-        if len([s for s in open_now if s["decision"] == "approved"]) >= cfg["max_open"]:
+        if len([s for s in open_now if was_alerted(s)]) >= cfg["max_open"]:
             results[symbol] = f"{cfg['max_open']} spreads already open"
             continue
         sig = ev["signal"]
@@ -1187,7 +1200,7 @@ def follow_intraday(now: datetime | None = None, client=None) -> dict:
                              "exit_reason=?, pnl_points=?, pnl_r=?, pnl_inr=?, last_check_at=? WHERE id=?",
                              (round(val, 2), iso, round(val, 2), reason, p["pnl_points"], p["pnl_r"], p["pnl_inr"],
                               now.isoformat(timespec="seconds"), sp["id"]))
-                if sp["decision"] == "approved":
+                if was_alerted(sp):
                     extra = (f" (index 1H close {closes[src]:.0f})" if reason == "invalidated" and closes[src] else "")
                     _send(f"🔚 {sp['symbol']} {NAMES[sp['strategy']]} — close ({reason.replace('_', ' ')}{extra}) "
                           f"at {val:.1f} pts · {p['pnl_r']:+.2f}R · ₹{p['pnl_inr']:,.0f} (paper, 1H close {now:%H:%M})")

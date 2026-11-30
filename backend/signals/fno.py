@@ -15,7 +15,7 @@ the futures-specific hard filters:
 
 Entries: limit at the signal close, valid for the next 2 hourly bars.
 Exits: target, stop, or the managed stop from the instrument config (breakeven at 1R, then a
-2 ATR trailing stop); no time stop (agreed 23 Nov 2026). Never held past the session before expiry.
+1.5 ATR trailing stop since 30 Nov 2026, was 2 ATR); no time stop (agreed 23 Nov 2026). Never held past the session before expiry.
 """
 
 from __future__ import annotations

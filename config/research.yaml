@@ -92,6 +92,7 @@ strategies:
     trail_start_r: 1.0
     trail_atr: 2.0
     max_hold_bars: 70              # time exit (1H bars: ~10 NSE sessions, ~5 MCX sessions)
+    max_open_positions: 4          # 30 Nov 2026: whole book (NSE + MCX), research post-mortem
     long_enabled: true
     short_enabled: true
 
@@ -114,6 +115,7 @@ strategies:
     trail_start_r: 1.0
     trail_atr: 2.0                 # × 4H ATR behind the best 1H close
     max_hold_bars: 120
+    max_open_positions: 4          # 30 Nov 2026: whole book (NSE + MCX), research post-mortem
     long_enabled: true
     short_enabled: true
 
@@ -130,6 +132,7 @@ strategies:
     min_half_life: 2
     max_half_life: 40
     entry_q: 1.5                   # |q| to enter (q = (spread - median) / IQR)
+    max_entry_q: 2.5               # 30 Nov 2026: skip a fill already this far out (too close to the stop)
     exit_q: 0.25
     stop_q: 3.5                    # defines 1R and stops the trade
     max_hold_days: 30
@@ -146,10 +149,12 @@ strategies:
     min_half_life: 2
     max_half_life: 120
     entry_q: 1.5
+    max_entry_q: 2.5
     exit_q: 0.25
     stop_q: 3.5
     max_hold_days: 60
     max_lot_imbalance_pct: 25
+    lot_mix_max: 4                 # 30 Nov 2026: try 1–4 lots each leg, keep the mix closest to the hedge ratio
 
   # Clenow "Stocks on the Move" (quoted by Berzal & García): weekly rank by 90-day exponential
   # regression slope × R², volatility-sized, index filter.

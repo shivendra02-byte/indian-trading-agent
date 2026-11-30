@@ -345,6 +345,35 @@ def run_symbol(key: str, symbol: str, p: dict, start: str | None = None, end: st
     return trades, state
 
 
+def _t_entry(t: dict) -> str:
+    return t.get("entry_ts") or t.get("entry_date") or ""
+
+
+def _t_exit(t: dict) -> str:
+    return (t.get("exit_ts") or t.get("exit_date") or "9999") if t.get("status") == "closed" else "9999"
+
+
+def apply_position_cap(trades: list[dict], cap: int | None, held: list[dict] | None = None) -> tuple[list[dict], int]:
+    """Book-wide cap on positions open at once (30 Nov 2026, from the research post-mortem).
+    Trades are taken in entry order; one is dropped when ``cap`` kept trades (plus ``held``:
+    open trades of the other exchange's run, already in the journal) are open at its entry.
+    Each symbol is simulated on its own first, so a dropped trade doesn't free that symbol for a
+    later signal it skipped while 'in' the dropped trade (a small approximation)."""
+    if not cap or cap <= 0:
+        return trades, 0
+    kept: list[dict] = list(held or [])
+    out, dropped = [], 0
+    for t in sorted(trades, key=_t_entry):
+        at = _t_entry(t)
+        busy = sum(1 for k in kept if _t_entry(k) <= at < _t_exit(k))
+        if busy >= cap:
+            dropped += 1
+            continue
+        kept.append(t)
+        out.append(t)
+    return out, dropped
+
+
 def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     from backend.research import journal
     p = rcfg.strategy(key)
@@ -357,8 +386,11 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
         t, st = run_symbol(key, sym, p, start=warm)
         trades += t
         states[sym] = st
+    mine = set(symbols)
+    held = [t for t in journal.list_trades(key, status="open") if t["symbol"] not in mine]
+    trades, capped = apply_position_cap(trades, p.get("max_open_positions"), held)
     synced = journal.sync(key, trades, rcfg.live_start(), symbols=symbols)
-    return {"status": "ok", **synced, "symbols": len(symbols), "states": states}
+    return {"status": "ok", **synced, "symbols": len(symbols), "states": states, "capped": capped}
 
 
 def status(key: str) -> dict:
@@ -380,7 +412,8 @@ def backtest(key: str, params: dict, progress=None) -> dict:
         trades += t
         if progress:
             progress(f"{sym} ({n}/{len(symbols)})")
-    return {"trades": trades, "settings": p}
+    trades, capped = apply_position_cap(trades, p.get("max_open_positions"))
+    return {"trades": trades, "settings": p, "capped_by_max_open_positions": capped}
 
 
 LIMITS = [
@@ -390,6 +423,8 @@ LIMITS = [
     "section started; older backtests only reach as far as the current contract's stored hourly bars.",
     "Hourly history: NSE about 12 months after the Rule Backtest history download; MCX only a few months.",
     "Fills at the next 1H open; stop/target on 1H highs and lows (stop first when both are touched).",
+    "max_open_positions caps the book after each symbol is simulated on its own; a dropped trade does not "
+    "free its symbol for a signal it skipped while in that trade.",
 ]
 
 

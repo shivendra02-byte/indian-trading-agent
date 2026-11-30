@@ -1,3 +1,5 @@
+# 30 Nov 2026: NSE + MCX futures adopted 1.5 ATR live, so this set now differs from live only in the
+# cash swing / cup & handle / reversal / VCP / NIFTY options books.
 # Experiment (asked 26 Nov 2026): the live rules with the trailing stop at 1.5 ATR behind the best close
 # instead of 2.0 ATR, in every book that trails (stock/index futures, MCX, cash swing, cup & handle,
 # reversal, VCP, NIFTY options, Wolfe). Breakeven at 1R and the trail start at 1R are unchanged.
