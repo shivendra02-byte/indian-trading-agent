@@ -765,7 +765,8 @@ def _run_daily_pattern(segment: str, settings: dict, find: Callable[..., list[di
                 continue
             d = date.fromisoformat(iso)
             window = _next_days(d, settings["hold_days"])
-            if _market_blocked(window[0], window[min(settings["event_block_days"], len(window)) - 1], blocked_cache):
+            if settings.get("event_block", True) and _market_blocked(
+                    window[0], window[min(settings["event_block_days"], len(window)) - 1], blocked_cache):
                 drop("dropped_event_window")
                 continue
             k = bisect.bisect_right(nifty_index, iso)

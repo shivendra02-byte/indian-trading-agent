@@ -413,6 +413,39 @@ class CashScanTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(recs[0]["setup"], "vcp")
         self.assertNotIn(recs[0].get("panel_decision"), ("approve", "reject"))
 
+    def test_rbi_in_the_window_is_named_not_blocking(self):
+        # 30 Nov 2026: event_block false for VCP and cash reversal — RBI 4 Dec falls in the first 5 days
+        # of a 27 Nov signal; the scan runs and names it instead of blocking.
+        from unittest import mock
+        from backend.marketdata import ensure_marketdata_tables
+        from backend.marketdata.candles import save_candles
+        from backend.signals import events, reversal
+        from tests.test_two_stage_and_cup import _days, flat_nifty
+        self.assertFalse(vcp.settings()["event_block"])
+        self.assertFalse(reversal.cash_settings()["event_block"])
+        ensure_marketdata_tables()
+        with self.db.get_db() as conn:
+            conn.executemany("INSERT INTO instruments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                (256265, "NSE", "INDICES", "NIFTY 50", "NIFTY 50", "EQ", None, 0, 0, 0, "2026-11-27"),
+                (501, "NSE", "NSE", "VCPCO", "VCPCO", "EQ", None, 0, 1, 0.05, "2026-11-27"),
+                (601, "NFO", "NFO-FUT", "VCPCO26DECFUT", "VCPCO", "FUT", "2099-12-31", 0, 250, 0.05, "2026-11-27")])
+        raw = vcp_bars()
+        days = _days(date(2026, 11, 27), len(raw))
+        bars = [{**b, "ts": f"{d.isoformat()}T00:00:00", "volume": b["volume"] * 10_000} for b, d in zip(raw, days)]
+        save_candles(501, "day", [{**b, "date": b["ts"]} for b in bars])
+        save_candles(256265, "day", [{**b, "date": b["ts"]} for b in flat_nifty(bars)])
+        out = vcp.run_scan(now=datetime(2026, 11, 27, 16, 0), results_fetch=lambda s: None)
+        self.assertEqual(out["status"], "ok", out)
+        from backend.journal.store import list_records
+        recs = list_records("segment = ?", ("vcp",))
+        self.assertEqual(len(recs), 1)
+        self.assertIn("RBI policy 2026-12-04", (recs[0].get("extra") or {}).get("event_note", ""))
+        real = vcp.settings
+        with mock.patch.object(vcp, "settings", lambda: {**real(), "event_block": True}):
+            blocked = vcp.run_scan(now=datetime(2026, 11, 27, 16, 5), results_fetch=lambda s: None, force=True)
+        self.assertEqual(blocked["status"], "blocked", blocked)
+        self.assertIn("RBI policy", blocked["reason"])
+
     def test_vcp_backtest_runner(self):
         from backend.backtest import engine
         from backend.marketdata import ensure_marketdata_tables

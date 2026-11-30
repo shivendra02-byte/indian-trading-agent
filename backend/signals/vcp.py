@@ -51,6 +51,7 @@ def settings() -> dict:
         "stop_buffer_atr": g("stop_buffer_atr", 0.25), "max_stop_pct": g("max_stop_pct", 8) / 100,
         "target_pct": g("target_pct", 20) / 100, "min_rr": g("min_rr", 2.0),
         "min_turnover": g("min_turnover_cr", 50) * 1e7, "event_block_days": int(g("event_block_days", 5)),
+        "event_block": bool(x.get("event_block", True)),   # false = RBI/Budget named, not blocking (30 Nov 2026)
         "entry_window": x.get("entry_window", ["09:15", "15:15"]),
         # optional NIFTY-regime filter (26 Nov 2026, as cash_reversal; tested in a rule set first): NIFTY's
         # daily regime must be one of these; None = no filter (live)
