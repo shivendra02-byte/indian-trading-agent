@@ -449,7 +449,8 @@ def run_cash_swing(start: date, end: date, symbols: list[dict], nifty: list[dict
             cands = evaluate(bars, view(inst.scored_htf or "week"), regime, directions=tuple(inst.directions),
                              is_stock=True, benchmark=bench, max_stop_pct=max_stop,
                              confirmations=confirmations, min_primary_bars=inst.min_primary_bars,
-                             stock_regime=regime_at(stock_labels, i - 1))
+                             stock_regime=regime_at(stock_labels, i - 1),
+                             selection_mode=(inst.model_extra or {}).get("selection_mode"))
             funnel.candidates(cands)
             for c in cands:
                 if not c.get("trackable"):
