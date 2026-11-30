@@ -202,6 +202,28 @@ class CashSwingScanTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(blocked["status"], "blocked")
         self.assertIn("RBI policy", blocked["reason"])
 
+    def test_unknown_results_date_no_longer_rejects(self):
+        # 30 Nov 2026: Yahoo had no results date for most stocks, so every stock was rejected all week.
+        from unittest import mock
+        from backend.signals import cash_swing
+        from backend.signals.cash_swing import latest_run, run_scan
+        self.assertFalse(cash_swing.settings()["results_check"])
+        self.save(256265, make_bars(uptrend(300, start=20000, step=0.006)))
+        self.save(501, make_bars(uptrend(300, start=1000, step=0.005), volume=2_000_000))
+        self.save(502, make_bars(uptrend(300, start=10, step=0.005), volume=1000))
+        run_scan(now=datetime(2026, 11, 20, 15, 50), results_fetch=lambda s: None)
+        stock1 = {c["symbol"]: c for c in latest_run("2026-11-20")["candidates"]}["STOCK1"]
+        self.assertNotIn("results", stock1.get("reject_reason") or "")
+        self.assertIn("4h", stock1.get("reject_reason") or "")   # got past eligibility to the setup checks
+        from backend.signals import events
+        self.assertEqual(events.results_note("STOCK1", date(2026, 11, 23), date(2026, 12, 2)),
+                         "next results date not known")          # what a trackable row carries in event_note
+        real = cash_swing.settings
+        with mock.patch.object(cash_swing, "settings", lambda: {**real(), "results_check": True}):
+            run_scan(now=datetime(2026, 11, 20, 16, 0), results_fetch=lambda s: None, force=True)
+        reasons = [c.get("reject_reason") for c in latest_run("2026-11-20")["candidates"] if c["symbol"] == "STOCK1"]
+        self.assertTrue(any("results date" in (r or "") for r in reasons), reasons)
+
     def test_index_spot_without_volume_does_not_block(self):
         # Kite returns volume 0 for NIFTY 50 spot: that must not block the scan.
         from backend.signals.cash_swing import data_quality, run_scan
