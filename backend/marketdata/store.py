@@ -9,6 +9,8 @@ INDEX_UNDERLYINGS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50
 SCANNED_INDICES = ("NIFTY", "BANKNIFTY")
 # MCX mini contracts we scan (Kite instrument "name").
 MCX_UNDERLYINGS = ("GOLDM", "SILVERM", "CRUDEOILM", "NATGASMINI")
+# More MCX futures kept in the master for My futures trades only — never scanned (asked 30 Nov 2026).
+MCX_MY_TRADES_ONLY = ("COPPER", "ZINC", "ZINCMINI")
 # BSE index futures kept in the master (Kite segment BFO-FUT) — for My futures trades (asked 24 Nov 2026).
 BFO_INDICES = ("SENSEX",)
 # Kite tradingsymbols of the spot indices (segment INDICES; SENSEX is on BSE).

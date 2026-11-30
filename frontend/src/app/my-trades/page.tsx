@@ -17,6 +17,9 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/utils";
 
+// MCX quick picks: the scanned minis plus copper/zinc (My trades only, 30 Nov 2026)
+const MCX_PICKS = ["GOLDM", "SILVERM", "CRUDEOILM", "NATGASMINI", "COPPER", "ZINC", "ZINCMINI"];
+
 type Trade = {
   id: number;
   symbol: string;
@@ -131,7 +134,7 @@ export default function MyTradesPage() {
 
   // Index futures in one tap (asked 24 Nov 2026): SENSEX trades on BSE (BFO).
   const pickIndex = (symbol: string) => {
-    const exchange = symbol === "SENSEX" ? "BFO" : "NFO";
+    const exchange = MCX_PICKS.includes(symbol) ? "MCX" : symbol === "SENSEX" ? "BFO" : "NFO";
     setForm((f) => ({ ...f, symbol, exchange }));
     loadContracts(symbol, exchange);
   };
@@ -254,9 +257,9 @@ export default function MyTradesPage() {
               <Search className="mr-1 h-4 w-4" /> Contracts
             </Button>
             <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Index futures</span>
-              <div className="flex gap-1">
-                {["NIFTY", "BANKNIFTY", "SENSEX"].map((idx) => (
+              <span className="text-xs text-muted-foreground">{form.exchange === "MCX" ? "MCX futures" : "Index futures"}</span>
+              <div className="flex flex-wrap gap-1">
+                {(form.exchange === "MCX" ? MCX_PICKS : ["NIFTY", "BANKNIFTY", "SENSEX"]).map((idx) => (
                   <Button key={idx} size="sm" variant={form.symbol === idx ? "default" : "outline"} className="h-8 px-2 text-xs" onClick={() => pickIndex(idx)}>
                     {idx}
                   </Button>
