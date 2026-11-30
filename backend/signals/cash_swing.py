@@ -52,6 +52,8 @@ def settings() -> dict:
         # 30 Nov 2026: false = no results-date rejection (Yahoo often has no date for Indian stocks,
         # which rejected the whole universe); the next results date is named on the candidate instead.
         "results_check": bool(extra.get("results_check", True)),
+        # 30 Nov 2026: per-book selection mode (strict | scored); None = global.selection.mode
+        "selection_mode": extra.get("selection_mode"),
     }
 
 
@@ -291,7 +293,8 @@ def run_scan(now: datetime | None = None, force: bool = False,
         candidates = evaluate(bars, htf, regime["regime"], directions=tuple(inst.directions),
                               is_stock=True, benchmark=nifty_bars, max_stop_pct=cfg["max_stop_pct"],
                               confirmations=confirmations, min_primary_bars=cfg["min_bars"],
-                              stock_regime=current_regime(bars)["regime"])
+                              stock_regime=current_regime(bars)["regime"],
+                              selection_mode=cfg["selection_mode"])
         for c in candidates:
             c["stages"] = [eligibility, *c.get("stages", [])]
         trackable = [c for c in candidates if c.get("trackable")]

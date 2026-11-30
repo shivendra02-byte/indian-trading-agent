@@ -547,7 +547,7 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
              oi: dict | None = None, confirmations: dict[str, Sequence[dict]] | None = None,
              context: dict[str, Sequence[dict]] | None = None, min_primary_bars: int = 60,
              volume_available: bool = True, stock_regime: str | None = None,
-             breakdown_shorts: dict | None = None) -> list[dict]:
+             breakdown_shorts: dict | None = None, selection_mode: str | None = None) -> list[dict]:
     """Check every setup for each direction.
 
     ``htf_bars``: the scored higher timeframe (must agree for pullback/breakout).
@@ -577,7 +577,8 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
         return _reject_all(f"not enough {', '.join(missing)} bars for confirmation")
     context_trends = {tf: htf_trend(b) or 0.0 for tf, b in (context or {}).items()}
     sel = cfg.global_.selection
-    scored_mode = sel.mode == "scored"
+    # Per-book override (30 Nov 2026: cash swing runs scored while futures stay strict); None = global.
+    scored_mode = (selection_mode or sel.mode) == "scored"
     setups = active_setups()
     contexts = {name: _context(bars, name) for name in setups}
     if any(c["atr"][-1] is None or c["e50"][-1] is None for c in contexts.values()):

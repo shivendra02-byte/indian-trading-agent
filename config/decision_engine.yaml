@@ -219,6 +219,7 @@ global:
     htf_against_penalty: 20
     confirmation_against_penalty: 10
     required_regime_penalty: 15
+    hard_permission_regimes: [UNSTABLE]   # 30 Nov 2026: no trades in an UNSTABLE regime even in scored mode (cash swing)
 
 instruments:
   stock_futures:
@@ -462,6 +463,7 @@ instruments:
       skip_surveillance: true      # skip stocks on an NSE ASM/GSM stage (daily file; unknown → not skipped, noted)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the hold no longer blocks the scan (named in the alert)
     results_check: false           # 30 Nov 2026: no results-date rejection (unknown Yahoo dates blocked every stock); next date shown in the alert
+    selection_mode: scored         # 30 Nov 2026: cash swing only — HTF/confirmation/regime misses cost score points instead of rejecting; futures/MCX stay strict (global.selection.mode)
     enabled: true
     primary_tf: day
     confirmation_tfs: [4h]         # must not be against the trade
@@ -683,6 +685,7 @@ strategies:
     edge_fraction: 0.25            # entries only in the outer 25% of the range
     min_range_atr: 2.0
     requires_regime: SIDEWAYS      # hard: candidates only when the classifier says sideways
+    requires_regime_hard: true     # 30 Nov 2026: stays hard in scored mode too (cash swing)
   mcx_trend:                       # MCX trend pullback: 4H trend → 2H pullback → 1H trigger (agreed 25 Nov 2026)
     ema_fast: 20                   # 1H indicators for the stop/target/score; the 2H/4H EMAs are in instruments.mcx.trend_pullback
     ema_slow: 50
