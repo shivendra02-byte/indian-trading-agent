@@ -28,9 +28,9 @@ class StopStateTest(unittest.TestCase):
         r = _sim(b)
         self.assertEqual(r["stop_state"], "trailing" if r["trail_stop"] > 100 else "breakeven")
         self.assertGreaterEqual(r["trail_stop"], 100.0)
-        b.append(_bar("2026-12-03", 103, 110.5, 102.8, 110.0))       # best close 110 -> trail 106
+        b.append(_bar("2026-12-03", 103, 110.5, 102.8, 110.0))       # best close 110 -> trail 107 (1.5 ATR since 30 Nov 2026)
         r = _sim(b)
-        self.assertEqual((r["stop_state"], r["trail_stop"], r["last_close"]), ("trailing", 106.0, 110.0))
+        self.assertEqual((r["stop_state"], r["trail_stop"], r["last_close"]), ("trailing", 107.0, 110.0))
 
 
 class StopMoveAlertTest(unittest.TestCase):
@@ -89,7 +89,7 @@ class TrackerStoresStopNowTest(unittest.TestCase):
             fields = tracker.track_record(rec)
         sn = fields["extra"]["stop_now"]
         self.assertEqual(fields["track_status"], "open")
-        self.assertEqual((sn["level"], sn["state"], sn["locked_r"]), (106.0, "trailing", 1.2))
-        self.assertEqual(sn["alerted_level"], 106.0)
+        self.assertEqual((sn["level"], sn["state"], sn["locked_r"]), (107.0, "trailing", 1.4))
+        self.assertEqual(sn["alerted_level"], 107.0)
         self.assertEqual(fields["extra"]["tradingsymbol"], "NIFTY26DECFUT")   # other extras kept
         self.assertIn("NIFTY26DECFUT", send.call_args[0][0])

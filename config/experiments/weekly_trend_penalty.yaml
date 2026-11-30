@@ -244,7 +244,7 @@ instruments:
     entry_valid_bars: 2
     hold_trading_days: 3           # RBI/Budget/results checked for these days after entry (no time exit, see time_stop)
     time_stop: false               # agreed 23 Nov 2026: no 3-day time stop; exit = target, stop or trailing stop
-    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 1.5}   # 30 Nov 2026: trail 2.0 → 1.5 ATR (NSE + MCX futures)
                                    # stop to breakeven after 1R, then 2 ATR behind the best close; futures exit by the session before expiry
     no_entry_first_minutes: 15
     no_entry_last_minutes: 30
@@ -300,7 +300,7 @@ instruments:
     entry_valid_bars: 2
     hold_trading_days: 3           # RBI/Budget/results checked for these days after entry (no time exit, see time_stop)
     time_stop: false               # agreed 23 Nov 2026: no 3-day time stop; exit = target, stop or trailing stop
-    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 1.5}   # 30 Nov 2026: trail 2.0 → 1.5 ATR (NSE + MCX futures)
                                    # stop to breakeven after 1R, then 2 ATR behind the best close; futures exit by the session before expiry
     no_entry_first_minutes: 15
     no_entry_last_minutes: 30
@@ -326,7 +326,7 @@ instruments:
     entry_valid_bars: 2
     hold_trading_days: 3           # RBI/Budget/results checked for these days after entry (no time exit, see time_stop)
     time_stop: false               # agreed 23 Nov 2026: no 3-day time stop; exit = target, stop or trailing stop
-    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 1.5}   # 30 Nov 2026: trail 2.0 → 1.5 ATR (NSE + MCX futures)
                                    # stop to breakeven after 1R, then 2 ATR behind the best close; futures exit by the session before expiry
     no_entry_first_minutes: 15
     no_entry_last_minutes: 30

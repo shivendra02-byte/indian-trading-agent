@@ -1,4 +1,7 @@
-"""The 1.5 ATR trailing-stop experiment (asked 26 Nov 2026): same rules as live, tighter trail."""
+"""The 1.5 ATR trailing-stop experiment (asked 26 Nov 2026): same rules as live, tighter trail.
+
+30 Nov 2026: NSE futures (stock + index) and MCX futures went live at 1.5 ATR; the other books stay at 2.0.
+"""
 
 import unittest
 
@@ -6,6 +9,7 @@ from backend.decision.config import available_rule_sets, exit_rule_for, get_conf
 
 BOOKS = ("stock_futures", "index_futures", "mcx", "cash_swing", "cup_handle", "cash_reversal", "vcp",
          "nifty_options")
+FUTURES = ("stock_futures", "index_futures", "mcx")   # live at 1.5 ATR since 30 Nov 2026
 
 
 class TrailExperimentTests(unittest.TestCase):
@@ -22,7 +26,15 @@ class TrailExperimentTests(unittest.TestCase):
             g = get_config().global_
             self.assertEqual(g.my_trades.trail_atr, 2.0)          # your own trades keep their setting
         for b in BOOKS:
-            self.assertEqual(exit_rule_for(b)["trail_atr"], 2.0, b)   # live unchanged
+            self.assertEqual(exit_rule_for(b)["trail_atr"], 1.5 if b in FUTURES else 2.0, b)
+
+    def test_live_futures_trail_is_1_5_atr(self):
+        """30 Nov 2026: NSE + MCX futures — stop to breakeven at 1R, then 1.5 ATR behind the best close."""
+        for b in FUTURES:
+            self.assertEqual(exit_rule_for(b), {"mode": "breakeven_trail", "breakeven_at_r": 1.0,
+                                                "breakeven_lock_r": 0.0, "trail_start_r": 1.0,
+                                                "trail_atr": 1.5}, b)
+        self.assertEqual(get_config().global_.my_trades.trail_atr, 2.0)   # your own trades unchanged
 
 
 if __name__ == "__main__":
