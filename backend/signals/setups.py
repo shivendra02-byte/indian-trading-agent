@@ -626,7 +626,7 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
             stages.append(stage("regime", "pass" if permitted else "fail" if hard_block else "soft_fail",
                                 "" if permitted else f"{setup} {direction} not allowed in {setup_regime}"))
             if setup in ("pullback", "breakout", "fib_pullback") and htf * s <= 0:
-                if not scored_mode:
+                if not scored_mode and sel.htf_mode == "hard":
                     cand["reject_reason"] = "higher-timeframe trend does not agree"
                     stages.append(stage("setup", "fail", cand["reject_reason"]))
                     continue

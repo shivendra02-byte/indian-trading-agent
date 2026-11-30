@@ -359,6 +359,9 @@ class SelectionCfg(_Strict):
     those technical checks subtract the penalty points below from the score and
     the candidate stays valid, so ranking decides the shortlist."""
     mode: Literal["strict", "scored"] = "strict"
+    # 30 Nov 2026 experiment: "penalty" turns only the higher-timeframe agreement check into a
+    # score penalty (htf_against_penalty) while every other check stays as in ``mode``.
+    htf_mode: Literal["hard", "penalty"] = "hard"
     htf_against_penalty: float = Field(default=20, ge=0, le=100)
     confirmation_against_penalty: float = Field(default=10, ge=0, le=100)   # per timeframe
     required_regime_penalty: float = Field(default=15, ge=0, le=100)
