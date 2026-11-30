@@ -3,8 +3,12 @@
 import unittest
 from datetime import date, datetime
 
-from backend.scheduler import bar_ends, due_jobs, latest_closed_bar
+from backend.scheduler import bar_ends, due_jobs, latest_closed_bar, latest_sync_bar
 from tests._support import IsolatedStateTestCase
+
+
+def _days_synced(now):
+    return {f"candles:{ex}:day": latest_sync_bar(ex, "day", now) for ex in ("NSE", "MCX")}
 
 
 def state(**overrides):
@@ -48,14 +52,15 @@ class DueJobsTests(unittest.TestCase):
 
     def test_candle_jobs_fire_once_per_closed_bar(self):
         now = datetime(2026, 11, 23, 11, 17)
-        jobs = due_jobs(now, state())
+        days = _days_synced(now)   # yesterday's daily bars already synced (30 Nov 2026 catch-up)
+        jobs = due_jobs(now, state(done=days))
         self.assertIn("candles:NSE:60minute", jobs)
         self.assertIn("candles:NSE:10minute", jobs)
         self.assertIn("candles:MCX:60minute", jobs)
         self.assertNotIn("candles:NSE:day", jobs)
         done = {"candles:NSE:60minute": datetime(2026, 11, 23, 11, 15),
                 "candles:NSE:10minute": datetime(2026, 11, 23, 11, 15),
-                "candles:MCX:60minute": datetime(2026, 11, 23, 11, 0)}
+                "candles:MCX:60minute": datetime(2026, 11, 23, 11, 0), **days}
         self.assertEqual(due_jobs(now, state(done=done)), ["scan:nse_1h", "scan:mcx_1h", "scan:orb"])
         scans = {"nse_1h": datetime(2026, 11, 23, 11, 15), "mcx_1h": datetime(2026, 11, 23, 11, 0),
                  "orb": datetime(2026, 11, 23, 11, 15)}
@@ -71,8 +76,31 @@ class DueJobsTests(unittest.TestCase):
             self.assertEqual("scan:orb" in jobs, expected, hhmm)
 
     def test_mcx_only_day_runs_mcx_jobs(self):
-        jobs = due_jobs(datetime(2026, 11, 24, 18, 3), state())
+        now = datetime(2026, 11, 24, 18, 3)
+        jobs = due_jobs(now, state(done=_days_synced(now)))
         self.assertEqual(jobs, ["candles:MCX:60minute"])
+
+
+class McxDailySyncTests(unittest.TestCase):
+    """30 Nov 2026: the MCX evening close is 23:55 outside US daylight saving, so its daily bar is
+    only due at 00:05 the next day. The daily sync must catch it up then; it never ran before."""
+
+    def test_mcx_daily_bar_is_caught_up_next_morning(self):
+        close = datetime(2026, 11, 25, 23, 55)
+        self.assertIn(close, list(bar_ends("MCX", "day", date(2026, 11, 25))))
+        # Never due on the 25th itself: close + 10 min is already the 26th.
+        self.assertNotEqual(latest_closed_bar("MCX", "day", datetime(2026, 11, 25, 23, 59)), close)
+        morning = datetime(2026, 11, 26, 9, 5)
+        self.assertEqual(latest_sync_bar("MCX", "day", morning), close)
+        jobs = due_jobs(morning, state(done={"candles:MCX:day": datetime(2026, 11, 24, 23, 55)}))
+        self.assertIn("candles:MCX:day", jobs)
+        jobs = due_jobs(morning, state(done={"candles:MCX:day": close}))
+        self.assertNotIn("candles:MCX:day", jobs)
+
+    def test_intraday_and_nse_day_unchanged(self):
+        now = datetime(2026, 11, 26, 16, 0)
+        self.assertEqual(latest_sync_bar("NSE", "day", now), latest_closed_bar("NSE", "day", now))
+        self.assertEqual(latest_sync_bar("MCX", "60minute", now), latest_closed_bar("MCX", "60minute", now))
 
 
 class SchedulerTickTests(IsolatedStateTestCase, unittest.TestCase):
