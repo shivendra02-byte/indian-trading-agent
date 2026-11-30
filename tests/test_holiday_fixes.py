@@ -219,6 +219,26 @@ class TodayPnlTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(out["total"]["realised_pnl"], 10_300.0)
         self.assertEqual(out["total"]["ended_today"], 3)
 
+    def test_alerted_option_spreads_show(self):
+        """30 Nov 2026: a rules-only spread alert shows like an approved one; untouched ones don't."""
+        import json as _json
+        from backend.db import get_db
+        from backend.options.spreads import ensure_table
+        from backend.pnl_today import today_summary
+        ensure_table()
+        legs = _json.dumps([{"type": "PE", "strike": 25500, "side": "sell"}, {"type": "PE", "strike": 25300, "side": "buy"}])
+        with get_db() as conn:
+            for sym, decision, alert in (("NIFTY", "shortlisted", "sent"), ("SENSEX", "shortlisted", "off"),
+                                         ("BANKNIFTY", "approved", None)):
+                conn.execute("INSERT INTO option_spreads (symbol, signal_date, expiry, strategy, legs, credit, width, "
+                             "lot_size, lots, decision, alert, status, last_value) "
+                             "VALUES (?, ?, '2026-12-08', 'bull_put', ?, 30, 200, 75, 1, ?, ?, 'open', 20)",
+                             (sym, self.DAY, legs, decision, alert))
+        rows = {r["name"]: r for r in today_summary(datetime.fromisoformat(self.DAY).date())["system"]["rows"]}
+        self.assertEqual(rows["NIFTY bull put"]["alert"], "rules only")
+        self.assertEqual(rows["BANKNIFTY bull put"]["alert"], "AI approved")
+        self.assertNotIn("SENSEX bull put", rows)
+
     def test_taken_and_rules_only_trades(self):
         """Asked 24 Nov 2026: Monday's ORB trades were alerted "rules only" (AI error) and taken."""
         from backend.journal.store import list_records, set_user_action

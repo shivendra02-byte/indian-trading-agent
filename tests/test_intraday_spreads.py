@@ -205,6 +205,11 @@ class LiveBookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("15-minute trigger", self.prompt)
         again = spreads.scan_intraday(self.NOW + timedelta(minutes=15), client=object(), llm_call=self.llm)
         self.assertEqual(again["results"]["NIFTY"], "spread already open")
+        # 30 Nov 2026: a not_sent spread (never reviewed or alerted) is tracked but no longer blocks.
+        spreads._update(sp["id"], "not_sent", {"skipped": "test"}, "shortlisted", "off")
+        free = spreads.scan_intraday(self.NOW + timedelta(minutes=30), client=object(), llm_call=self.llm)
+        self.assertNotEqual(free["results"]["NIFTY"], "spread already open")
+        spreads._update(sp["id"], "approve", {"evaluated_at": "x"}, "approved", "sent")
 
         h1 = {"h1": [{"ts": "2026-11-25T11:15:00", "close": 25950.0}], "h4": [], "m15": []}
         kite = FakeKite({"NFO:NIFTY26DEC25500PE": 40.0, "NFO:NIFTY26DEC25300PE": 11.0})

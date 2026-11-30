@@ -177,12 +177,13 @@ def system_rows(today: date) -> list[dict]:
         has_spreads = _table_exists(conn, "option_spreads")
     if has_spreads:
         from backend.options.spreads import is_debit as spreads_is_debit, pnl as spread_pnl, \
-            settings as spread_settings, spreads
+            settings as spread_settings, spreads, was_alerted as spread_alerted
         cfg = spread_settings()
         for sp in spreads():
-            if sp["decision"] != "approved":
+            if not spread_alerted(sp):     # approved, or a rules-only alert went out (30 Nov 2026)
                 continue
             base = {"book": "system", "id": sp["id"], "name": f"{sp['symbol']} {sp['strategy'].replace('_', ' ')}",
+                    "alert": "AI approved" if sp["decision"] == "approved" else "rules only",
                     "segment": SEGMENT_LABELS["option_spreads"], "direction": "debit" if spreads_is_debit(sp["strategy"]) else "credit",
                     "entry": sp["credit"]}
             if sp["status"] == "closed" and sp["exit_date"] == iso:

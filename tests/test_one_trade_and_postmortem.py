@@ -236,14 +236,44 @@ class WeeklyPostmortemTests(IsolatedStateTestCase, unittest.TestCase):
     def test_adherence_flags_too_many_positions(self):
         from unittest import mock
         from backend.journal.postmortem import _adherence
+        from backend.journal.store import update_record
+        for sym in ("AAA", "BBB"):
+            update_record(self.ids[sym], {"decision": "approved"})
         with mock.patch("backend.journal.postmortem.get_config") as cfg:
             g = cfg.return_value.global_
+            g.is_shadow.return_value = False
             g.limits.max_new_trades_day, g.limits.max_new_trades_week = 1, 15
             g.risk.max_open_positions, g.capital, g.drawdown.daily_loss_pct = 1, 1_000_000, 2.0
             out = _adherence(date(2026, 11, 23), date(2026, 11, 29))
         self.assertEqual(out["max_open_at_once"], 2)
-        self.assertTrue(any("2 shortlisted trades" in i for i in out["issues"]))
+        self.assertTrue(any("2 approved trades" in i for i in out["issues"]))
         self.assertTrue(any("open at once" in i for i in out["issues"]))
+
+    def test_adherence_ignores_unapproved_and_shadow_strategies(self):
+        """30 Nov 2026: shortlisted-only and shadow setups (ORB) can't break a limit."""
+        from unittest import mock
+        from backend.journal.postmortem import _adherence
+        from backend.journal.store import update_record
+        update_record(self.ids["AAA"], {"decision": "approved", "setup": "orb"})
+        with mock.patch("backend.journal.postmortem.get_config") as cfg:
+            g = cfg.return_value.global_
+            g.is_shadow.side_effect = lambda seg, setup=None: setup == "orb"
+            g.limits.max_new_trades_day, g.limits.max_new_trades_week = 0, 0
+            g.risk.max_open_positions, g.capital, g.drawdown.daily_loss_pct = 0, 1_000_000, 2.0
+            out = _adherence(date(2026, 11, 23), date(2026, 11, 29))
+        self.assertEqual((out["approved_week"], out["max_open_at_once"], out["issues"]), (0, 0, []))
+
+    def test_shadow_strategies_are_their_own_book(self):
+        from backend.journal.postmortem import get_postmortem
+        from backend.journal.store import update_record
+        update_record(self.ids["BBB"], {"setup": "orb"})          # ORB is in global.shadow_strategies
+        self.run_pm(with_ai=False)
+        s = get_postmortem("2026-11-23")["summary"]
+        self.assertEqual((s["books"]["paper"]["n"], s["books"]["shadow"]["n"],
+                          s["books"]["shadow_strategies"]["n"]), (1, 1, 1))
+        self.assertIn("orb long", s["shadow_strategies_by_setup"])
+        trades = {t["symbol"]: t["book"] for t in get_postmortem("2026-11-23")["trades"]}
+        self.assertEqual(trades["BBB"], "shadow_strategy")
 
     def test_api_marks_action_and_runs_postmortem(self):
         with fresh_test_client() as client:
