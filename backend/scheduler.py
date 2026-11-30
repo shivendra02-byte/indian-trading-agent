@@ -104,6 +104,23 @@ def latest_closed_bar(exchange: str, interval: str, now: datetime) -> datetime |
     return ends[-1] if ends else None
 
 
+def latest_sync_bar(exchange: str, interval: str, now: datetime) -> datetime | None:
+    """The bar a candle sync job should have handled by ``now``.
+
+    Daily bars also look back over the previous sessions: the MCX evening session closes at 23:55
+    outside US daylight saving, so its daily bar is only due at 00:05 the next day, which
+    ``latest_closed_bar`` (today's bars only) never saw — MCX daily bars went stale from 25 Nov
+    2026. Intraday intervals are unchanged."""
+    if interval != "day":
+        return latest_closed_bar(exchange, interval, now)
+    for back in range(0, 7):
+        d = now.date() - timedelta(days=back)
+        ends = [e for e in bar_ends(exchange, "day", d) if e + DAILY_BUFFER <= now]
+        if ends:
+            return ends[-1]
+    return None
+
+
 def due_jobs(now: datetime, state: dict) -> list[str]:
     """Jobs to run at ``now`` (naive IST). ``state`` keys:
 
@@ -126,7 +143,7 @@ def due_jobs(now: datetime, state: dict) -> list[str]:
         return jobs
     done = state.get("done", {})
     for exchange, interval in SCHEDULE:
-        bar = latest_closed_bar(exchange, interval, now)
+        bar = latest_sync_bar(exchange, interval, now)
         key = f"candles:{exchange}:{interval}"
         if bar and (done.get(key) is None or done[key] < bar):
             jobs.append(key)
@@ -306,7 +323,7 @@ class MarketDataScheduler:
                     self._research("nse", now)
             else:
                 _, exchange, interval = job.split(":")
-                bar = latest_closed_bar(exchange, interval, now)
+                bar = latest_sync_bar(exchange, interval, now)
                 result = jobs.candle_sync(intervals=(interval,), exchanges=(exchange,), now=now)
                 if result.get("status") != "busy":
                     self.done[job] = bar
