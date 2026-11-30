@@ -22,7 +22,7 @@ from typing import Any, Iterable
 
 from backend.db import get_db
 from backend.marketdata.store import (
-    BFO_INDICES, INDEX_SPOT_SYMBOLS, INDEX_UNDERLYINGS, MCX_UNDERLYINGS, SCANNED_INDICES,
+    BFO_INDICES, INDEX_SPOT_SYMBOLS, INDEX_UNDERLYINGS, MCX_MY_TRADES_ONLY, MCX_UNDERLYINGS, SCANNED_INDICES,
     ensure_marketdata_tables,
 )
 from tradingagents.utils.market_calendar import IST, is_trading_day
@@ -73,7 +73,8 @@ def select_rows(nfo: Iterable[dict], nse: Iterable[dict], mcx: Iterable[dict],
             selected.append(r)
         elif r.get("segment") == "INDICES" and r.get("tradingsymbol") in spot_indices:
             selected.append(r)
-    selected += [r for r in mcx if r.get("segment") == "MCX-FUT" and r.get("name") in MCX_UNDERLYINGS]
+    mcx_names = set(MCX_UNDERLYINGS) | set(MCX_MY_TRADES_ONLY)   # copper/zinc: My futures trades only
+    selected += [r for r in mcx if r.get("segment") == "MCX-FUT" and r.get("name") in mcx_names]
     selected += [r for r in bfo if r.get("segment") == "BFO-FUT" and r.get("name") in BFO_INDICES]
     # SENSEX options: the intraday spread scan reads their live quotes (24 Nov 2026)
     selected += [r for r in bfo if r.get("segment") == "BFO-OPT" and r.get("name") in BFO_INDICES]
