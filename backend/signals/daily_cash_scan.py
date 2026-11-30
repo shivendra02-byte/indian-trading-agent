@@ -66,7 +66,9 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
     universe = cash_universe(today)          # F&O stocks + the NIFTY 500 (26 Nov 2026)
     if not universe:
         return _finish_run(run_id, "blocked", {"reason": "F&O universe is empty (instrument master missing)"})
-    events.refresh_results([u["symbol"] for u in universe], fetch=results_fetch, today=today)
+    results_check = bool((get_config().instrument(segment).model_extra or {}).get("results_check", True))
+    if results_check:
+        events.refresh_results([u["symbol"] for u in universe], fetch=results_fetch, today=today)
 
     rows = []
     for stock in universe:
@@ -91,10 +93,11 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
         if turnover < floor:
             reject(f"turnover ₹{turnover / 1e7:.0f} cr < ₹{floor / 1e7:.0f} cr")
             continue
-        ok, why = events.results_clear(symbol, first, block_last, today)
-        if not ok:
-            reject(why)
-            continue
+        if results_check:     # 30 Nov 2026: off for the cash books (see instruments.*.results_check)
+            ok, why = events.results_clear(symbol, first, block_last, today)
+            if not ok:
+                reject(why)
+                continue
         c = candidate_fn(bars, cfg, regime, nifty_bars)
         c["stages"] = [stage("eligibility", "pass", turnover_cr=round(turnover / 1e7, 1),
                              universe="F&O" if stock.get("fno", True) else "NIFTY 500"), *c.get("stages", [])]

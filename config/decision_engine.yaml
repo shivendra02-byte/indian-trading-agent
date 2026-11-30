@@ -461,6 +461,7 @@ instruments:
       refresh_days: 28             # NIFTY 500 list re-downloaded about monthly (upload on the Swing Scan page if blocked)
       skip_surveillance: true      # skip stocks on an NSE ASM/GSM stage (daily file; unknown → not skipped, noted)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the hold no longer blocks the scan (named in the alert)
+    results_check: false           # 30 Nov 2026: no results-date rejection (unknown Yahoo dates blocked every stock); next date shown in the alert
     enabled: true
     primary_tf: day
     confirmation_tfs: [4h]         # must not be against the trade
@@ -549,6 +550,7 @@ instruments:
       trail_atr: 2.0
   cash_reversal:                   # trend reversal on daily bars — cash, long only, own book, SHADOW (agreed 25 Nov 2026, replaces Wolfe)
     enabled: true
+    results_check: false           # 30 Nov 2026: as cash swing
     primary_tf: day
     directions: [long]
     shortlist_per_scan: 2
@@ -592,6 +594,7 @@ instruments:
     require_stage: true
   vcp:                             # Minervini volatility contraction pattern — cash, long only, own book, SHADOW (agreed 25 Nov 2026)
     enabled: true
+    results_check: false           # 30 Nov 2026: as cash swing
     primary_tf: day
     directions: [long]
     shortlist_per_scan: 2

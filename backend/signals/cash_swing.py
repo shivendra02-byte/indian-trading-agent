@@ -49,6 +49,9 @@ def settings() -> dict:
         # 25 Nov 2026: false = an RBI/Budget date inside the hold no longer blocks the scan; it is
         # named on every candidate (AI prompt + alert) instead.
         "event_block": bool(extra.get("event_block", True)),
+        # 30 Nov 2026: false = no results-date rejection (Yahoo often has no date for Indian stocks,
+        # which rejected the whole universe); the next results date is named on the candidate instead.
+        "results_check": bool(extra.get("results_check", True)),
     }
 
 
@@ -267,10 +270,14 @@ def run_scan(now: datetime | None = None, force: bool = False,
         if turnover < floor:
             reject(symbol, f"turnover ₹{turnover / 1e7:.0f} cr < ₹{floor / 1e7:.0f} cr")
             continue
-        ok, why = events.results_clear(symbol, first, last, today)
-        if not ok:
-            reject(symbol, why)
-            continue
+        results_note = None
+        if cfg["results_check"]:
+            ok, why = events.results_clear(symbol, first, last, today)
+            if not ok:
+                reject(symbol, why)
+                continue
+        else:
+            results_note = events.results_note(symbol, first, last)
         htf = bars_for_timeframe(stock["spot_token"], inst.scored_htf or "week", "NSE")
         confirmations = {tf: bars_for_timeframe(stock["spot_token"], tf, "NSE") for tf in inst.confirmation_tfs}
         untested = []
@@ -291,7 +298,7 @@ def run_scan(now: datetime | None = None, force: bool = False,
         if trackable:
             for c in trackable:
                 rows.append({**c, "symbol": symbol, "token": stock["spot_token"],
-                             "turnover_cr": round(turnover / 1e7, 1)})
+                             "turnover_cr": round(turnover / 1e7, 1), "results_note": results_note})
         else:
             reasons = labelled_reasons(candidates)
             rows.append({"symbol": symbol, "valid": False, "regime": regime["regime"], "reject_reason": reasons,
@@ -305,9 +312,10 @@ def run_scan(now: datetime | None = None, force: bool = False,
             selected = bool(r.get("shortlisted"))
             r["stages"] = [*r["stages"], stage("ai_panel", "pending" if selected else "not_sent"),
                            stage("final_approval", "pending" if selected else "not_applicable")]
-    if event_note:
-        for r in rows:
-            r["event_note"] = event_note
+    for r in rows:
+        note = "; ".join(n for n in (event_note, r.pop("results_note", None)) if n)
+        if note:
+            r["event_note"] = note
     _save(run_id, signal_date.isoformat(), rows)
     journal_add([_journal_row(r, signal_date, first, exit_by, cfg["entry_window"][1])
                  for r in rows if r.get("trackable")])
