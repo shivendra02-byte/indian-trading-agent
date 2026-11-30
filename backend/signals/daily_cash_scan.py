@@ -58,9 +58,13 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
     market = events.market_events_between(first, block_last, kinds=("RBI", "BUDGET"))
     if not market["verified"]:
         return _finish_run(run_id, "blocked", {"reason": "event calendar not verified for the entry window"})
+    event_note = None
     if market["events"]:
         names = ", ".join(f"{e['event']} {e['date']}" for e in market["events"])
-        return _finish_run(run_id, "blocked", {"reason": f"event in the first {cfg['event_block_days']} days: {names}"})
+        if cfg.get("event_block", True):
+            return _finish_run(run_id, "blocked", {"reason": f"event in the first {cfg['event_block_days']} days: {names}"})
+        # 30 Nov 2026 (event_block: false): the scan runs and the event is named on every candidate
+        event_note = f"{names} in the first {cfg['event_block_days']} days of the hold"
     regime = current_regime(nifty_bars[-300:])["regime"]
     from backend.marketdata.cash_universe import cash_universe, min_turnover_for
     universe = cash_universe(today)          # F&O stocks + the NIFTY 500 (26 Nov 2026)
@@ -101,7 +105,8 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
         c = candidate_fn(bars, cfg, regime, nifty_bars)
         c["stages"] = [stage("eligibility", "pass", turnover_cr=round(turnover / 1e7, 1),
                              universe="F&O" if stock.get("fno", True) else "NIFTY 500"), *c.get("stages", [])]
-        rows.append({**c, "symbol": symbol, "token": stock["spot_token"], "turnover_cr": round(turnover / 1e7, 1)})
+        rows.append({**c, "symbol": symbol, "token": stock["spot_token"], "turnover_cr": round(turnover / 1e7, 1),
+                     **({"event_note": event_note} if event_note else {})})
 
     ranked = sorted((r for r in rows if r.get("valid") and r["score"] >= min_score()),
                     key=lambda r: r["score"], reverse=True)
@@ -149,6 +154,7 @@ def journal_row(r: dict, segment: str, setup: str, signal_date: date, first: dat
         "entry_date": first.isoformat(), "fill_until": f"{first.isoformat()}T{fill_until}",
         "time_stop_date": last.isoformat(),
         "extra": {"pattern": r.get("pattern"), "turnover_cr": r.get("turnover_cr"), "token": r.get("token"),
-                  "daily_stage": r.get("daily_stage"), "next_level": r.get("next_level")},
+                  "daily_stage": r.get("daily_stage"), "next_level": r.get("next_level"),
+                  **({"event_note": r["event_note"]} if r.get("event_note") else {})},
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }

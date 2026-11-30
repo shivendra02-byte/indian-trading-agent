@@ -366,6 +366,7 @@ def cash_settings() -> dict:
         "shortlist": inst.shortlist_per_scan, "min_bars": inst.min_primary_bars,
         "min_turnover": float(x.get("min_turnover_cr", 50)) * 1e7,
         "event_block_days": int(x.get("event_block_days", 5)),
+        "event_block": bool(x.get("event_block", True)),   # false = RBI/Budget named, not blocking (30 Nov 2026)
         "entry_window": x.get("entry_window", ["09:15", "15:15"]),
         "params": params(x), "directions": tuple(d for d in inst.directions if d in ("long", "short")) or ("long",),
         # optional NIFTY-regime filter (26 Nov 2026, tested in a rule set first): NIFTY's daily regime must be one

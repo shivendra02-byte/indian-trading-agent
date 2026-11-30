@@ -551,6 +551,7 @@ instruments:
   cash_reversal:                   # trend reversal on daily bars — cash, long only, own book, SHADOW (agreed 25 Nov 2026, replaces Wolfe)
     enabled: true
     results_check: false           # 30 Nov 2026: as cash swing
+    event_block: false             # 30 Nov 2026: RBI/Budget in the first event_block_days is named, not blocking
     primary_tf: day
     directions: [long]
     shortlist_per_scan: 2
@@ -595,6 +596,7 @@ instruments:
   vcp:                             # Minervini volatility contraction pattern — cash, long only, own book, SHADOW (agreed 25 Nov 2026)
     enabled: true
     results_check: false           # 30 Nov 2026: as cash swing
+    event_block: false             # 30 Nov 2026: RBI/Budget in the first event_block_days is named, not blocking
     primary_tf: day
     directions: [long]
     shortlist_per_scan: 2
