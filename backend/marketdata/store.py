@@ -56,6 +56,16 @@ def ensure_marketdata_tables() -> None:
                 PRIMARY KEY (trade_date, symbol)
             );
 
+            -- every MCX futures contract seen in the master, kept after it expires so the scan can
+            -- stitch the previous contract's bars in front of a freshly rolled one (1 Dec 2026)
+            CREATE TABLE IF NOT EXISTS mcx_contracts (
+                instrument_token INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                tradingsymbol TEXT NOT NULL,
+                expiry TEXT NOT NULL,
+                first_seen TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS marketdata_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 job TEXT NOT NULL,

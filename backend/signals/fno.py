@@ -25,10 +25,11 @@ from datetime import date, datetime, time, timedelta
 from backend.decision.config import get_config, lots_within_risk
 from backend.journal.store import add_records as journal_add
 from backend.journal.tracker import track_open_records
-from backend.marketdata.candles import bars_for_timeframe, get_candles
+from backend.marketdata.candles import bars_for_timeframe, get_candles, resample_hours
+from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.instruments import active_future, ban_status, fno_universe, spot_instrument
 from backend.marketdata.store import MCX_UNDERLYINGS, SCANNED_INDICES
-from backend.signals import events, mcx_trend, reversal
+from backend.signals import events, mcx_engine, mcx_trend, reversal
 from backend.signals.cash_swing import (
     _finish_run, _save, _start_run, data_quality, ensure_scan_tables, expected_last_daily_bar,
 )
@@ -298,7 +299,11 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         if inst["ban"] == "unknown":
             reject("F&O ban list not verified today")
             continue
-        hourly = get_candles(contract["instrument_token"], "60minute", limit=400)
+        if seg == "mcx":   # 1 Dec 2026: earlier contracts stitched in front after a roll (marketdata/stitch.py)
+            hourly_long = stitched_hourly(sym, contract, limit=1300)
+            hourly = hourly_long[-400:]
+        else:
+            hourly_long = hourly = get_candles(contract["instrument_token"], "60minute", limit=400)
         problem = hourly_quality(hourly, bar_start, exchange, need_oi=True, min_bars=icfg.min_primary_bars)
         if problem:
             reject(problem)
@@ -317,8 +322,9 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                 f"Kite's continuous daily history came back short)"
             if not problem and (now.date() - date.fromisoformat(daily[-1]["ts"][:10])).days > 4:
                 problem = f"stale daily bars (last {daily[-1]['ts'][:10]})"
-            regime = current_regime(daily, high_vol_trend=bool(_x(seg, "regime_high_vol_trend", False))) \
-                if not problem else None
+            mcx_st = mcx_engine.settings(icfg.model_extra)
+            # the commodity's own daily regime (live) or its 4H regime (regime_timeframe: 4h, 1 Dec 2026)
+            regime = mcx_engine.regime_for(mcx_st, daily, hourly_long) if not problem else None
         if problem:
             reject(f"daily data: {problem}")
             continue
@@ -340,17 +346,21 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
 
         context = {"day": daily}
         token = contract["instrument_token"]
-        htf_bars = bars_for_timeframe(token, icfg.scored_htf or "4h", exchange) if icfg.scored_htf not in context \
+
+        def tf_bars(tf: str, _long=hourly_long, _token=token) -> list[dict]:
+            if seg == "mcx" and tf in ("2h", "4h"):   # from the stitched 1H series (roll fix, 1 Dec 2026)
+                return resample_hours(_long, exchange, int(tf[0]))[-300:]
+            return bars_for_timeframe(_token, tf, exchange)
+
+        htf_bars = tf_bars(icfg.scored_htf or "4h") if icfg.scored_htf not in context \
             else context[icfg.scored_htf]
-        confirmations = {tf: bars_for_timeframe(token, tf, exchange) for tf in icfg.confirmation_tfs
-                         if tf != icfg.scored_htf}
+        confirmations = {tf: tf_bars(tf) for tf in icfg.confirmation_tfs if tf != icfg.scored_htf}
         rs = None
         if seg == "stock_futures":
             rs = {d: _relative_strength_points(daily, nifty_daily, 1 if d == "long" else -1)
                   for d in ("long", "short")}
         oi = oi_signal(hourly)
-        context_bars = {tf: context.get(tf) or bars_for_timeframe(token, tf, exchange)
-                        for tf in icfg.context_must_not_oppose}
+        context_bars = {tf: context.get(tf) or tf_bars(tf) for tf in icfg.context_must_not_oppose}
         must_not_oppose = {tf: htf_trend(b) or 0.0 for tf, b in context_bars.items()}
         candidates = evaluate(hourly, htf_bars, regime["regime"], directions=tuple(icfg.directions),
                               is_stock=seg == "stock_futures", rs_override=rs, oi=oi,
@@ -364,13 +374,15 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             own = regime if seg == "mcx" else (current_regime(daily, high_vol_trend=True) if daily else
                                                  {"regime": "UNSTABLE"})
             candidates += mcx_trend.candidates(
-                hourly, confirmations.get("2h") or bars_for_timeframe(token, "2h", exchange), htf_bars, own,
+                hourly, confirmations.get("2h") or tf_bars("2h"), htf_bars, own,
                 must_not_oppose.get("day"), directions=tuple(icfg.directions), oi=oi, cfg=trend_cfg,
                 min_primary_bars=icfg.min_primary_bars, setup_name=trend_cfg.get("setup_name", mcx_trend.SETUP))
         rev_cfg = reversal.config_for(icfg.model_extra)
         if rev_cfg:   # stretch → exhaustion → 1H structure break, daily-stage filtered (shadow, 25 Nov 2026)
             own = regime["regime"] if regime else None
             candidates += reversal.candidates(hourly, daily, rev_cfg, directions=tuple(icfg.directions), regime=own)
+        if seg == "mcx":   # 4H regime: the daily chart as background (block strongly against / half risk)
+            mcx_engine.apply_daily_context(candidates, mcx_st, regime, daily)
         note = "; ".join(n for n in ((market_note if exchange == NSE else None), results_note) if n)
         if note:
             for c in candidates:
@@ -381,7 +393,8 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             if not c.get("trackable"):
                 continue
             lot_risk = c["risk_per_unit"] * inst["value_per_point"]
-            lots, size_note = lots_within_risk(seg, lot_risk, sym)
+            # daily trend against a 4H-regime trade: sized as if the lot risked 1/mult as much
+            lots, size_note = lots_within_risk(seg, lot_risk / float(c.get("context_risk_mult") or 1.0), sym)
             if lots < 1 and size_note:      # per-symbol ₹ cap (SILVERM ₹15,000, agreed 26 Nov 2026)
                 # never shortlisted or alerted, but journaled (1 lot) so the post-mortem shows what was skipped
                 c.update(valid=False, reject_reason=f"skipped: {size_note}", lots=1,
@@ -405,7 +418,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             trackable.append(c)
         if trackable:
             for c in trackable:
-                rows.append({**base, **c, "oi_change_pct": oi["change_pct"],
+                rows.append({**base, **c, "oi_change_pct": oi["change_pct"], "regime_timeframe": regime.get("timeframe"),
                              "value_per_point": inst["value_per_point"], "expiry": contract["expiry"],
                              "context": {tf: t for tf, t in must_not_oppose.items()}})
         else:
@@ -501,6 +514,7 @@ def _journal_row(r: dict, day: date, bar_start: datetime, fill_until: datetime, 
         "time_stop_date": time_stop.isoformat(),
         "extra": {k: r.get(k) for k in ("tradingsymbol", "expiry", "lots", "value_per_point", "oi_change_pct",
                                          "spread_pct", "stop_atr", "stop_type", "pullback_touch", "lot_risk_pct", "size_note", "event_note", "next_level", "vol_ratio", "htf_trend",
-                                         "rs_vs_nifty_pct", "risk_mult", "confirmations", "context", "pattern", "daily_stage")},
+                                         "rs_vs_nifty_pct", "risk_mult", "confirmations", "context", "pattern", "daily_stage",
+                                         "daily_context", "context_risk_mult", "regime_timeframe")},
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }
