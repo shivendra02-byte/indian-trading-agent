@@ -34,7 +34,7 @@ from backend.marketdata.instruments import fno_universe, spot_instrument
 from backend.signals import events
 from backend.signals.cash_swing import avg_turnover
 from backend.signals.regime import current_regime, label_series, regime_at
-from backend.signals.setups import _relative_strength_points, evaluate
+from backend.signals.setups import _relative_strength_points, apply_blocked_setups, evaluate
 from tradingagents.utils.market_calendar import NSE, is_trading_day
 
 SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "stock_futures_proxy", "orb_proxy",
@@ -159,13 +159,23 @@ def get_run(run_id: int, with_trades: bool = False) -> dict | None:
     return out
 
 
-def list_runs(limit: int = 30) -> list[dict]:
+def list_runs(limit: int = 30, date_from: str | None = None, date_to: str | None = None) -> list[dict]:
+    """Newest first. ``date_from`` / ``date_to`` (YYYY-MM-DD, inclusive): the day the run was made
+    (the period filter on /rule-backtests, 2 Dec 2026)."""
     ensure_tables()
+    where, params = [], []
+    if date_from:
+        where.append("substr(created_at, 1, 10) >= ?")
+        params.append(date_from)
+    if date_to:
+        where.append("substr(created_at, 1, 10) <= ?")
+        params.append(date_to)
     with get_db() as conn:
-        rows = conn.execute("""SELECT id, created_at, segment, rule_set, rule_version, start_date, end_date,
+        rows = conn.execute(f"""SELECT id, created_at, segment, rule_set, rule_version, start_date, end_date,
                                       status, progress, summary, options FROM rule_backtests
+                               {"WHERE " + " AND ".join(where) if where else ""}
                                ORDER BY id DESC LIMIT ?""",
-                            (limit,)).fetchall()
+                            (*params, limit)).fetchall()
     out = []
     for r in rows:
         item = dict(r)
@@ -556,7 +566,8 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
             cands = evaluate(primary, view(scored), regime, directions=tuple(inst.directions), is_stock=is_stock,
                              rs_override=rs, confirmations=confirmations, context=context,
                              min_primary_bars=inst.min_primary_bars, volume_available=volume_available,
-                             stock_regime=own_regime)
+                             stock_regime=own_regime, selection_mode=(inst.model_extra or {}).get("selection_mode"))
+            apply_blocked_setups(cands, (inst.model_extra or {}).get("blocked_setups"), regime)
             funnel.candidates(cands)
             for c in cands:
                 if not c.get("trackable"):

@@ -79,6 +79,26 @@ class HourlyScanTests(IsolatedStateTestCase, unittest.TestCase):
         from backend.signals.fno import run_hourly_scan
         return run_hourly_scan("nse", now=self.NOW, client=kw.pop("client", FakeQuoteKite()), **kw)
 
+    def test_nse_futures_scan_runs_in_scored_mode(self):
+        """2 Dec 2026: NSE stock/index futures use scored selection (HTF misses cost points)."""
+        from unittest import mock
+        from backend.signals import fno
+        with mock.patch.object(fno, "evaluate", wraps=fno.evaluate) as ev:
+            self.assertEqual(self.scan()["status"], "ok")
+        self.assertTrue(ev.call_args_list)
+        self.assertEqual({c.kwargs.get("selection_mode") for c in ev.call_args_list}, {"scored"})
+
+    def test_blocked_setups_from_the_rule_set_reach_the_scan(self):
+        """2 Dec 2026 experiment: the scan passes the book's blocked_setups and NIFTY's regime."""
+        from unittest import mock
+        from backend.decision.config import available_rule_sets, use_config
+        from backend.signals import fno
+        with use_config(available_rule_sets()["no_sideways_breakout_long"]), \
+                mock.patch.object(fno, "apply_blocked_setups", wraps=fno.apply_blocked_setups) as blk:
+            self.assertEqual(self.scan()["status"], "ok")
+        self.assertTrue(blk.call_args_list)
+        self.assertEqual(blk.call_args.args[1], [{"setup": "breakout", "directions": ["long"], "regimes": ["SIDEWAYS"]}])
+
     def test_breakout_recorded_with_lots_and_expiry_safe_time_stop(self):
         from backend.journal.store import list_records
         result = self.scan()

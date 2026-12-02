@@ -85,6 +85,27 @@ def stage(name: str, decision: str, reason: str = "", **data) -> dict:
     return entry
 
 
+def apply_blocked_setups(candidates: list[dict], blocks: list[dict] | None, regime: str | None) -> int:
+    """Per-book setup blocks (``instruments.<x>.blocked_setups``, 2 Dec 2026): each entry
+    ``{setup, directions, regimes}``. A matching candidate becomes not valid (in strict and scored
+    mode alike) but keeps ``trackable``, so it is still journaled and shadow-tracked. Returns how
+    many valid candidates were blocked. Backtests of 2025-26 showed breakout longs in a SIDEWAYS
+    NIFTY losing ~60R a year in stock futures in every rule set."""
+    n = 0
+    for c in candidates:
+        for b in blocks or ():
+            if (c.get("setup") == b.get("setup") and c.get("direction") in b.get("directions", ("long", "short"))
+                    and regime in b.get("regimes", ())):
+                reason = f"{c['direction']} {b['setup']} blocked in {regime} (blocked_setups)"
+                n += bool(c.get("valid"))
+                if c.get("valid") or not c.get("reject_reason"):
+                    c["reject_reason"] = reason
+                c["valid"] = False
+                c.setdefault("stages", []).append(stage("regime", "fail", reason))
+                break
+    return n
+
+
 def volume_ratio(bars: Sequence[dict], lookback: int, intraday: bool) -> float:
     """Volume of the signal bar vs comparable completed bars. Intraday: the same
     bar slot (time of day) on previous days, so the busy opening hour isn't

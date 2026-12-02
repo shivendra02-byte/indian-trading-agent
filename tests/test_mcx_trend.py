@@ -244,11 +244,15 @@ class ReplayTests(IsolatedStateTestCase, unittest.TestCase):
         taken = [r for r in new if r.get("taken")]
         self.assertTrue(taken, [r["result"] for r in new])
         self.assertTrue(all(15_000 < r["lot_risk"] <= 35_000 for r in taken))
-        # with the SILVERM ₹15,000 cap (26 Nov 2026) the same ~₹16–18k lots are skipped
+        # live SILVERM cap ₹25,000 (2 Dec 2026): the same ~₹16–18k lots are taken
         res = replay(date(2026, 10, 20), ["SILVERM"], today=date(2026, 11, 24))
         new = [r for r in res["signals"] if r["rule_set"] == "new" and r["setup"] == "mcx_trend"]
+        self.assertTrue([r for r in new if r.get("taken") and 15_000 < r["lot_risk"] <= 25_000])
+        # under the old ₹15,000 cap (26 Nov 2026) they were skipped
+        with patch("backend.decision.config.lot_risk_cap", return_value=15000.0):
+            res = replay(date(2026, 10, 20), ["SILVERM"], today=date(2026, 11, 24))
+        new = [r for r in res["signals"] if r["rule_set"] == "new" and r["setup"] == "mcx_trend"]
         self.assertFalse([r for r in new if r.get("taken") and r["lot_risk"] > 15_000])
-        self.assertTrue(any("₹15,000 cap for SILVERM" in r["result"] for r in new))
 
     def test_too_big_even_for_the_mcx_limit_is_followed_as_blocked(self):
         from backend.mcx_replay import replay

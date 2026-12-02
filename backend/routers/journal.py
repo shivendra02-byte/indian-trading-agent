@@ -20,20 +20,58 @@ Decision = Literal["soft_rejected", "below_score", "not_selected", "shortlisted"
 Status = Literal["pending", "open", "closed", "no_fill"]
 
 
+Book = Literal["live", "shadow", "all"]
+DATE = r"^\d{4}-\d{2}-\d{2}$"
+
+
+def shadow_clause(book: str) -> tuple[str | None, tuple]:
+    """SQL for the Live / Shadow / All selector (2 Dec 2026): shadow = a segment or setup listed in
+    ``global.shadow_strategies`` (ORB, NIFTY options, reversal, VCP, …)."""
+    if book == "all":
+        return None, ()
+    from backend.decision.config import get_config
+    names = tuple(get_config().global_.shadow_strategies) or ("",)
+    marks = ", ".join("?" * len(names))
+    cond = f"(segment IN ({marks}) OR setup IN ({marks}))"
+    return (cond if book == "shadow" else f"NOT {cond}"), names + names
+
+
 @router.get("")
 def journal(
     segment: str | None = Query(None, pattern=r"^[a-z_]{1,32}$"),
     decision: Decision | None = None,
     status: Status | None = None,
-    limit: int = Query(200, ge=1, le=2000),
+    book: Book = "all",
+    date_from: str | None = Query(None, pattern=DATE, description="signal date from (inclusive)"),
+    date_to: str | None = Query(None, pattern=DATE, description="signal date to (inclusive)"),
+    limit: int = Query(200, ge=1, le=5000),
 ):
     clauses, params = [], []
     for column, value in (("segment", segment), ("decision", decision), ("track_status", status)):
         if value:
             clauses.append(f"{column} = ?")
             params.append(value)
+    if date_from:
+        clauses.append("signal_date >= ?")
+        params.append(date_from)
+    if date_to:
+        clauses.append("signal_date <= ?")
+        params.append(date_to)
+    cond, extra = shadow_clause(book)
+    if cond:
+        clauses.append(cond)
+        params.extend(extra)
     rows = list_records(" AND ".join(clauses) or "1=1", tuple(params), limit=limit)
     return {"count": len(rows), "records": rows}
+
+
+@router.get("/funnel")
+def funnel(date_from: str = Query(..., pattern=DATE), date_to: str = Query(..., pattern=DATE)):
+    """"Why no trade": for each scan, scans run → setups checked → valid → shortlisted, the top block
+    reasons; for each live book, AI reviewed / approved / alerted and why the rest weren't sent
+    (2 Dec 2026)."""
+    from backend.journal.funnel import funnel as build
+    return build(date_from, date_to)
 
 
 @router.get("/ai-today")

@@ -185,12 +185,18 @@ export const getHourlyScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/hour
 export const getOrbScan = () => fetchAPI(`/api/scans/orb`);
 export const runOrbScan = () => fetchAPI(`/api/scans/orb/run`, { method: "POST" });
 export const runHourlyScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/hourly/${group}/run`, { method: "POST" });
-export const getJournal = (params: { segment?: string; decision?: string; status?: string; limit?: number } = {}) => {
+export const getJournal = (params: {
+  segment?: string; decision?: string; status?: string; limit?: number;
+  book?: "live" | "shadow" | "all"; date_from?: string; date_to?: string;
+} = {}) => {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
   const qs = q.toString();
   return fetchAPI(`/api/journal${qs ? `?${qs}` : ""}`);
 };
+// "Why no trade" funnel per scan and live book for a date range (2 Dec 2026)
+export const getJournalFunnel = (dateFrom: string, dateTo: string) =>
+  fetchAPI(`/api/journal/funnel?date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}`);
 export const getLearningReport = (segment?: string) =>
   fetchAPI(`/api/journal/learning${segment ? `?segment=${encodeURIComponent(segment)}` : ""}`);
 export const trackJournal = () => fetchAPI(`/api/journal/track`, { method: "POST" });
@@ -206,7 +212,12 @@ export const runPostmortem = (data: { week_start?: string; with_ai?: boolean }) 
 
 // Rule backtester
 export const getRuleSets = () => fetchAPI(`/api/rule-backtests/rule-sets`);
-export const listRuleBacktests = () => fetchAPI(`/api/rule-backtests`);
+export const listRuleBacktests = (range: { from?: string; to?: string } = {}) => {
+  const q = new URLSearchParams({ limit: "500" });
+  if (range.from) q.set("date_from", range.from);
+  if (range.to) q.set("date_to", range.to);
+  return fetchAPI(`/api/rule-backtests?${q.toString()}`);
+};
 export const getRuleBacktest = (id: number) => fetchAPI(`/api/rule-backtests/${id}`);
 export const startRuleBacktest = (data: {
   segment: string;

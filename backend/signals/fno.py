@@ -35,7 +35,9 @@ from backend.signals.cash_swing import (
 )
 from backend.signals.regime import current_regime
 from backend.signals.selection import choose_shortlist, open_positions
-from backend.signals.setups import _relative_strength_points, evaluate, htf_trend, labelled_reasons, min_score, stage
+from backend.signals.setups import (
+    _relative_strength_points, apply_blocked_setups, evaluate, htf_trend, labelled_reasons, min_score, stage,
+)
 from backend.system_state import is_paused
 from tradingagents.utils.market_calendar import IST, MCX, NSE, session_windows
 
@@ -367,7 +369,11 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                               confirmations=confirmations, context=context_bars,
                               min_primary_bars=icfg.min_primary_bars,
                               stock_regime=current_regime(daily)["regime"] if daily else None,
-                              breakdown_shorts=breakdown_shorts(seg))
+                              breakdown_shorts=breakdown_shorts(seg),
+                              # per-book strict / scored (2 Dec 2026: NSE futures scored, MCX strict)
+                              selection_mode=(icfg.model_extra or {}).get("selection_mode"))
+        # per-book setup blocks, e.g. no breakout longs in a SIDEWAYS NIFTY (experiment, 2 Dec 2026)
+        apply_blocked_setups(candidates, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
         trend_cfg = mcx_trend.config_for(icfg.model_extra)
         if trend_cfg:   # 4H trend → 2H pullback → 1H trigger (MCX live; NSE futures shadow — 25 Nov 2026)
             # MCX: the commodity's own regime (as above). NSE: the stock / index's own daily regime.

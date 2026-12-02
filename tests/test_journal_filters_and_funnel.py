@@ -1,0 +1,142 @@
+"""Trade Journal period / Live-Shadow filters, the "why no trade" funnel and the Rule Backtest period
+filter (asked 2 Dec 2026)."""
+
+import json
+import unittest
+
+from tests._support import IsolatedStateTestCase
+
+
+def rec(**kw):
+    base = dict(instrument_token=1, exchange="NFO", signal_date="2026-12-01", signal_ts="2026-12-01T10:15:00",
+                direction="long", regime="STRONG_UP", score=70, entry=100.0, stop=96.0, target=108.0,
+                entry_date="2026-12-01", fill_until="2026-12-01T12:15:00", time_stop_date="2026-12-29",
+                segment="stock_futures", symbol="AAA", setup="pullback", decision="shortlisted")
+    return {**base, **kw}
+
+
+class JournalFilterTests(IsolatedStateTestCase, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        from backend.journal.store import add_records
+        add_records([
+            rec(symbol="AAA"),                                                         # live, this week
+            rec(symbol="BBB", setup="orb", decision="soft_rejected"),                  # shadow by setup
+            rec(symbol="NIFTY", segment="nifty_options", setup="opt_vwap_ema"),        # shadow by segment
+            rec(symbol="OLD", signal_date="2026-11-10", signal_ts="2026-11-10T10:15:00"),
+        ])
+
+    def get(self, **kw):
+        from backend.routers.journal import journal
+        args = dict(segment=None, decision=None, status=None, book="all", date_from=None, date_to=None, limit=200)
+        return {r["symbol"] for r in journal(**{**args, **kw})["records"]}
+
+    def test_book_selector(self):
+        self.assertEqual(self.get(), {"AAA", "BBB", "NIFTY", "OLD"})
+        self.assertEqual(self.get(book="live"), {"AAA", "OLD"})
+        self.assertEqual(self.get(book="shadow"), {"BBB", "NIFTY"})
+
+    def test_period(self):
+        self.assertEqual(self.get(book="live", date_from="2026-11-30", date_to="2026-12-06"), {"AAA"})
+        self.assertEqual(self.get(date_from="2026-11-01", date_to="2026-11-30"), {"OLD"})
+
+
+class FunnelTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_scans_and_books(self):
+        from backend.db import get_db
+        from backend.journal.funnel import funnel
+        from backend.journal.store import add_records, list_records, update_record
+        from backend.signals.cash_swing import ensure_scan_tables
+        ensure_scan_tables()
+        with get_db() as conn:
+            conn.execute("INSERT INTO scan_runs (segment, signal_date, started_at, status) VALUES "
+                         "('fno_1h', '2026-12-01', '2026-12-01T10:17:00', 'ok'), "
+                         "('fno_1h', '2026-12-01', '2026-12-01T11:17:00', 'blocked'), "
+                         "('mcx_1h', '2026-11-20', '2026-11-20T10:17:00', 'ok')")
+            rows = [(1, "fno_1h", "2026-12-01", "AAA", "pullback", 0,
+                     "long pullback: higher-timeframe trend does not agree; long breakout: no close beyond the 20-bar high", 0),
+                    (1, "fno_1h", "2026-12-01", "BBB", "pullback", 0, "long pullback: higher-timeframe trend does not agree", 0),
+                    (1, "fno_1h", "2026-12-01", "CCC", "breakout", 1, None, 1),
+                    (1, "fno_1h", "2026-12-01", "DDD", "reversal", 1, None, 0),          # shadow setup
+                    (1, "fno_1h", "2026-12-01", "EEE", "reversal", 0, "long reversal (shadow): extreme 9 bars ago", 0)]
+            conn.executemany("INSERT INTO scan_candidates (run_id, segment, signal_date, symbol, setup, valid, "
+                             "reject_reason, shortlisted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        add_records([rec(symbol="AAA"), rec(symbol="BBB"), rec(symbol="CCC"),
+                     rec(symbol="ORB1", setup="orb", decision="shortlisted")])
+        ids = {r["symbol"]: r["id"] for r in list_records()}
+        update_record(ids["AAA"], {"decision": "approved", "panel_decision": "approve", "panel": {"approved": True}})
+        update_record(ids["BBB"], {"decision": "rejected_panel", "panel_decision": "reject",
+                                   "reject_reason": "AI panel: entry at the high of the move"})
+        update_record(ids["CCC"], {"panel_decision": "not_sent",
+                                   "panel": {"skipped": "AI review limit reached (3/3 futures)", "alert": "sent"}})
+        out = funnel("2026-11-30", "2026-12-06")
+        self.assertEqual([s["segment"] for s in out["scans"]], ["fno_1h"])        # mcx run is outside the period
+        s = out["scans"][0]
+        self.assertEqual((s["runs_ok"], s["runs_other"], s["checked"]), (1, {"blocked": 1}, 5))
+        self.assertEqual((s["valid"], s["valid_shadow"], s["shortlisted"]), (1, 1, 1))
+        self.assertEqual(s["top_reasons"][0], {"reason": "long pullback: higher-timeframe trend does not agree",
+                                               "count": 2})
+        self.assertNotIn("shadow", json.dumps(s["top_reasons"]))                   # shadow reasons left out
+        self.assertEqual([b["segment"] for b in out["books"]], ["stock_futures"])   # ORB (shadow) left out
+        b = out["books"][0]
+        self.assertEqual((b["shortlisted"], b["sent_to_ai"], b["approved"], b["ai_rejected"], b["not_sent"],
+                          b["alerted"]), (3, 2, 1, 1, 1, 2))
+        self.assertEqual(b["not_sent_reasons"], [{"reason": "AI review limit reached (#/# futures)", "count": 1}])
+        self.assertEqual(b["ai_rejections"][0]["reason"], "entry at the high of the move")
+
+
+class RuleBacktestPeriodTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_runs_filtered_by_the_day_made(self):
+        from backend.backtest import engine
+        from backend.db import get_db
+        engine.ensure_tables()
+        with get_db() as conn:
+            for made in ("2026-11-20 10:00:00", "2026-12-01 10:00:00", "2026-12-02 09:00:00"):
+                conn.execute("INSERT INTO rule_backtests (created_at, segment, rule_set, start_date, end_date, status) "
+                             "VALUES (?, 'cash_swing', 'current', '2026-01-01', '2026-11-30', 'done')", (made,))
+        self.assertEqual(len(engine.list_runs(30)), 3)
+        self.assertEqual([r["created_at"][:10] for r in engine.list_runs(30, "2026-11-30", "2026-12-06")],
+                         ["2026-12-02", "2026-12-01"])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class BlockedSetupTests(IsolatedStateTestCase, unittest.TestCase):
+    """blocked_setups (2 Dec 2026): breakout longs in a SIDEWAYS NIFTY, as an experiment rule set."""
+
+    BLOCK = [{"setup": "breakout", "directions": ["long"], "regimes": ["SIDEWAYS"]}]
+
+    def test_helper(self):
+        from backend.signals.setups import apply_blocked_setups
+        cands = [{"setup": "breakout", "direction": "long", "valid": True, "trackable": True},
+                 {"setup": "breakout", "direction": "short", "valid": True, "trackable": True},
+                 {"setup": "pullback", "direction": "long", "valid": True, "trackable": True}]
+        self.assertEqual(apply_blocked_setups(cands, self.BLOCK, "STRONG_UP"), 0)
+        self.assertTrue(all(c["valid"] for c in cands))
+        self.assertEqual(apply_blocked_setups(cands, self.BLOCK, "SIDEWAYS"), 1)
+        self.assertEqual([c["valid"] for c in cands], [False, True, True])
+        self.assertTrue(cands[0]["trackable"])                                # still shadow-tracked
+        self.assertIn("blocked in SIDEWAYS", cands[0]["reject_reason"])
+        self.assertEqual(cands[0]["stages"][-1]["decision"], "fail")
+        self.assertEqual(apply_blocked_setups(cands, None, "SIDEWAYS"), 0)    # live: no blocks
+
+    def test_rule_sets(self):
+        from backend.decision.config import available_rule_sets, get_config, use_config
+        self.assertIsNone((get_config().instrument("stock_futures").model_extra or {}).get("blocked_setups"))
+        sets = available_rule_sets()
+        for name, mode in (("no_sideways_breakout_long", "scored"), ("futures_strict_no_sideways_breakout_long", None)):
+            with use_config(sets[name]):
+                cfg = get_config()
+                for seg in ("stock_futures", "index_futures"):
+                    extra = cfg.instrument(seg).model_extra or {}
+                    self.assertEqual(extra.get("blocked_setups"), self.BLOCK, (name, seg))
+                    self.assertEqual(extra.get("selection_mode"), mode, (name, seg))
+                for seg in ("mcx", "cash_swing"):
+                    self.assertIsNone((cfg.instrument(seg).model_extra or {}).get("blocked_setups"), (name, seg))
+
+    def test_backtest_runner_applies_the_book_blocks(self):
+        import inspect
+        from backend.backtest import engine
+        self.assertIn("apply_blocked_setups(cands", inspect.getsource(engine))   # live scan: test_fno_scan

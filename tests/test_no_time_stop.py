@@ -13,9 +13,11 @@ class NoTimeStopTest(unittest.TestCase):
     def test_config_per_instrument(self):
         cfg = get_config()
         for name in ("stock_futures", "index_futures", "mcx", "cash_swing", "cup_handle"):
-            self.assertFalse(cfg.instrument(name).time_stop, name)
+            # MCX: 3-day time stop again since 2 Dec 2026 (trades held a few hours to 3 days)
+            self.assertEqual(cfg.instrument(name).time_stop, name == "mcx", name)
             self.assertEqual(cfg.exit_rule(name)["mode"], "breakeven_trail", name)
             self.assertEqual(cfg.exit_rule(name)["breakeven_at_r"], 1.0)
+        self.assertEqual(cfg.instrument("mcx").hold_trading_days, 3)
         self.assertEqual(cfg.instrument("cash_swing").max_hold_trading_days, 60)
         self.assertEqual(cfg.instrument("cup_handle").max_hold_trading_days, 120)
 
@@ -43,9 +45,11 @@ class NoTimeStopTest(unittest.TestCase):
         self.assertGreater(out["pnl_r"], 1.0)
 
     def test_alert_says_no_time_stop(self):
-        line = _exit_line({"segment": "mcx", "time_stop_date": "2026-12-18"})
+        line = _exit_line({"segment": "stock_futures", "time_stop_date": "2026-12-18"})
         self.assertIn("no time stop", line)
         self.assertIn("breakeven at 1R", line)
+        mcx = _exit_line({"segment": "mcx", "time_stop_date": "2026-12-04"})   # 2 Dec 2026: 3-day time stop
+        self.assertIn("Time stop: close of 2026-12-04", mcx)
         cash = _exit_line({"segment": "cash_swing", "time_stop_date": "2027-02-19"})
         self.assertIn("no time stop", cash)
         self.assertIn("safety exit after 60 trading days", cash)

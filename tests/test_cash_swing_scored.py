@@ -13,13 +13,16 @@ class CashSwingScoredTests(unittest.TestCase):
         return next(c for c in evaluate(bars, test_two_stage_and_cup.downtrend_weekly(), regime,
                                         directions=("long",), **kw) if c["setup"] == "breakout")
 
-    def test_only_cash_swing_is_scored(self):
+    def test_scored_books(self):
+        """Cash swing scored since 30 Nov 2026, NSE stock/index futures since 2 Dec; MCX stays strict."""
         from backend.decision.config import get_config
         from backend.signals import cash_swing
         cfg = get_config()
-        self.assertEqual(cfg.global_.selection.mode, "strict")                 # futures / MCX unchanged
+        self.assertEqual(cfg.global_.selection.mode, "strict")                 # MCX (no override)
         self.assertEqual(cash_swing.settings()["selection_mode"], "scored")
-        self.assertIsNone((cfg.instrument("stock_futures").model_extra or {}).get("selection_mode"))
+        for seg in ("stock_futures", "index_futures"):
+            self.assertEqual((cfg.instrument(seg).model_extra or {}).get("selection_mode"), "scored", seg)
+        self.assertIsNone((cfg.instrument("mcx").model_extra or {}).get("selection_mode"))
 
     def test_scored_keeps_a_weekly_downtrend_breakout_with_a_penalty(self):
         strict = self._breakout("STRONG_UP")
@@ -49,7 +52,7 @@ class CashSwingScoredTests(unittest.TestCase):
             self.assertIsNone(cash_swing.settings()["selection_mode"])
         live = Path("config/decision_engine.yaml").read_text().splitlines()
         base = Path(sets["cash_swing_strict"]).read_text().splitlines()
-        self.assertEqual([l for l in live if "selection_mode" not in l],
+        self.assertEqual([l for l in live if "selection_mode: scored         # 30 Nov" not in l],
                          [l for l in base if not l.startswith("# ") or l in live])
 
 

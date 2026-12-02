@@ -67,8 +67,10 @@ def start(data: RunRequest):
 
 
 @router.get("")
-def runs(limit: int = Query(30, ge=1, le=200)):
-    return {"runs": engine.list_runs(limit)}
+def runs(limit: int = Query(30, ge=1, le=500),
+         date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+         date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
+    return {"runs": engine.list_runs(limit, date_from, date_to)}
 
 
 @router.get("/compare")

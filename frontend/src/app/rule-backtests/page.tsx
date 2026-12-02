@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -13,10 +13,15 @@ import {
   listRuleBacktests,
   startRuleBacktest,
 } from "@/lib/api";
+import {
+  DEFAULT_PERIOD, PeriodFilter, describeRange, loadPeriod, periodRange, savePeriod, type Period, type Range,
+} from "@/components/PeriodFilter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/utils";
+
+const PERIOD_KEY = "rule-backtests.period";
 
 type Stats = {
   n: number;
@@ -391,6 +396,8 @@ export default function RuleBacktestsPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<HistoryProgress>({ status: "idle" });
+  const [period, setPeriod] = useState<Period>(DEFAULT_PERIOD);
+  const [range, setRange] = useState<Range>({});
 
   const fetchHistory = useCallback(() => {
     getHistoryProgress()
@@ -409,21 +416,37 @@ export default function RuleBacktestsPage() {
     return () => clearInterval(t);
   }, [downloading, fetchHistory]);
 
-  const fetchData = useCallback(() => {
-    Promise.all([getRuleSets(), listRuleBacktests()])
+  // Runs are listed for the chosen period (the day each run was made; this week by default, 2 Dec 2026).
+  const fetchRuns = useCallback((p: Period) => {
+    const r = periodRange(p);
+    Promise.all([getRuleSets(), listRuleBacktests(r)])
       .then((res) => {
         const [sets, list] = res as [{ rule_sets: string[]; segments: string[] }, { runs: RunRow[] }];
         setRuleSets(sets.rule_sets);
         setSegments(sets.segments);
         setRuns(list.runs);
+        setPeriod(p);
+        setRange(r);
       })
       .catch((e) => toast.error(errorMessage(e, "Could not load backtests")))
       .finally(() => setLoading(false));
   }, []);
 
+  const periodRef = useRef<Period>(DEFAULT_PERIOD);
+  const fetchData = useCallback(() => fetchRuns(periodRef.current), [fetchRuns]);
+
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    periodRef.current = loadPeriod(PERIOD_KEY);
+    fetchRuns(periodRef.current);
+  }, [fetchRuns]);
+
+  const changePeriod = (p: Period) => {
+    periodRef.current = p;
+    setPeriod(p);
+    savePeriod(PERIOD_KEY, p);
+    setLoading(true);
+    fetchRuns(p);
+  };
 
   const running = runs.some((r) => r.status === "running");
   useEffect(() => {
@@ -565,8 +588,10 @@ export default function RuleBacktestsPage() {
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="flex items-center text-sm">
+          <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
             Runs
+            <PeriodFilter value={period} onChange={changePeriod} />
+            <span className="text-xs font-normal text-muted-foreground">{runs.length} · made {describeRange(range)}</span>
             {runs.some((r) => r.status !== "running") && (
               <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs text-red-600" onClick={() => remove("all")}>
                 <Trash2 className="mr-1 h-3 w-3" />
@@ -579,7 +604,9 @@ export default function RuleBacktestsPage() {
           {loading ? (
             <Loader2 className="h-5 w-5 animate-spin" />
           ) : runs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No runs yet. Download history first, then run.</p>
+            <p className="text-sm text-muted-foreground">
+              No runs made in this period ({describeRange(range)}). Pick &quot;All&quot; to see older runs, or download history first, then run.
+            </p>
           ) : (
             <div className="space-y-2">
               {runs.map((r) => (
