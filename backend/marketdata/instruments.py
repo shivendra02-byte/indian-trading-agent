@@ -122,6 +122,13 @@ def refresh_instruments(client) -> dict:
                 for r in rows
             ],
         )
+        # keep every MCX contract after it leaves the master (roll stitching, 1 Dec 2026)
+        conn.executemany(
+            """INSERT OR IGNORE INTO mcx_contracts (instrument_token, name, tradingsymbol, expiry, first_seen)
+               VALUES (?, ?, ?, ?, ?)""",
+            [(int(r["instrument_token"]), r.get("name") or "", r.get("tradingsymbol") or "", _iso(r.get("expiry")), today)
+             for r in rows if r.get("segment") == "MCX-FUT" and r.get("expiry")],
+        )
     return instrument_summary()
 
 

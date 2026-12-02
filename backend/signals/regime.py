@@ -56,11 +56,22 @@ def _cfg():
     return get_config().global_.regime
 
 
+def regime_cfg(overrides: dict | None = None):
+    """``global.regime`` with ``overrides`` on top (e.g. the MCX 4H regime's own thresholds,
+    1 Dec 2026). Without overrides: the live object itself."""
+    base = _cfg()
+    if not overrides:
+        return base
+    from types import SimpleNamespace
+    return SimpleNamespace(**{**base.model_dump(), **overrides})
+
+
 def label_series(bars: Sequence[dict], confirm_days: int | None = None,
-                 adx_trend_exit: float | None = None) -> list[str | None]:
+                 adx_trend_exit: float | None = None, cfg=None) -> list[str | None]:
     """Daily labels. ``confirm_days`` / ``adx_trend_exit`` override the config's hysteresis
-    settings (backtests of variants); None = use the config."""
-    cfg = _cfg()
+    settings (backtests of variants); None = use the config. ``cfg``: thresholds from
+    ``regime_cfg()`` (other bar sizes, e.g. 4H); None = ``global.regime``."""
+    cfg = cfg or _cfg()
     confirm = int(confirm_days if confirm_days is not None else getattr(cfg, "confirm_days", 1) or 1)
     exit_adx = adx_trend_exit if adx_trend_exit is not None else getattr(cfg, "adx_trend_exit", None)
     st = get_config().strategy("pullback")
@@ -170,15 +181,20 @@ def high_vol_trends(bars: Sequence[dict]) -> list[str | None]:
 
 
 def current_regime(bars: Sequence[dict], high_vol_trend: bool = False, confirm_days: int | None = None,
-                   adx_trend_exit: float | None = None) -> dict:
+                   adx_trend_exit: float | None = None, cfg=None, unit: str = "daily") -> dict:
     """Regime for the last bar, with the instability check. Fails closed (UNSTABLE)
     when there isn't enough history. ``high_vol_trend``: see the module docstring;
-    ``confirm_days`` / ``adx_trend_exit``: hysteresis overrides (see ``label_series``)."""
-    cfg = _cfg()
+    ``confirm_days`` / ``adx_trend_exit``: hysteresis overrides (see ``label_series``);
+    ``cfg`` / ``unit``: other thresholds and bar size (MCX 4H regime, 1 Dec 2026)."""
+    custom = cfg is not None
+    cfg = cfg or _cfg()
     if len(bars) < cfg.min_daily_bars:
-        return {"regime": UNSTABLE, "reason": f"only {len(bars)} daily bars (need {cfg.min_daily_bars})"}
-    labels = (label_series(bars) if confirm_days is None and adx_trend_exit is None
-              else label_series(bars, confirm_days, adx_trend_exit))
+        return {"regime": UNSTABLE, "reason": f"only {len(bars)} {unit} bars (need {cfg.min_daily_bars})"}
+    if custom:
+        labels = label_series(bars, confirm_days, adx_trend_exit, cfg=cfg)
+    else:
+        labels = (label_series(bars) if confirm_days is None and adx_trend_exit is None
+                  else label_series(bars, confirm_days, adx_trend_exit))
     n = cfg.instability_window
     trends = high_vol_trends(bars) if high_vol_trend else [None] * len(bars)
     pairs = [(l, t) for l, t in zip(labels[-n:], trends[-n:]) if l is not None]
@@ -189,7 +205,8 @@ def current_regime(bars: Sequence[dict], high_vol_trend: bool = False, confirm_d
     changes = _changes(families)
     out_trend = (pairs[-1][1] if recent[-1] == HIGH_VOL else direction(recent[-1])) if high_vol_trend else None
     if changes >= cfg.instability_changes:
-        return {"regime": UNSTABLE, "reason": f"regime changed {changes} times in {cfg.instability_window} days",
+        return {"regime": UNSTABLE, "reason": f"regime changed {changes} times in {cfg.instability_window} {unit} bars"
+                if custom else f"regime changed {changes} times in {cfg.instability_window} days",
                 "raw": recent[-1]}
     out = {"regime": recent[-1], "reason": "", "raw": recent[-1]}
     if high_vol_trend:
