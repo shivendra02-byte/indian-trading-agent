@@ -101,3 +101,42 @@ class RuleBacktestPeriodTests(IsolatedStateTestCase, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BlockedSetupTests(IsolatedStateTestCase, unittest.TestCase):
+    """blocked_setups (2 Dec 2026): breakout longs in a SIDEWAYS NIFTY, as an experiment rule set."""
+
+    BLOCK = [{"setup": "breakout", "directions": ["long"], "regimes": ["SIDEWAYS"]}]
+
+    def test_helper(self):
+        from backend.signals.setups import apply_blocked_setups
+        cands = [{"setup": "breakout", "direction": "long", "valid": True, "trackable": True},
+                 {"setup": "breakout", "direction": "short", "valid": True, "trackable": True},
+                 {"setup": "pullback", "direction": "long", "valid": True, "trackable": True}]
+        self.assertEqual(apply_blocked_setups(cands, self.BLOCK, "STRONG_UP"), 0)
+        self.assertTrue(all(c["valid"] for c in cands))
+        self.assertEqual(apply_blocked_setups(cands, self.BLOCK, "SIDEWAYS"), 1)
+        self.assertEqual([c["valid"] for c in cands], [False, True, True])
+        self.assertTrue(cands[0]["trackable"])                                # still shadow-tracked
+        self.assertIn("blocked in SIDEWAYS", cands[0]["reject_reason"])
+        self.assertEqual(cands[0]["stages"][-1]["decision"], "fail")
+        self.assertEqual(apply_blocked_setups(cands, None, "SIDEWAYS"), 0)    # live: no blocks
+
+    def test_rule_sets(self):
+        from backend.decision.config import available_rule_sets, get_config, use_config
+        self.assertIsNone((get_config().instrument("stock_futures").model_extra or {}).get("blocked_setups"))
+        sets = available_rule_sets()
+        for name, mode in (("no_sideways_breakout_long", "scored"), ("futures_strict_no_sideways_breakout_long", None)):
+            with use_config(sets[name]):
+                cfg = get_config()
+                for seg in ("stock_futures", "index_futures"):
+                    extra = cfg.instrument(seg).model_extra or {}
+                    self.assertEqual(extra.get("blocked_setups"), self.BLOCK, (name, seg))
+                    self.assertEqual(extra.get("selection_mode"), mode, (name, seg))
+                for seg in ("mcx", "cash_swing"):
+                    self.assertIsNone((cfg.instrument(seg).model_extra or {}).get("blocked_setups"), (name, seg))
+
+    def test_backtest_runner_applies_the_book_blocks(self):
+        import inspect
+        from backend.backtest import engine
+        self.assertIn("apply_blocked_setups(cands", inspect.getsource(engine))   # live scan: test_fno_scan

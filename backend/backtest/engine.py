@@ -34,7 +34,7 @@ from backend.marketdata.instruments import fno_universe, spot_instrument
 from backend.signals import events
 from backend.signals.cash_swing import avg_turnover
 from backend.signals.regime import current_regime, label_series, regime_at
-from backend.signals.setups import _relative_strength_points, evaluate
+from backend.signals.setups import _relative_strength_points, apply_blocked_setups, evaluate
 from tradingagents.utils.market_calendar import NSE, is_trading_day
 
 SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "stock_futures_proxy", "orb_proxy",
@@ -567,6 +567,7 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                              rs_override=rs, confirmations=confirmations, context=context,
                              min_primary_bars=inst.min_primary_bars, volume_available=volume_available,
                              stock_regime=own_regime, selection_mode=(inst.model_extra or {}).get("selection_mode"))
+            apply_blocked_setups(cands, (inst.model_extra or {}).get("blocked_setups"), regime)
             funnel.candidates(cands)
             for c in cands:
                 if not c.get("trackable"):
