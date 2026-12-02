@@ -229,6 +229,7 @@ instruments:
   stock_futures:
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
+    selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
     orb_universe_size: 25          # top F&O stocks by 20-day turnover
     primary_tf: 60minute
@@ -287,6 +288,7 @@ instruments:
   index_futures:
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
+    selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     primary_tf: 60minute
     confirmation_tfs: [2h, 4h]
     context_tfs: [day]
@@ -335,7 +337,7 @@ instruments:
                       COPPER: 2500, ZINC: 5000, ZINCMINI: 1000}   # ₹ per ₹1/kg; copper/zinc only for My futures trades (30 Nov 2026)
     one_lot_max_risk_pct: 3.5      # agreed 25 Nov 2026: sizing stays 1%, but when even 1 lot risks more, take 1 lot
     max_lot_risk_rupees:           # agreed 26 Nov 2026: skip the trade when one lot's stop risks more than this (checked after the 3 ATR cap)
-      SILVERM: 15000
+      SILVERM: 25000            # 2 Dec 2026: was 15,000 (replay: the cap blocked most silver signals); 2.5% of capital
                                    # if it risks ≤ 3.5% (₹35,000) — lets gold/silver trade with wide stops; crude isn't sized up
     breakdown_shorts:              # agreed 25 Nov 2026: short breakdowns below the 20-bar low (gold, silver, crude, gas)
       enabled: true
@@ -471,7 +473,7 @@ instruments:
       skip_surveillance: true      # skip stocks on an NSE ASM/GSM stage (daily file; unknown → not skipped, noted)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the hold no longer blocks the scan (named in the alert)
     results_check: false           # 30 Nov 2026: no results-date rejection (unknown Yahoo dates blocked every stock); next date shown in the alert
-    selection_mode: scored         # 30 Nov 2026: cash swing only — HTF/confirmation/regime misses cost score points instead of rejecting; futures/MCX stay strict (global.selection.mode)
+    selection_mode: scored         # 30 Nov 2026: HTF/confirmation/regime misses cost score points instead of rejecting (NSE futures too since 2 Dec; MCX strict = global.selection.mode)
     enabled: true
     primary_tf: day
     confirmation_tfs: [4h]         # must not be against the trade

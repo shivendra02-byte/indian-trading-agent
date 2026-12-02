@@ -674,7 +674,9 @@ def was_alerted(sp: dict) -> bool:
 def blocks_index(sp: dict) -> bool:
     """An open spread that stops a new one on the same index (30 Nov 2026): one you were alerted
     on, or one still waiting for its review. A spread that was tracked but never reviewed or
-    alerted (``not_sent``: lower score in the run, shadow) no longer blocks."""
+    alerted (``not_sent``: lower score in the run, shadow) no longer blocks. Since 2 Dec 2026 only
+    a spread opened the same day holds its index (the scans check ``signal_date``); ``max_open``
+    still counts every alerted open spread."""
     return was_alerted(sp) or (sp.get("decision") == "shortlisted" and not sp.get("panel_decision"))
 
 
@@ -752,7 +754,8 @@ def run_eod(day: date | None = None, llm_call: Callable[[str], tuple[str, str]] 
                 "note": "intraday mode: new spreads come from the 15-minute scan; this run only followed "
                         "spreads no 1H check reached today"}
     open_now = spreads("open")
-    held = {s["symbol"] for s in open_now if blocks_index(s)}
+    # 2 Dec 2026: only a spread opened today holds its index; one carried from an earlier day doesn't
+    held = {s["symbol"] for s in open_now if blocks_index(s) and s.get("signal_date") == iso}
     cache: dict = {}
     results, new = {}, []
     for symbol in cfg["symbols"]:
@@ -1018,7 +1021,8 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
         return {"status": "skipped", "reason": "NSE is closed — the spread scan runs after each 15-minute bar "
                                                "in market hours", "alignment": alignment(now)["symbols"]}
     open_now = spreads("open")
-    held = {s["symbol"] for s in open_now if blocks_index(s)}
+    # 2 Dec 2026: only a spread opened today holds its index; one carried from an earlier day doesn't
+    held = {s["symbol"] for s in open_now if blocks_index(s) and s.get("signal_date") == iso}
     cache, bars = {}, {}
     results, new, signals = {}, [], {}
     for symbol in cfg["symbols"]:

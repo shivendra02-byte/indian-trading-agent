@@ -63,8 +63,11 @@ class RollStitchLiveTests(IsolatedStateTestCase, unittest.TestCase):
         from tests.test_fno_scan import FakeQuoteKite
         h = hourly(falling_legs())[:408]                       # last bar = the 27 Oct 15:00 trigger
         store_rolled_silverm(self.db, h, "2026-10-26")
-        res = run_hourly_scan("mcx", now=datetime(2026, 10, 27, 16, 5), client=FakeQuoteKite())
+        from backend.signals import fno
+        with mock.patch.object(fno, "evaluate", wraps=fno.evaluate) as ev:
+            res = run_hourly_scan("mcx", now=datetime(2026, 10, 27, 16, 5), client=FakeQuoteKite())
         self.assertEqual(res["status"], "ok", res)
+        self.assertEqual({c.kwargs.get("selection_mode") for c in ev.call_args_list}, {None})   # MCX stays strict
         self.assertEqual(res["shortlisted"], ["SILVERM"])
         ensure_journal_table()
         with self.db.get_db() as conn:
@@ -157,7 +160,7 @@ class RuleSetTests(IsolatedStateTestCase, unittest.TestCase):
     def test_experiments_change_only_mcx(self):
         from backend.decision.config import available_rule_sets, get_config, use_config
         live = get_config()
-        self.assertFalse(live.instrument("mcx").time_stop)
+        self.assertTrue(live.instrument("mcx").time_stop)                     # live since 2 Dec 2026
         self.assertNotIn("regime_timeframe", live.instrument("mcx").model_extra or {})
         sets = available_rule_sets()
         for name, tf, daily_ctx in (("mcx_daily_3d", None, None), ("mcx_4h", "4h", None), ("mcx_4h_daily", "4h", True)):

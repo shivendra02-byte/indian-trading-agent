@@ -367,7 +367,9 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                               confirmations=confirmations, context=context_bars,
                               min_primary_bars=icfg.min_primary_bars,
                               stock_regime=current_regime(daily)["regime"] if daily else None,
-                              breakdown_shorts=breakdown_shorts(seg))
+                              breakdown_shorts=breakdown_shorts(seg),
+                              # per-book strict / scored (2 Dec 2026: NSE futures scored, MCX strict)
+                              selection_mode=(icfg.model_extra or {}).get("selection_mode"))
         trend_cfg = mcx_trend.config_for(icfg.model_extra)
         if trend_cfg:   # 4H trend → 2H pullback → 1H trigger (MCX live; NSE futures shadow — 25 Nov 2026)
             # MCX: the commodity's own regime (as above). NSE: the stock / index's own daily regime.

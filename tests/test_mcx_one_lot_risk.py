@@ -19,15 +19,16 @@ class LotsWithinRiskTests(unittest.TestCase):
         self.assertEqual(lots_within_risk("stock_futures", 21_144), (0, None))  # NSE unchanged
 
     def test_silverm_rupee_cap(self):
-        # agreed 26 Nov 2026: a SILVERM lot whose stop risks more than ₹15,000 is skipped
+        # agreed 26 Nov 2026 at ₹15,000, raised to ₹25,000 on 2 Dec: a SILVERM lot risking more is skipped
         from backend.decision.config import lot_risk_cap, lots_within_risk
-        self.assertEqual(lot_risk_cap("mcx", "SILVERM"), 15000)
+        self.assertEqual(lot_risk_cap("mcx", "SILVERM"), 25000)
         self.assertIsNone(lot_risk_cap("mcx", "GOLDM"))
-        self.assertEqual(lots_within_risk("mcx", 15_000, "SILVERM")[0], 1)
-        lots, note = lots_within_risk("mcx", 21_144, "SILVERM")
+        self.assertEqual(lots_within_risk("mcx", 21_144, "SILVERM")[0], 1)      # blocked under the old ₹15,000
+        self.assertEqual(lots_within_risk("mcx", 25_000, "SILVERM")[0], 1)
+        lots, note = lots_within_risk("mcx", 28_148, "SILVERM")
         self.assertEqual(lots, 0)
-        self.assertIn("₹15,000 cap for SILVERM", note)
-        self.assertEqual(lots_within_risk("mcx", 21_144, "GOLDM")[0], 1)       # gold keeps the 3.5% rule
+        self.assertIn("₹25,000 cap for SILVERM", note)
+        self.assertEqual(lots_within_risk("mcx", 28_148, "GOLDM")[0], 1)       # gold keeps the 3.5% rule
         self.assertEqual(lots_within_risk("mcx", 21_144)[0], 1)                # no symbol → old rule (tracker)
 
     def test_tracker_sizes_like_the_scan(self):

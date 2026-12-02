@@ -265,6 +265,21 @@ class BookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertNotEqual(third["results"]["NIFTY"], "spread already open")
         self.assertFalse(spreads.blocks_index(spreads.spreads("open")[0]))
 
+    def test_spread_from_an_earlier_day_does_not_block_the_index(self):
+        """2 Dec 2026: an approved spread still open from an earlier day no longer holds its index;
+        one opened today still does."""
+        from backend.db import get_db
+        reply = '{"decision": "approve", "confidence": 75, "reasons": ["trend up"], "risks": []}'
+        with mock.patch.object(spreads, "_send", return_value="sent"):
+            spreads.run_eod(date(2025, 11, 19), llm_call=lambda p: (reply, "m"))
+            same_day = spreads.run_eod(date(2025, 11, 19), llm_call=lambda p: (reply, "m"))
+            self.assertEqual(same_day["results"]["NIFTY"], "spread already open")
+            with get_db() as conn:   # the same open spread, as if opened the day before
+                conn.execute("UPDATE option_spreads SET signal_date = '2025-11-18'")
+            next_day = spreads.run_eod(date(2025, 11, 19), llm_call=lambda p: (reply, "m"))
+        self.assertNotEqual(next_day["results"].get("NIFTY"), "spread already open")
+        self.assertTrue(spreads.was_alerted(spreads.spreads("open")[0]))   # still open, still counts for max_open
+
     def test_alerted_spreads(self):
         self.assertTrue(spreads.was_alerted({"decision": "approved", "alert": None}))
         self.assertTrue(spreads.was_alerted({"decision": "shortlisted", "alert": "sent"}))   # rules-only alert

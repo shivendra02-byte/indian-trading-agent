@@ -231,6 +231,7 @@ instruments:
   stock_futures:
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
+    selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
     orb_universe_size: 25          # top F&O stocks by 20-day turnover
     primary_tf: 60minute
@@ -289,6 +290,7 @@ instruments:
   index_futures:
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
+    selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     primary_tf: 60minute
     confirmation_tfs: [2h, 4h]
     context_tfs: [day]
@@ -323,7 +325,7 @@ instruments:
     shortlist_per_scan: 5
     entry_valid_bars: 2
     hold_trading_days: 3           # RBI/Budget/results checked for these days after entry (no time exit, see time_stop)
-    time_stop: false               # agreed 23 Nov 2026: no 3-day time stop; exit = target, stop or trailing stop
+    time_stop: true                # 2 Dec 2026: MCX trades held at most 3 trading days (replay: no change in R, matches the few-hours-to-3-days plan)
     exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 1.5}
                                    # stop to breakeven after 1R, then 2 ATR behind the best close; futures exit by the session before expiry
     no_entry_first_minutes: 15
@@ -333,7 +335,7 @@ instruments:
     value_per_point: {GOLDM: 10, SILVERM: 5, CRUDEOILM: 10, NATGASMINI: 250}
     one_lot_max_risk_pct: 3.5      # agreed 25 Nov 2026: sizing stays 1%, but when even 1 lot risks more, take 1 lot
     max_lot_risk_rupees:           # agreed 26 Nov 2026: skip the trade when one lot's stop risks more than this (checked after the 3 ATR cap)
-      SILVERM: 15000
+      SILVERM: 25000            # 2 Dec 2026: was 15,000 (replay: the cap blocked most silver signals); 2.5% of capital
                                    # if it risks ≤ 3.5% (₹35,000) — lets gold/silver trade with wide stops; crude isn't sized up
     breakdown_shorts:              # agreed 25 Nov 2026: short breakdowns below the 20-bar low (gold, silver, crude, gas)
       enabled: true

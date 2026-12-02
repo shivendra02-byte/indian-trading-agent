@@ -87,9 +87,9 @@ class LiveSelectionTests(IsolatedStateTestCase, unittest.TestCase):
                     direction="long", regime="SIDEWAYS", score=70, entry=100.0, stop=96.0, target=108.0,
                     entry_date="2026-11-20", fill_until="2026-11-20T12:15:00", time_stop_date="2026-11-25")
         add_records([
-            {**base, "segment": "stock_futures", "symbol": "AAA", "setup": "pullback", "decision": "shortlisted"},
+            {**base, "segment": "stock_futures", "symbol": "AAA", "setup": "pullback", "decision": "approved"},
             {**base, "segment": "stock_futures", "symbol": "BBB", "setup": "pullback", "decision": "soft_rejected"},
-            {**base, "segment": "cash_swing", "symbol": "CCC", "setup": "pullback", "decision": "shortlisted"},
+            {**base, "segment": "cash_swing", "symbol": "CCC", "setup": "pullback", "decision": "approved"},
         ])
 
     def rows(self):
@@ -105,6 +105,25 @@ class LiveSelectionTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(rows[0]["selection_skip"], "already in a trade on AAA")
         self.assertIn("ranked higher", rows[2]["selection_skip"])
         self.assertEqual(rows[0]["stages"][-1]["stage"], "selection")
+
+    def test_only_alerted_or_awaiting_review_blocks(self):
+        """2 Dec 2026: a shortlisted record that was never reviewed or alerted no longer blocks."""
+        from datetime import datetime
+        from backend.journal.store import add_records, list_records, update_record
+        from backend.signals.selection import open_positions
+        base = dict(instrument_token=1, exchange="MCX", signal_date="2026-11-24", signal_ts="2026-11-24T19:00:00",
+                    direction="short", regime="HIGH_VOL", score=88, entry=100.0, stop=104.0, target=88.0,
+                    entry_date="2026-11-24", fill_until="2026-11-24T21:00:00", time_stop_date="2026-11-27",
+                    segment="mcx", setup="breakout", decision="shortlisted")
+        add_records([{**base, "symbol": s} for s in ("SILVERM", "GOLDM", "CRUDEOILM")])
+        ids = {r["symbol"]: r["id"] for r in list_records("segment = 'mcx'")}
+        update_record(ids["SILVERM"], {"panel_decision": "not_sent"})                             # never told → free
+        update_record(ids["GOLDM"], {"panel_decision": "not_sent", "panel": {"alert": "sent"}})   # rules-only alert
+        # CRUDEOILM: no panel decision yet → awaiting review
+        during = open_positions(["mcx"], now=datetime(2026, 11, 24, 20, 0))
+        self.assertEqual(during, {("mcx", "GOLDM"), ("mcx", "CRUDEOILM")})
+        after = open_positions(["mcx"], now=datetime(2026, 11, 25, 10, 0))   # entry window over, never reviewed
+        self.assertEqual(after, {("mcx", "GOLDM")})
 
     def test_switch_off_keeps_old_behaviour(self):
         from unittest import mock

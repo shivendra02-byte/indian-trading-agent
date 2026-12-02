@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bot, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
-import { getJournal, getJournalUsage, getLearningReport, getOptionSpreads, markJournalAction, runAiPanel, trackJournal } from "@/lib/api";
+import {
+  getJournal, getJournalFunnel, getJournalUsage, getLearningReport, getOptionSpreads, markJournalAction, runAiPanel, trackJournal,
+} from "@/lib/api";
+import {
+  DEFAULT_PERIOD, PeriodFilter, describeRange, loadPeriod, periodRange, savePeriod, type Period, type Range,
+} from "@/components/PeriodFilter";
+import { WhyNoTrade, type Funnel } from "@/components/journal/WhyNoTrade";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -233,25 +239,29 @@ function spreadReview(s: SpreadRow): string {
   return s.panel_decision;
 }
 
-function OptionSpreadsSection() {
-  const [rows, setRows] = useState<SpreadRow[] | null>(null);
+// Open spreads are always shown; closed ones only when their signal date is inside the period.
+function inRange(day: string, r: Range): boolean {
+  return (!r.from || day >= r.from) && (!r.to || day <= r.to);
+}
+
+function OptionSpreadsSection({ range }: { range: Range }) {
+  const [all, setAll] = useState<{ open: SpreadRow[]; closed: SpreadRow[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     getOptionSpreads()
-      .then((res) => {
-        const r = res as { open: SpreadRow[]; closed: SpreadRow[] };
-        setRows([...r.open, ...r.closed.slice(0, 30)]);
-      })
+      .then((res) => setAll(res as { open: SpreadRow[]; closed: SpreadRow[] }))
       .catch((e) => setError(errorMessage(e, "Could not load option spreads")));
   }, []);
+  const rows = all ? [...all.open, ...all.closed.filter((s) => inRange(s.signal_date, range))] : null;
 
   return (
     <div className="space-y-2">
       <h2 className="font-semibold">Option spreads</h2>
       <p className="text-xs text-muted-foreground">
-        Kept in their own book (open, then the last 30 closed). Only AI-approved or alerted spreads count on
-        Today&apos;s P&amp;L and block a new spread on the same index; details on the Option Spreads page.
+        Kept in their own book: every open spread, then the closed ones of the chosen period. Only AI-approved or
+        alerted spreads count on Today&apos;s P&amp;L; a spread blocks a new one on the same index only on the day it
+        was opened. Details on the Option Spreads page.
       </p>
       {error ? (
         <p className="text-xs text-red-600">{error}</p>
@@ -299,35 +309,67 @@ function OptionSpreadsSection() {
   );
 }
 
+const PERIOD_KEY = "journal.period";
+type BookChoice = "live" | "shadow" | "all";
+const BOOKS: { value: BookChoice; label: string }[] = [
+  { value: "live", label: "Live trades" }, { value: "shadow", label: "Shadow (tracked only)" }, { value: "all", label: "All" },
+];
+
 export default function JournalPage() {
   const [report, setReport] = useState<Report | null>(null);
   const [records, setRecords] = useState<JournalRecord[]>([]);
   const [decision, setDecision] = useState("");
+  const [period, setPeriod] = useState<Period>(DEFAULT_PERIOD);
+  const [book, setBook] = useState<BookChoice>("live");
+  const [range, setRange] = useState<Range>({});
+  const [funnel, setFunnel] = useState<Funnel | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [usage, setUsage] = useState<Usage | null>(null);
 
-  const fetchData = useCallback((dec: string) => {
-    Promise.all([getLearningReport(), getJournal({ decision: dec || undefined, limit: 300 }),
-      getJournalUsage().catch(() => null)])
+  // Live / Shadow / All and the period (this week by default) filter the records; the funnel
+  // ("why no trade") covers the same period. The learning report stays all-time.
+  const fetchData = useCallback((dec: string, p: Period, bk: BookChoice) => {
+    const r = periodRange(p);
+    const today = periodRange(DEFAULT_PERIOD).to ?? "";   // "this week" ends today
+    Promise.all([getLearningReport(),
+      getJournal({ decision: dec || undefined, book: bk, date_from: r.from, date_to: r.to, limit: 1000 }),
+      getJournalUsage().catch(() => null),
+      getJournalFunnel(r.from ?? "2000-01-01", r.to ?? today).catch(() => null)])
       .then((res) => {
-        const [rep, jr, us] = res as [Report, { records: JournalRecord[] }, Usage | null];
+        const [rep, jr, us, fn] = res as [Report, { records: JournalRecord[] }, Usage | null, Funnel | null];
         setReport(rep);
         setRecords(jr.records);
         setUsage(us);
+        setFunnel(fn);
+        setPeriod(p);
+        setRange(r);
       })
       .catch((e) => toast.error(errorMessage(e, "Could not load the journal")))
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
-    fetchData("");
+    fetchData("", loadPeriod(PERIOD_KEY), "live");
   }, [fetchData]);
 
   const changeDecision = (value: string) => {
     setDecision(value);
     setLoading(true);
-    fetchData(value);
+    fetchData(value, period, book);
+  };
+
+  const changePeriod = (p: Period) => {
+    setPeriod(p);
+    savePeriod(PERIOD_KEY, p);
+    setLoading(true);
+    fetchData(decision, p, book);
+  };
+
+  const changeBook = (value: BookChoice) => {
+    setBook(value);
+    setLoading(true);
+    fetchData(decision, period, value);
   };
 
   const runPanel = async () => {
@@ -342,7 +384,7 @@ export default function JournalPage() {
     } catch (e) {
       toast.error(errorMessage(e, "AI panel failed"));
     }
-    fetchData(decision);
+    fetchData(decision, period, book);
   };
 
   const refresh = async () => {
@@ -352,7 +394,7 @@ export default function JournalPage() {
     } catch (e) {
       toast.error(errorMessage(e, "Tracking failed"));
     }
-    fetchData(decision);
+    fetchData(decision, period, book);
   };
 
   return (
@@ -419,6 +461,14 @@ export default function JournalPage() {
             </CardContent>
           </Card>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">Period</span>
+            <PeriodFilter value={period} onChange={changePeriod} />
+            <span className="text-xs text-muted-foreground">{describeRange(range)}</span>
+          </div>
+
+          <WhyNoTrade funnel={funnel} rangeLabel={describeRange(range)} />
+
           <div className="grid gap-4 md:grid-cols-2">
             <Question title="1. Best setup in trending markets">
               {Object.entries(report.q1_best_setup_trending.by_setup).map(([k, v]) => <StatLine key={k} label={k} s={v} />)}
@@ -448,8 +498,18 @@ export default function JournalPage() {
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <h2 className="font-semibold">Records</h2>
+              <span className="text-xs text-muted-foreground">{records.length} · {describeRange(range)}</span>
               <select
+                aria-label="Book"
                 className="ml-auto rounded-md border bg-background px-2 py-1 text-xs"
+                value={book}
+                onChange={(e) => changeBook(e.target.value as BookChoice)}
+              >
+                {BOOKS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+              </select>
+              <select
+                aria-label="Decision"
+                className="rounded-md border bg-background px-2 py-1 text-xs"
                 value={decision}
                 onChange={(e) => changeDecision(e.target.value)}
               >
@@ -500,7 +560,9 @@ export default function JournalPage() {
                     </tr>
                   ))}
                   {records.length === 0 && (
-                    <tr><td colSpan={14} className="px-2 py-4 text-center text-muted-foreground">No records yet — the first scan runs after Monday&apos;s close.</td></tr>
+                    <tr><td colSpan={14} className="px-2 py-4 text-center text-muted-foreground">
+                      No {book === "all" ? "" : book} records in this period — see &quot;Why no trade?&quot; above for what stopped them.
+                    </td></tr>
                   )}
                 </tbody>
               </table>
@@ -510,7 +572,7 @@ export default function JournalPage() {
             </p>
           </div>
 
-          <OptionSpreadsSection />
+          <OptionSpreadsSection range={range} />
         </>
       ) : null}
     </div>
