@@ -1,7 +1,5 @@
-# Experiment (2 Dec 2026): the live rules (NSE futures scored since 2 Dec) with breakout LONGS blocked for
-# stock and index futures while NIFTY's daily regime is SIDEWAYS (still shadow-tracked, not valid).
-# Backtests 2025-11 → 2026-11: breakout long | SIDEWAYS 198 trades -59R (strict), 191 trades -70R (two_stage).
-# Compare with `current` on Rule Backtest (stock_futures_proxy). Regenerate from the live YAML if it changes first.
+# Baseline (2 Dec 2026): the live rules before breakout longs in a SIDEWAYS NIFTY were blocked on stock/index futures.
+# Regenerate from the live YAML (without the blocked_setups lines) if the live rules change.
 # Decision engine configuration — the single source of trading parameters.
 #
 # Principle: Python makes the trading decisions with these deterministic rules.
@@ -229,7 +227,6 @@ instruments:
   stock_futures:
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
-    blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # EXPERIMENT (2 Dec 2026): -59R/yr strict, -70R two_stage in backtests
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
     orb_universe_size: 25          # top F&O stocks by 20-day turnover
@@ -289,7 +286,6 @@ instruments:
   index_futures:
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
-    blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # EXPERIMENT (2 Dec 2026): -59R/yr strict, -70R two_stage in backtests
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     primary_tf: 60minute
     confirmation_tfs: [2h, 4h]

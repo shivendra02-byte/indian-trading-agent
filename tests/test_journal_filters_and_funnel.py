@@ -122,19 +122,25 @@ class BlockedSetupTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(cands[0]["stages"][-1]["decision"], "fail")
         self.assertEqual(apply_blocked_setups(cands, None, "SIDEWAYS"), 0)    # live: no blocks
 
-    def test_rule_sets(self):
+    def test_live_and_rule_sets(self):
+        """Live since 2 Dec 2026 evening; sideways_breakout_long_allowed is the baseline without it."""
         from backend.decision.config import available_rule_sets, get_config, use_config
-        self.assertIsNone((get_config().instrument("stock_futures").model_extra or {}).get("blocked_setups"))
         sets = available_rule_sets()
-        for name, mode in (("no_sideways_breakout_long", "scored"), ("futures_strict_no_sideways_breakout_long", None)):
+        self.assertNotIn("no_sideways_breakout_long", sets)
+        self.assertNotIn("futures_strict_no_sideways_breakout_long", sets)
+        def check(cfg, want, label):
+            for seg in ("stock_futures", "index_futures"):
+                self.assertEqual((cfg.instrument(seg).model_extra or {}).get("blocked_setups"), want, (label, seg))
+            for seg in ("mcx", "cash_swing"):
+                self.assertIsNone((cfg.instrument(seg).model_extra or {}).get("blocked_setups"), (label, seg))
+        check(get_config(), self.BLOCK, "live")
+        for name in ("futures_strict", "weekly_trend_penalty", "cash_swing_strict", "trail_1_5_atr",
+                     "mcx_daily_3d", "mcx_4h", "mcx_4h_daily"):
             with use_config(sets[name]):
-                cfg = get_config()
-                for seg in ("stock_futures", "index_futures"):
-                    extra = cfg.instrument(seg).model_extra or {}
-                    self.assertEqual(extra.get("blocked_setups"), self.BLOCK, (name, seg))
-                    self.assertEqual(extra.get("selection_mode"), mode, (name, seg))
-                for seg in ("mcx", "cash_swing"):
-                    self.assertIsNone((cfg.instrument(seg).model_extra or {}).get("blocked_setups"), (name, seg))
+                check(get_config(), self.BLOCK, name)
+        with use_config(sets["sideways_breakout_long_allowed"]):
+            check(get_config(), None, "baseline")
+            self.assertEqual((get_config().instrument("stock_futures").model_extra or {}).get("selection_mode"), "scored")
 
     def test_backtest_runner_applies_the_book_blocks(self):
         import inspect
