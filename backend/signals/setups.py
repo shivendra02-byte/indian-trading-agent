@@ -194,6 +194,15 @@ def _pullback(bars, ctx, s) -> tuple[bool, str, int, dict]:
         return False, "no pullback to the fast EMA", 0, {}
     if not _rejection(bars[-1], s):
         return False, "no rejection candle", 0, {}
+    # 3 Dec 2026: a signal bar closing beyond the prior ``lookback``-bar extreme is a breakout,
+    # not a dip entry (RADICO 30 Nov: same bar passed as pullback and breakout with identical levels).
+    if _extra(st, "reject_new_extreme", False):
+        n = st.lookback
+        prior = bars[-n - 1:-1]
+        if prior:
+            level = max(b["high"] for b in prior) if s > 0 else min(b["low"] for b in prior)
+            if s * (c - level) > 0:
+                return False, f"close beyond the {n}-bar {'high' if s > 0 else 'low'} (a breakout, not a pullback)", 0, {}
     r = [v for v in ctx["rsi"][-3:] if v is not None]
     if len(r) < 3:
         return False, "RSI not ready", 0, {}
@@ -433,9 +442,11 @@ def _range_reversal(bars, ctx, s) -> tuple[bool, str, int, dict]:
 # --- Stage 5: trade construction (stop / target) ----------------------------------
 
 def geometry(bars, ctx, s, max_stop_pct: float | None = None, min_rr: float | None = None,
-             cap_stop_atr: float | None = None) -> dict:
+             cap_stop_atr: float | None = None, max_target_atr: float | None = None) -> dict:
     """``cap_stop_atr``: a structural stop wider than ``max_stop_atr`` is placed at this many ATR
-    from the entry instead of rejecting the trade (MCX breakdown shorts, agreed 25 Nov 2026)."""
+    from the entry instead of rejecting the trade (MCX breakdown shorts, agreed 25 Nov 2026).
+    ``max_target_atr`` (3 Dec 2026, per book): a level/no-level target further than this many ATR
+    from the entry is pulled in to it, but never below ``min_rr`` R (the trade is not rejected)."""
     g = get_config().global_.geometry
     st = ctx.get("strategy")
     min_rr = min_rr or (st.min_rr if st else get_config().global_.scoring.min_rr)
@@ -502,6 +513,9 @@ def geometry(bars, ctx, s, max_stop_pct: float | None = None, min_rr: float | No
         target = entry + s * min(room, g.max_rr * risk)
     else:
         target = entry + s * g.no_level_rr * risk
+    if max_target_atr and a and s * (target - entry) > max_target_atr * a:
+        target = entry + s * max(max_target_atr * a, min_rr * risk)
+        result["target_type"] = f"capped at {max_target_atr:g} ATR"
     rr = s * (target - entry) / risk
     return {**result, "ok": True, "reason": "", "target": round(target, 2), "rr": round(rr, 2),
             "next_level": round(level, 2) if level is not None else None}
@@ -568,7 +582,8 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
              oi: dict | None = None, confirmations: dict[str, Sequence[dict]] | None = None,
              context: dict[str, Sequence[dict]] | None = None, min_primary_bars: int = 60,
              volume_available: bool = True, stock_regime: str | None = None,
-             breakdown_shorts: dict | None = None, selection_mode: str | None = None) -> list[dict]:
+             breakdown_shorts: dict | None = None, selection_mode: str | None = None,
+             max_target_atr: float | None = None) -> list[dict]:
     """Check every setup for each direction.
 
     ``htf_bars``: the scored higher timeframe (must agree for pullback/breakout).
@@ -583,6 +598,7 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
     on it instead of the market (NIFTY) regime.
     ``rs_override``: {"long": (points, diff), "short": ...} computed elsewhere.
     ``oi``: {"change_pct", "price_change"} for futures.
+    ``max_target_atr``: the book's target cap in ATR (``geometry()``); None = no cap.
     ``breakdown_shorts``: {"extra_regimes": [...], "cap_stop_atr": x} (MCX, agreed 25 Nov 2026) —
     breakout shorts are also permitted (with the trend only) in those regimes, and a breakout
     short's stop wider than ``cap_stop_atr`` ATR is placed at ``cap_stop_atr`` ATR instead of rejecting."""
@@ -683,7 +699,8 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
             stages.append(stage("setup", "pass", vol_ratio=round(ctx["vol_ratio"], 2)))
             # Stage 5 (trade construction) runs before scoring: the score uses R:R and stop quality.
             geo = geometry(bars, ctx, s, max_stop_pct,
-                           cap_stop_atr=breakdown_shorts.get("cap_stop_atr") if breakdown else None)
+                           cap_stop_atr=breakdown_shorts.get("cap_stop_atr") if breakdown else None,
+                           max_target_atr=max_target_atr)
             cand.update({k: v for k, v in geo.items() if k not in ("ok", "reason")})
             if not geo["ok"]:
                 cand["reject_reason"] = geo["reason"]
