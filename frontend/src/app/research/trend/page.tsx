@@ -9,7 +9,7 @@ export default function ResearchTrendPage() {
       <div>
         <h1 className="text-xl font-semibold">Trend Book (research)</h1>
         <p className="text-sm text-muted-foreground">
-          Slow trend following on daily bars — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, NIFTY, BANKNIFTY. From Sepp &amp;
+          Slow trend following on daily bars — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
           Lucic, &quot;The Science and Practice of Trend-Following Systems&quot; (2026).
         </p>
         <ShadowNote />

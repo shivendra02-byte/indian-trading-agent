@@ -310,7 +310,7 @@ def _print(res: dict, show_rejects: bool, show_signals: bool = False) -> None:
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--since", default=(date.today() - timedelta(days=45)).isoformat())
-    p.add_argument("--symbol", action="append", help="GOLDM / SILVERM / CRUDEOILM / NATGASMINI (repeatable)")
+    p.add_argument("--symbol", action="append", help="GOLDM / SILVERM / CRUDEOILM / NATGASMINI / ZINCMINI (repeatable)")
     p.add_argument("--rule-set", action="append", dest="rule_sets",
                    help="before / new / an experiment name (repeatable; default: " + ", ".join(COMPARE) + ")")
     p.add_argument("--rejects", action="store_true")
