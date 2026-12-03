@@ -21,6 +21,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from backend.db import get_db
+from backend.journal.dedupe import dedupe_same_trade
 
 CATEGORICAL = ("setup", "direction", "regime", "segment")
 NUMERIC = ("score", "rr", "vol_ratio", "stop_pct", "hour", "weekday", "soft_failed")
@@ -53,8 +54,9 @@ def journal_rows() -> list[dict]:
         if not _has_table(conn, "trade_journal"):
             return []
         rows = [dict(r) for r in conn.execute(
-            "SELECT segment, setup, direction, regime, score, rr, entry, stop, signal_ts, soft_checks, extra, decision, "
-            "panel_decision, pnl_r FROM trade_journal WHERE track_status = 'closed' AND pnl_r IS NOT NULL")]
+            "SELECT segment, symbol, setup, direction, regime, score, rr, entry, stop, target, signal_ts, soft_checks, "
+            "extra, decision, panel_decision, pnl_r FROM trade_journal WHERE track_status = 'closed' AND pnl_r IS NOT NULL")]
+    rows = dedupe_same_trade(rows)   # 3 Dec 2026: a bar that fired two setups with the same levels counts once
     for r in rows:
         try:
             r["vol_ratio"] = (json.loads(r.get("extra") or "{}") or {}).get("vol_ratio")

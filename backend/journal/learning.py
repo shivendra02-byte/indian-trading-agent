@@ -12,6 +12,7 @@ from typing import Iterable
 
 from backend.journal.store import list_records
 from backend.metrics import risk_metrics
+from backend.journal.dedupe import dedupe_same_trade
 
 MIN_SAMPLE = 30
 TRENDING = ("STRONG_UP", "STRONG_DOWN", "MODERATE_UP", "MODERATE_DOWN")
@@ -64,7 +65,7 @@ def report(segment: str | None = None) -> dict:
     where, params = "track_status = 'closed'", ()
     if segment:
         where, params = where + " AND segment = ?", (segment,)
-    closed = list_records(where, params, limit=100_000)
+    closed = dedupe_same_trade(list_records(where, params, limit=100_000))   # one outcome per trade
     all_records = list_records("1=1" if not segment else "segment = ?", params[-1:] if segment else (), limit=100_000)
 
     by_setup_regime = _group(closed, lambda r: f"{r['setup']} | {r['regime']}")

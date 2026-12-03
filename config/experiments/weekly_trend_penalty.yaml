@@ -493,6 +493,7 @@ instruments:
     scan_after: "15:45"
     min_turnover_cr: 50
     max_stop_pct: 8.0
+    max_target_atr: 5.0            # 3 Dec 2026: target at most 5 daily ATR away (3R on a wide stop was ~7 ATR); never below min_rr
     max_position_value: 250000
     max_invested: 400000           # own book
     max_open_positions: 2
@@ -676,6 +677,7 @@ strategies:
     min_rr: 2.0
     lookback: 20                   # bars searched for the stop swing and trend structure
     touch_tolerance_atr: 0.25
+    reject_new_extreme: true       # 3 Dec 2026: a close beyond the prior lookback-bar high/low is a breakout, not a pullback
   breakout:
     ema_fast: 20
     ema_slow: 50

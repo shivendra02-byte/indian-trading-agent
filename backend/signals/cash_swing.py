@@ -54,6 +54,8 @@ def settings() -> dict:
         "results_check": bool(extra.get("results_check", True)),
         # 30 Nov 2026: per-book selection mode (strict | scored); None = global.selection.mode
         "selection_mode": extra.get("selection_mode"),
+        # 3 Dec 2026: target never further than this many daily ATR (None = no cap)
+        "max_target_atr": extra.get("max_target_atr"),
     }
 
 
@@ -294,7 +296,7 @@ def run_scan(now: datetime | None = None, force: bool = False,
                               is_stock=True, benchmark=nifty_bars, max_stop_pct=cfg["max_stop_pct"],
                               confirmations=confirmations, min_primary_bars=cfg["min_bars"],
                               stock_regime=current_regime(bars)["regime"],
-                              selection_mode=cfg["selection_mode"])
+                              selection_mode=cfg["selection_mode"], max_target_atr=cfg["max_target_atr"])
         for c in candidates:
             c["stages"] = [eligibility, *c.get("stages", [])]
         trackable = [c for c in candidates if c.get("trackable")]

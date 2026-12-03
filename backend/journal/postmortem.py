@@ -28,6 +28,7 @@ from backend.db import get_db
 from backend.decision.config import get_config
 from backend.journal.learning import MIN_SAMPLE, stats
 from backend.journal.store import list_records
+from backend.journal.dedupe import dedupe_same_trade
 
 log = logging.getLogger(__name__)
 
@@ -206,7 +207,7 @@ def tag_trade(rec: dict, bars_after: list[dict] | None = None, event_names: list
 def _closed_between(first: date, last: date) -> list[dict]:
     rows = list_records("track_status = 'closed' AND substr(exit_ts, 1, 10) BETWEEN ? AND ?",
                         (first.isoformat(), last.isoformat()), limit=100_000)
-    return rows
+    return dedupe_same_trade(rows)   # 3 Dec 2026: two setups on one bar with the same levels = one trade
 
 
 def _is_shadow_strategy(rec: dict) -> bool:
