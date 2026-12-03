@@ -260,3 +260,51 @@ class SchedulerScanHookTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PullbackDistanceTests(IsolatedStateTestCase, unittest.TestCase):
+    """3 Dec 2026: strategies.pullback.max_close_from_ema_atr (off live) rejects a recovered dip."""
+
+    def _bars(self):
+        closes = [100 * 1.004 ** i * (1 + 0.03 * math.sin((i + 18) / 3)) for i in range(280)]
+        base = closes[-1]
+        closes += [base * (1 - 0.03 * (i + 1) / 3) for i in range(3)]
+        closes.append(closes[-1] * 1.03)
+        bars = make_bars(closes, wiggle=0.005)
+        bars[-1].update(open=closes[-2], low=closes[-2] * 0.997, high=closes[-1] * 1.001)
+        return bars
+
+    def _pullback(self, bars, value):
+        import tempfile
+        from pathlib import Path
+        from backend.decision.config import use_config
+        from backend.marketdata.candles import resample_weekly
+        from backend.signals.setups import evaluate
+        root = Path(__file__).resolve().parents[1]
+        text = (root / "config/decision_engine.yaml").read_text()
+        old = "    max_close_from_ema_atr: null"
+        self.assertEqual(text.count(old), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "rules.yaml"
+            p.write_text(text.replace(old, f"    max_close_from_ema_atr: {value}"))
+            with use_config(p):
+                return next(c for c in evaluate(bars, resample_weekly(bars), "STRONG_UP", directions=("long",))
+                            if c["setup"] == "pullback")
+
+    def test_live_is_off_and_the_limit_rejects_only_beyond_it(self):
+        from backend.decision.config import available_rule_sets, get_config, use_config
+        from backend.signals.indicators import atr, ema
+        self.assertIsNone((get_config().strategies["pullback"].model_extra or {}).get("max_close_from_ema_atr"))
+        sets = available_rule_sets()
+        for name, v in (("pullback_near_ema", 1.0), ("pullback_near_ema_1_5", 1.5)):
+            with use_config(sets[name]):
+                self.assertEqual(get_config().strategies["pullback"].model_extra["max_close_from_ema_atr"], v)
+        bars = self._bars()
+        closes = [b["close"] for b in bars]
+        dist = (closes[-1] - ema(closes, 20)[-1]) / atr(bars, 14)[-1]
+        self.assertGreater(dist, 0.2)
+        ok = self._pullback(bars, round(dist + 0.05, 2))
+        self.assertTrue(ok["valid"], ok.get("reject_reason"))
+        no = self._pullback(bars, round(dist - 0.05, 2))
+        self.assertFalse(no["valid"])
+        self.assertIn("dip already recovered", no["reject_reason"])

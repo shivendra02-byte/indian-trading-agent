@@ -104,7 +104,7 @@ global:
       cash: 2                      # cash swing (cup & handle, reversal and VCP are shadow)
       option_spreads: 2            # 30 Nov 2026: 1 → 2 (a later signal the same day, or the other index)
     top_per_scan: 1                # only the top-scoring shortlisted trade of each scan goes to the AI
-    top_per_scan_books: {mcx: 2}   # 25 Nov 2026: MCX sends its best 2 per scan
+    top_per_scan_books: {mcx: 2, cash: 2}   # 25 Nov 2026: MCX sends its best 2 per scan; 3 Dec 2026: cash too (the 2nd pick was never reviewed)
     reserved_after:
       futures: {after: "13:15", reviews: 1}   # the 3rd futures review is kept for scans from 13:15
   shadow_strategies:               # agreed 23 Nov 2026: scanned + journal-tracked, no AI review, no Telegram
@@ -676,6 +676,7 @@ strategies:
     min_rr: 2.0
     lookback: 20                   # bars searched for the stop swing and trend structure
     touch_tolerance_atr: 0.25
+    max_close_from_ema_atr: null   # 3 Dec 2026 experiment (off live): reject when the signal close is more than this many ATR beyond the fast EMA (a recovered dip = chasing)
   breakout:
     ema_fast: 20
     ema_slow: 50

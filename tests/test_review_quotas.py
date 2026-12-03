@@ -41,7 +41,7 @@ class QuotaTests(IsolatedStateTestCase, unittest.TestCase):
         from backend.decision.config import get_config
         g = get_config().global_
         self.assertEqual(g.ai_panel.reviews_per_day, {"futures": 3, "mcx": 2, "cash": 2, "option_spreads": 2})
-        self.assertEqual(g.ai_panel.top_per_scan_books, {"mcx": 2})
+        self.assertEqual(g.ai_panel.top_per_scan_books, {"mcx": 2, "cash": 2})
         self.assertEqual((g.ai_panel.reserved_after["futures"].after, g.ai_panel.reserved_after["futures"].reviews),
                          ("13:15", 1))
         self.assertEqual(g.limits.max_ai_evaluations_day, 9)
@@ -101,6 +101,16 @@ class QuotaTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(sorted(out["approved"]), ["AAA", "GOLDM", "SILVERM"])
         self.assertIn("lower score than SILVERM", self.rec("CRUDEOILM")["panel"]["skipped"])
         self.assertIn("lower score than AAA", self.rec("BBB")["panel"]["skipped"])
+
+    def test_cash_sends_two_per_scan(self):
+        """3 Dec 2026: the second cash swing pick of a scan was never reviewed."""
+        from backend.journal.panel import review_pending
+        self.add("MAHABANK", "2026-11-23", score=82, segment="cash_swing")
+        self.add("RADICO", "2026-11-23", score=78, segment="cash_swing")
+        self.add("THIRD", "2026-11-23", score=70, segment="cash_swing")
+        out = review_pending(datetime(2026, 11, 23, 15, 50), llm_call=approve)
+        self.assertEqual(sorted(out["approved"]), ["MAHABANK", "RADICO"])
+        self.assertIn("lower score than", self.rec("THIRD")["panel"]["skipped"])
 
     def test_shadow_strategies_not_reviewed_or_alerted(self):
         from backend.journal.panel import review_pending
