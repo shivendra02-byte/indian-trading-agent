@@ -74,7 +74,6 @@ const VARIANT_LABEL: Record<string, string> = {
   "1h": "1H regime → 15m → 5m",
   "2h_daily": "2H + daily veto",
   "1h_daily": "1H + daily veto",
-  v3: "v3 (2H + daily veto + all filters)",
   v3_premium: "v3: premium (IV/RV) only",
   v3_term: "v3: term structure only",
   v3_late: "v3: late entry only",
@@ -212,8 +211,8 @@ export function ShadowSpreadsV2() {
             <CardDescription>
               NIFTY and SENSEX weeklies, books side by side: 2H regime → 1H confirmation → 15m entry; 1H regime
               (2-bar buffer) → 15m → 5m; 2H + a daily-regime veto (no condor when the index is HIGH_VOL / UNSTABLE on
-              the daily chart, trend spreads only with the daily trend); and v3 = 2H + daily veto + premium (IV ≥ 1.2×
-              realised), term structure, late entry (14:30–15:20), skew and size-by-premium filters (rules only, no AI). Trend → bull put / bear call (debit spread when IV is low), range → iron condor,
+              the daily chart, trend spreads only with the daily trend); and v3 = 2H + daily veto + the filters set in the config (now: premium — IV ≥
+              1.2× realised — and half size when the premium is thin; rules only, no AI). Trend → bull put / bear call (debit spread when IV is low), range → iron condor,
               volatile or unclear → nothing. Expiry {st?.settings.min_dte ?? 2}–{st?.settings.max_dte ?? 13} trading days
               out. Tracked only: no Telegram, not in the live limits or Today&apos;s P&amp;L. AI reviews today:{" "}
               {st ? `${st.ai_reviews_today}/${st.settings.ai_reviews_per_day}` : "—"} (own budget).
@@ -327,7 +326,7 @@ export function ShadowSpreadsV2() {
             ))}
             <label className="flex items-center gap-1">
               <input type="checkbox" checked={ablation} onChange={(e) => setAblation(e.target.checked)} />
-              Ablation (2H, 2H + daily veto, each v3 filter alone, all v3)
+              Ablation (2H, 2H + daily veto, each v3 filter alone, the v3 book)
             </label>
             <Button size="sm" disabled={btRunning} onClick={startBt}>
               {btRunning ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />} Run backtest

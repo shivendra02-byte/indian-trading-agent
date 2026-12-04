@@ -83,11 +83,19 @@ def spec(variant: str) -> dict:
         return {"base": variant, "daily_veto": False, "v3": {}}
     if variant in ("2h_daily", "1h_daily"):
         return {"base": variant[:2], "daily_veto": True, "v3": {}}
-    if variant == "v3":
-        return {"base": "2h", "daily_veto": True, "v3": {f: True for f in V3_FILTERS}}
+    if variant == "v3":   # the filters of the v3 book come from instruments.option_spreads.v3.filters
+        return {"base": "2h", "daily_veto": True, "v3": {"from_config": True}}
     if variant.startswith("v3_") and variant[3:] in V3_FILTERS:
         return {"base": "2h", "daily_veto": True, "v3": {variant[3:]: True}}
     return {}
+
+
+def filters_on(variant: str, cfg: dict) -> dict:
+    """{filter: True} for the v3 filters a variant uses (the "v3" book: ``v3.filters`` in the YAML)."""
+    on = spec(variant).get("v3") or {}
+    if on.get("from_config"):
+        return {f: True for f in (cfg["v3"].get("filters") or []) if f in V3_FILTERS}
+    return on
 
 
 def base(variant: str) -> str:
@@ -129,6 +137,9 @@ V3_DEFAULTS = {
     "skew_min_history": 40,
     "wing_pct": None,              # None = v2's wing; set after the width comparison
     "ai_reviews_per_day": 0,       # v3 has no AI reviews of its own (rules only)
+    # 4 Dec 2026 ablation: term structure removed every bear call (the best trades), late entry and skew
+    # left too few trades; all five together gave 1 trade in 18 months
+    "filters": ["premium", "size"],
 }
 
 
@@ -423,7 +434,7 @@ def variant_cfg(variant: str, cfg: dict) -> dict:
     """The variant's own settings: v3's late entry window, v3's wing."""
     sp = spec(variant)
     out = cfg
-    if sp.get("v3", {}).get("late"):
+    if filters_on(variant, cfg).get("late"):
         first, last = cfg["v3"]["entry_window"]
         out = {**out, "first_signal": first, "last_signal": last}
     if sp.get("v3") and cfg["v3"].get("wing_pct"):
@@ -510,7 +521,7 @@ def skew_history(symbol: str, day: date, cfg: dict) -> list[float]:
 def v3_checks(variant: str, cfg: dict, *, chain: list[dict], iv: float | None, daily: Sequence[dict],
               far_iv: float | None, skew_hist: Sequence[float] | None, strategy: str) -> dict:
     """Run the v3 filters a variant has on. Returns {'ok', 'reason', 'strategy', 'size_mult', 'diag'}."""
-    on = spec(variant).get("v3") or {}
+    on = filters_on(variant, cfg)
     v3 = cfg["v3"]
     out = {"ok": True, "reason": "", "strategy": strategy, "size_mult": 1.0, "diag": {}}
     if not on:
@@ -925,7 +936,7 @@ def _open(book: str, variant: str, symbol: str, sig: dict, label: str, now: date
     if spec(variant).get("v3"):
         from backend.marketdata.candles import get_candles
         from backend.marketdata.instruments import spot_instrument
-        on = spec(variant)["v3"]
+        on = filters_on(variant, cfg)
         src = cfg["regime_source"].get(symbol, symbol)
         try:
             inst = spot_instrument(src)
@@ -1237,7 +1248,7 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                                         daily=[b for b in d_["daily"] if b["ts"][:10] < iso][-60:],
                                         daily_regime=daily_regime)
                 if isinstance(c, str):
-                    skipped[live._skip_key(c, None)] += 1
+                    skipped[skip_reason(c)] += 1
                 else:
                     book = c
                 d += timedelta(days=1)
@@ -1308,10 +1319,30 @@ def variant_label(variant: str) -> str:
     if sp.get("daily_veto"):
         out += " + daily veto"
     if variant == "v3":
-        out += " + all v3 filters"
+        out += " + v3"
     elif sp.get("v3"):
         out += f" + v3 {next(iter(sp['v3']))} only"
+    if variant == "v3":
+        on = ", ".join(settings()["v3"].get("filters") or []) or "no filters"
+        out += f" ({on})"
     return out
+
+
+def skip_reason(reason: str) -> str:
+    """Group a rejected candidate's reason for the backtest's skip list, keeping *why* (4 Dec 2026: the
+    list showed only "bear_call (28)"). A credit below the minimum is bucketed by its credit ÷ width,
+    so the page shows how many a lower minimum would have let through."""
+    import re
+    strat, _, why = reason.partition(": ")
+    if not why:
+        return _strip_numbers(reason)
+    m = re.match(r"credit ([\d.]+) < ([\d.]+) × width ([\d.]+)", why)
+    if m:
+        ratio = float(m.group(1)) / float(m.group(3)) if float(m.group(3)) else 0.0
+        band = ("12–15%" if ratio >= 0.12 else "10–12%" if ratio >= 0.10 else "8–10%" if ratio >= 0.08
+                else "below 8%")
+        return f"{strat}: credit {band} of width (minimum {100 * float(m.group(2)):.0f}%)"
+    return f"{strat}: {_strip_numbers(why)}"
 
 
 def _strip_numbers(text: str) -> str:
@@ -1346,8 +1377,8 @@ def _backtest_candidate(symbol: str, d: date, sig: dict, label: str, cfg: dict, 
         return f"India VIX above {cfg['max_vix']:g}"
     extra: dict = {"daily_regime": daily_regime}
     size_cfg = cfg
-    on = spec(variant).get("v3") or {}
-    if on:
+    on = filters_on(variant, cfg) if spec(variant).get("v3") else {}
+    if spec(variant).get("v3"):
         far_iv = None
         if on.get("term"):
             nm = next_month_expiry(d, exps, cfg["v3"])
