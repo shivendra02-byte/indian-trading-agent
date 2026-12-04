@@ -2,6 +2,7 @@
 (synthetic bars, no network)."""
 
 import unittest
+from unittest import mock
 from datetime import date, datetime, timedelta
 
 from backend.decision.config import (available_rule_sets, exit_rule_for, get_config, instrument_or_live,
@@ -329,9 +330,10 @@ class WiringTests(unittest.TestCase):
         path = available_rule_sets()["v1_baseline"]
         with use_config(path):
             self.assertNotIn("vcp", get_config().instruments)
-            self.assertTrue(instrument_or_live("vcp").enabled)
+            # the live blocks are used (retired on 4 Dec 2026, so switched off there too)
+            self.assertFalse(instrument_or_live("vcp").enabled)
             self.assertEqual(exit_rule_for("vcp")["mode"], "breakeven_trail")
-            self.assertTrue(reversal.cash_settings()["enabled"])
+            self.assertFalse(reversal.cash_settings()["enabled"])
 
     def test_cash_context_uses_the_daily_50(self):
         # on daily bars a 200 EMA context would contradict the Stage 1/2 filter for longs
@@ -384,7 +386,16 @@ from tests._support import IsolatedStateTestCase  # noqa: E402
 
 
 class CashScanTests(IsolatedStateTestCase, unittest.TestCase):
-    """The daily VCP scan through the shared cash scan: journaled, shadow (never sent to the AI)."""
+    """The daily VCP scan through the shared cash scan: journaled, shadow (never sent to the AI).
+    VCP and cash reversal are retired live (4 Dec 2026); the scans are tested switched on."""
+
+    def setUp(self):
+        super().setUp()
+        real_vcp, real_rev = vcp.settings, reversal.cash_settings
+        for p in (mock.patch.object(vcp, "settings", lambda: {**real_vcp(), "enabled": True}),
+                  mock.patch.object(reversal, "cash_settings", lambda: {**real_rev(), "enabled": True})):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_vcp_scan_journals_a_shadow_record(self):
         from backend.marketdata import ensure_marketdata_tables

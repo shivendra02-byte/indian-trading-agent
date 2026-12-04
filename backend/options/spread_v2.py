@@ -77,6 +77,17 @@ TREND = ("TREND_UP", "TREND_DOWN")
 V3_FILTERS = ("premium", "term", "late", "skew", "size")
 
 
+
+def choose_strategy(direction: str, iv_pct: float | None, vix: float | None, cfg: dict) -> str:
+    """Credit spread in the trend's direction, or its debit version when IV is cheap (``by_iv``) —
+    except a debit spread listed in ``no_debit`` (4 Dec 2026: bull calls lost in every v2 book),
+    which falls back to the credit spread (and its minimum credit)."""
+    from backend.options import spreads as live
+    credit = "bull_put" if direction == "up" else "bear_call"
+    strategy = live.by_iv(credit, iv_pct, vix, cfg)
+    return credit if strategy in (cfg.get("no_debit") or []) else strategy
+
+
 def spec(variant: str) -> dict:
     """{'base': '2h'|'1h', 'daily_veto': bool, 'v3': {filter: on}} of a variant name, or {} if unknown."""
     if variant in TIMEFRAMES:
@@ -994,7 +1005,7 @@ def _open(book: str, variant: str, symbol: str, sig: dict, label: str, now: date
         if sig["direction"] == "range":
             strategy = "iron_condor"
         else:
-            strategy = live.by_iv("bull_put" if sig["direction"] == "up" else "bear_call", iv_pct, vix, cfg)
+            strategy = choose_strategy(sig["direction"], iv_pct, vix, cfg)
         expiry = pick_expiry(eligible, live.is_debit(strategy))
         if expiry != far:
             chain, spot, _ = chain_for(expiry)
@@ -1466,7 +1477,7 @@ def _backtest_candidate(symbol: str, d: date, sig: dict, label: str, cfg: dict, 
     if sig["direction"] == "range":
         strategy = "iron_condor"
     else:
-        strategy = live.by_iv("bull_put" if sig["direction"] == "up" else "bear_call", iv_pct, vix, cfg)
+        strategy = choose_strategy(sig["direction"], iv_pct, vix, cfg)
     expiry = pick_expiry(eligible, live.is_debit(strategy))
     if expiry != far:
         chain = store.chain(symbol, iso, expiry)

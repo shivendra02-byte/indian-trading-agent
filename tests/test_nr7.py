@@ -98,6 +98,11 @@ class TriggerTests(unittest.TestCase):
 class Nr7LiveTests(IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
+        from unittest import mock as _mock
+        _real = nr7.settings
+        _p = _mock.patch.object(nr7, "settings", lambda: {**_real(), "enabled": True})   # retired live 4 Dec 2026
+        _p.start()
+        self.addCleanup(_p.stop)
         from backend.marketdata import ensure_marketdata_tables
         from backend.marketdata.candles import save_candles
         from backend.marketdata.instruments import refresh_ban_list

@@ -97,6 +97,7 @@ def run(start: date, end: date, universe: list[dict], nifty: list[dict],
         r = rules.pnl_r(pos, price)
         trades.append({"symbol": pos["symbol"], "side": pos["side"], "entry_date": pos["entry_ts"][:10],
                        "exit_date": day, "exit_ts": ts, "entry": round(pos["entry"], 2), "exit": round(price, 2),
+                       "stop": round(pos["initial_stop"], 2),
                        "exit_reason": reason, "pnl_r": r, "days": pos["days"], "data": pos["data"],
                        "rank": pos["rank"]})
         open_pos.remove(pos)

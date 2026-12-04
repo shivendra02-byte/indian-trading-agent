@@ -158,6 +158,13 @@ def postmortem_run(data: PostmortemRun):
 
 # --- AI panel ------------------------------------------------------------------------------
 
+@router.get("/ai-comparison")
+def ai_comparison(date_from: str | None = None, date_to: str | None = None):
+    """Closed live-book trades grouped by the AI's verdict (live and shadow) vs not reviewed."""
+    from backend.journal.panel import ai_comparison as compare
+    return compare(date_from, date_to)
+
+
 @router.get("/usage")
 def usage():
     """AI reviews used today and the trade limits (Trade Journal header)."""

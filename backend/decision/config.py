@@ -170,6 +170,12 @@ class ReserveCfg(_Strict):
     reviews: int = Field(ge=0)
 
 
+class ShadowReviewCfg(_Strict):
+    enabled: bool = False
+    max_per_day: int = Field(default=10, ge=0, le=100)
+    include_shadow_strategies: bool = False   # also review records of setups in global.shadow_strategies
+
+
 class AiPanelCfg(_Strict):
     """AI review of shortlisted trades (one Claude call per trade, at most
     ``limits.max_ai_evaluations_day`` a day). Only reviews: it approves or rejects,
@@ -190,6 +196,10 @@ class AiPanelCfg(_Strict):
     # Part of a book's share kept for later in the day: e.g. futures {after: "13:15", reviews: 1}
     # → before 13:15 only (share − 1) reviews can be used, so the afternoon scans still get one.
     reserved_after: dict[Literal["futures", "mcx", "cash", "option_spreads"], "ReserveCfg"] = {}
+    # 4 Dec 2026: also ask the AI about shortlisted trades the live panel skipped (budget, lower in the
+    # scan, portfolio limit). The verdict is only stored (panel.shadow) to measure whether the AI's
+    # approvals beat its rejections; it never alerts or changes a trade and is outside the live budget.
+    shadow_review: ShadowReviewCfg | None = None
 
     @field_validator("reviews_per_day")
     @classmethod

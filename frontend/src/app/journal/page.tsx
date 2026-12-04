@@ -10,6 +10,7 @@ import {
   DEFAULT_PERIOD, PeriodFilter, describeRange, loadPeriod, periodRange, savePeriod, type Period, type Range,
 } from "@/components/PeriodFilter";
 import { WhyNoTrade, type Funnel } from "@/components/journal/WhyNoTrade";
+import { AiComparison } from "@/components/journal/AiComparison";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -472,6 +473,7 @@ export default function JournalPage() {
           </div>
 
           <WhyNoTrade funnel={funnel} rangeLabel={describeRange(range)} />
+          <AiComparison />
 
           <div className="grid gap-4 md:grid-cols-2">
             <Question title="1. Best setup in trending markets">

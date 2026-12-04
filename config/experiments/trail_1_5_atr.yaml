@@ -110,6 +110,10 @@ global:
     top_per_scan_books: {mcx: 2, cash: 2}   # 25 Nov 2026: MCX sends its best 2 per scan; 3 Dec 2026: cash too (the 2nd pick was never reviewed)
     reserved_after:
       futures: {after: "13:15", reviews: 1}   # the 3rd futures review is kept for scans from 13:15
+    shadow_review:                 # 4 Dec 2026: also review trades the live panel skipped; verdict stored only (no alert, no change)
+      enabled: true
+      max_per_day: 10              # its own budget, outside max_ai_evaluations_day
+      include_shadow_strategies: false
   shadow_strategies:               # agreed 23 Nov 2026: scanned + journal-tracked, no AI review, no Telegram
     - cup_handle
     - wolfe
@@ -121,6 +125,7 @@ global:
     - cash_reversal                # the cash reversal book (replaces Wolfe Wave)
     - vcp                          # Minervini VCP breakouts (cash), shadow until backtested
     - nr7                          # NR7 breakouts (stock futures), shadow until its backtest shows an edge (4 Dec 2026)
+    - cash_swing                   # 4 Dec 2026 trim: flat before costs (batch #1: 45 trades, 0.00R) → shadow until a trimmed version proves itself
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
     interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
     atr_period: 14
@@ -237,7 +242,7 @@ instruments:
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
     orb_universe_size: 25          # top F&O stocks by 20-day turnover
-    nr7_enabled: true              # NR7 daily shortlist → 1H trigger (asked 4 Dec 2026; strategies.nr7; shares the F&O book limits)
+    nr7_enabled: false             # retired 4 Dec 2026: −0.02R over 1,368 trades before costs, 88R drawdown (batch #1)
     primary_tf: 60minute
     confirmation_tfs: [2h, 4h]     # must not be against the trade; the highest is scored
     context_tfs: [day]             # passed to the AI panel
@@ -471,7 +476,8 @@ instruments:
       stop_pct: 50                 # stop when it has lost half the debit (1R)
     v2:                            # agreed 4 Dec 2026: SHADOW multi-timeframe spreads (backend/options/spread_v2.py)
       enabled: true                # own table option_spreads_shadow: never alerted, never in the live limits / P&L
-      variants: ["2h", "1h", "2h_daily"]   # 2h_daily = 2h + daily-regime veto (4 Dec 2026); 2h = 2H regime → 1H confirm → 15m entry; 1h = 1H regime → 15m → 5m (each its own book)
+      variants: ["2h", "2h_daily"]   # 4 Dec 2026 trim: 1h book dropped (flat condors, worst losers); 2h_daily = 2h + daily-regime veto; 2h = 2H regime → 1H confirm → 15m entry (each its own book)
+      no_debit: [bull_call]        # 4 Dec 2026 trim: bull calls lost in every v2 book (batch #1: 7 trades ≈ −1.4R each) → keep the bull put instead
       symbols: [NIFTY, SENSEX]     # SENSEX is timed on NIFTY's bars (as live)
       regime:                      # label of each completed regime-timeframe bar
         ema_fast: 20
@@ -637,7 +643,7 @@ instruments:
       trail_start_r: 1.0
       trail_atr: 1.5
   cash_reversal:                   # trend reversal on daily bars — cash, long only, own book, SHADOW (agreed 25 Nov 2026, replaces Wolfe)
-    enabled: true
+    enabled: false                 # retired 4 Dec 2026: −0.25R over 40 trades (batch #1)
     primary_tf: day
     directions: [long]
     shortlist_per_scan: 2
@@ -680,7 +686,7 @@ instruments:
     short_stages: [3, 4]
     require_stage: true
   vcp:                             # Minervini volatility contraction pattern — cash, long only, own book, SHADOW (agreed 25 Nov 2026)
-    enabled: true
+    enabled: false                 # retired 4 Dec 2026: −0.20R, fires about once in two months (batch #1)
     primary_tf: day
     directions: [long]
     shortlist_per_scan: 2

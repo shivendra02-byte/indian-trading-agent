@@ -51,6 +51,13 @@ OTHER_JOBS = [
 ]
 JOBS = RULE_JOBS + OTHER_JOBS
 LABELS = dict(JOBS)
+# Retired on 4 Dec 2026 (batch #1): still backtestable with ``only``, left out of the default run.
+RETIRED = {"vcp", "cash_reversal", "nr7_proxy"}
+# Costs per side in basis points of the traded value, from config/research.yaml ``cost_bps``
+# (the spread books already include their own cost model; NIFTY option buying is index R only).
+COST_KIND = {"cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",
+             "orb_proxy": "stock_futures", "nr7_proxy": "stock_futures", "momentum": "stock_futures",
+             "index_futures_proxy": "index_futures", "mcx": "mcx"}
 
 _lock = threading.Lock()
 
@@ -128,7 +135,37 @@ def export_dir() -> str:
 # --- common trade rows and stats ---------------------------------------------------------------
 
 TRADE_COLUMNS = ["setup_key", "setup_name", "symbol", "setup", "direction", "signal_ts", "exit_ts", "exit_reason",
-                 "regime", "score", "entry", "stop", "target", "pnl_r", "pnl_inr", "shortlisted", "notes"]
+                 "regime", "score", "entry", "stop", "target", "pnl_r", "pnl_r_gross", "cost_r", "pnl_inr",
+                 "shortlisted", "notes"]
+
+
+def cost_r(entry: float | None, stop: float | None, bps_per_side: float) -> float | None:
+    """Round-trip cost in R: 2 × bps × price ÷ the trade's risk per unit."""
+    if not entry or stop is None or entry == stop or not bps_per_side:
+        return None
+    return round(2 * bps_per_side / 1e4 * abs(entry) / abs(entry - stop), 4)
+
+
+def apply_costs(key: str, rows: list[dict]) -> str | None:
+    """Subtract each trade's round-trip cost from ``pnl_r`` (``pnl_r_gross`` keeps the old
+    figure). Returns a note for the Notes sheet, or None when this setup has no cost step."""
+    kind = COST_KIND.get(key)
+    if not kind:
+        return None
+    from backend.research.config import cost_bps
+    bps = cost_bps(kind)
+    n = 0
+    for r in rows:
+        if r.get("pnl_r") is None or r.get("pnl_r_gross") is not None:
+            continue
+        c = cost_r(r.get("entry"), r.get("stop"), bps)
+        if c is None:
+            continue
+        r["pnl_r_gross"] = r["pnl_r"]
+        r["cost_r"] = c
+        r["pnl_r"] = round(r["pnl_r"] - c, 4)
+        n += 1
+    return f"Costs: {bps:g} bps per side ({kind}, config/research.yaml cost_bps) taken off {n} trades."
 
 
 def _trade(key: str, **kw) -> dict:
@@ -151,7 +188,9 @@ def stats(rows: list[dict]) -> dict:
         dd = max(dd, peak - equity)
     rm = risk_metrics([(r.get("exit_ts"), r["pnl_r"]) for r in rows if r.get("pnl_r") is not None])
     inr = [r["pnl_inr"] for r in rows if r.get("pnl_inr") is not None]
+    gross = [r["pnl_r_gross"] for r in rows if r.get("pnl_r_gross") is not None]
     return {"trades": len(rs), "win_rate": round(100 * len(wins) / len(rs), 1),
+            "avg_r_before_costs": round(sum(gross) / len(gross), 3) if gross else None,
             "avg_r": round(sum(rs) / len(rs), 3), "total_r": round(sum(rs), 2),
             "profit_factor": round(sum(wins) / losses, 2) if losses > 0 else None,
             "max_drawdown_r": round(dd, 2), "sharpe_annual": rm.get("sharpe_annual"), "calmar": rm.get("calmar"),
@@ -267,8 +306,8 @@ def _run_momentum(start: date, end: date, split, progress) -> tuple[list[dict], 
         raise RuntimeError(res.get("reason") or "momentum backtest failed")
     rows = [_trade("momentum", symbol=t.get("symbol"), setup="momentum", direction=t.get("side"),
                    signal_ts=t.get("entry_date"), exit_ts=t.get("exit_ts") or t.get("exit_date"),
-                   exit_reason=t.get("exit_reason"), entry=t.get("entry"), pnl_r=t.get("pnl_r"), shortlisted=True,
-                   notes=f"rank {t.get('rank')}, {t.get('days')} days")
+                   exit_reason=t.get("exit_reason"), entry=t.get("entry"), stop=t.get("stop"), pnl_r=t.get("pnl_r"),
+                   shortlisted=True, notes=f"rank {t.get('rank')}, {t.get('days')} days")
             for t in res.get("trades") or [] if t.get("pnl_r") is not None and t.get("exit_reason") != "open"]
     return rows, {"limitations": (res.get("summary") or {}).get("limitations") or [],
                   "headline": f"portfolio book, sides: {', '.join(sides)}"}
@@ -286,7 +325,7 @@ def start_batch(start: date, end: date, split: date | None = None, only: list[st
         raise RuntimeError("an all-setups backtest is already running")
     if engine._run_lock.locked():
         raise RuntimeError("a rule backtest is running; wait for it to finish")
-    keys = [k for k, _ in JOBS if not only or k in only]
+    keys = [k for k, _ in JOBS if (k in only if only else k not in RETIRED)]
     if not keys:
         raise ValueError("no setups selected")
     ensure_table()
@@ -332,9 +371,18 @@ def run_batch(batch_id: int, start: date, end: date, split: date | None, keys: l
                 else:
                     rows, extra = {"mcx": _run_mcx, "option_spreads": _run_spreads, "spreads_v2": _run_spreads_v2,
                                    "momentum": _run_momentum}[key](start, end, split, progress)
+                cost_note = apply_costs(key, rows)
+                if cost_note:
+                    extra.setdefault("notes", []).append(cost_note)
                 taken = [r for r in rows if r.get("shortlisted")]
                 job.update(status="done", headline=stats(taken), all_signals=stats(rows),
-                           period=_period(taken, split.isoformat() if split else None))
+                           period=_period(taken, split.isoformat() if split else None),
+                           costs_included=key in COST_KIND or key in ("option_spreads", "spreads_v2"))
+                if key == "spreads_v2":   # one line per shadow book (they are separate books)
+                    books: dict[str, list[dict]] = {}
+                    for r in taken:
+                        books.setdefault(str(r.get("setup") or "?").split(":")[0], []).append(r)
+                    job["books"] = {b: stats(v) for b, v in sorted(books.items())}
                 job.pop("progress", None)
                 extras[key] = extra
                 if extra.get("run_id"):
@@ -372,17 +420,22 @@ def build_sheets(jobs: list[dict], rows: list[dict], extras: dict, start: date, 
     for r in rows:
         by_key.setdefault(r["setup_key"], []).append(r)
 
-    summary = [["Setup", "Status", *STAT_COLUMNS, "Train trades", "Train avg R", "Test trades", "Test avg R",
-                "All signals: trades", "All signals: avg R", "What the numbers are"]]
+    summary = [["Setup", "Status", "Costs", *STAT_COLUMNS, "Avg R before costs", "Train trades", "Train avg R",
+                "Test trades", "Test avg R", "All signals: trades", "All signals: avg R", "What the numbers are"]]
     for j in jobs:
         h = j.get("headline") or {}
         p = j.get("period") or {}
         a = j.get("all_signals") or {}
-        summary.append([j["label"], j["status"] if j["status"] != "error" else f"error: {j.get('error')}",
-                        *[h.get(c) for c in STAT_COLUMNS],
+        costs = ("included" if j.get("costs_included") else
+                 "not modelled (index R)" if j["key"] == "nifty_options_proxy" else None)
+        summary.append([j["label"], j["status"] if j["status"] != "error" else f"error: {j.get('error')}", costs,
+                        *[h.get(c) for c in STAT_COLUMNS], h.get("avg_r_before_costs"),
                         (p.get("train") or {}).get("trades"), (p.get("train") or {}).get("avg_r"),
                         (p.get("test") or {}).get("trades"), (p.get("test") or {}).get("avg_r"),
                         a.get("trades"), a.get("avg_r"), (extras.get(j["key"]) or {}).get("headline")])
+        for book, st in (j.get("books") or {}).items():
+            summary.append([f"   {j['label']}: {book}", "book", costs, *[st.get(c) for c in STAT_COLUMNS],
+                            st.get("avg_r_before_costs")])
 
     def grouped(title: str, key: Callable[[dict], str]) -> list[list]:
         out = [["Setup", title, *STAT_COLUMNS]]
