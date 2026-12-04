@@ -311,6 +311,7 @@ class MarketDataScheduler:
                 if key == "nse_1h":
                     self._momentum("hourly", now)
                     self._spreads_follow(now)
+                    self._nr7("trigger", now)
                 self._research_hourly("nse" if key == "nse_1h" else "mcx", now)
                 if result.get("status") not in ("error", "busy") and result.get("reason") != "paused":
                     self.scan_ok_at[exchange] = now
@@ -359,6 +360,7 @@ class MarketDataScheduler:
                         except Exception as exc:  # never let it stop the scheduler
                             res = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
                         self.last_results[name] = {"at": now.isoformat(timespec="seconds"), **_brief(res)}
+                    self._nr7("shortlist", now)
                     self._divergence("nse", now)
                     self._momentum("daily", now)
                     self._research("nse", now)
@@ -485,6 +487,15 @@ class MarketDataScheduler:
             result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
         self.last_results["research:postmortem"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
         return ["research:postmortem"]
+
+    def _nr7(self, kind: str, now: datetime) -> None:
+        """NR7 book (4 Dec 2026): the watchlist after the NSE close, the 1H trigger after each NSE 1H scan."""
+        from backend.signals import nr7
+        try:
+            result = (nr7.run_shortlist if kind == "shortlist" else nr7.run_trigger)(now=now)
+        except Exception as exc:  # never let it stop the scheduler
+            result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+        self.last_results[f"nr7:{kind}"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
 
     def _momentum(self, kind: str, now: datetime) -> None:
         """Momentum book: entries/stops after each NSE hourly bar; ranking and

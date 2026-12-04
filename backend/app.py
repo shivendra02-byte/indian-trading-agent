@@ -33,6 +33,8 @@ async def lifespan(app: FastAPI):
     ensure_marketdata_tables()
     from backend.backtest.engine import recover_interrupted
     recover_interrupted()
+    from backend.backtest.batch import recover_interrupted as recover_batches
+    recover_batches()
     from backend.db import install_localtime_triggers
     from backend.journal.store import ensure_journal_table
     from backend.signals.cash_swing import ensure_scan_tables

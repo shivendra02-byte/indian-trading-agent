@@ -12,6 +12,7 @@ import {
   Radar,
   CandlestickChart,
   Award,
+  Minimize2,
   FlaskConical,
   History,
   Settings,
@@ -75,6 +76,7 @@ const navGroups: NavGroup[] = [
     title: "FUTURES",
     items: [
       { href: "/hourly-scan", label: "Futures & MCX Scan", icon: Radar, hint: "Hourly futures, MCX and ORB setups" },
+      { href: "/nr7-scan", label: "NR7 Breakouts", icon: Minimize2, hint: "Daily NR7 watchlist, 1H breakout trigger" },
       { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest/weakest F&O stocks" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
     ],

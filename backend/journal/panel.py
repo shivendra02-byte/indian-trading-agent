@@ -52,7 +52,8 @@ def _setup_label(rec: dict) -> str:
 
 SETUP_LABEL = {"mcx_trend": "trend pullback (4H trend, 2H pullback, 1H trigger)",
                "trend_pullback": "trend pullback (4H trend, 2H pullback, 1H trigger)",
-               "reversal": "trend reversal (stretch, exhaustion, structure break)", "vcp": "VCP breakout"}   # alert wording (25 Nov 2026)
+               "reversal": "trend reversal (stretch, exhaustion, structure break)", "vcp": "VCP breakout",
+               "nr7": "NR7 breakout (daily narrowest range, 1H close beyond it)"}   # alert wording (25 Nov 2026)
 SEGMENT_LABEL = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
                  "cash_swing": "Cash swing", "cup_handle": "Cup & handle", "wolfe": "Wolfe Wave",
                  "cash_reversal": "Cash reversal", "vcp": "VCP"}

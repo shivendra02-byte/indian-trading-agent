@@ -38,7 +38,7 @@ from backend.signals.setups import _relative_strength_points, apply_blocked_setu
 from tradingagents.utils.market_calendar import NSE, is_trading_day
 
 SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "stock_futures_proxy", "orb_proxy",
-            "index_futures_proxy", "nifty_options_proxy")
+            "index_futures_proxy", "nifty_options_proxy", "nr7_proxy")
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -93,6 +93,14 @@ LIMITATIONS = {
         "Stock futures are approximated by the spot stock (10-minute bars), because expired contracts cannot "
         "be downloaded; no open interest, F&O ban list, bid-ask spreads or results dates.",
         "10-minute history covers about 24 months.",
+        *_COMMON],
+    "nr7_proxy": [
+        _SURVIVORSHIP,
+        "Stock futures are approximated by the spot stock (daily NR7, 1H trigger and exit on spot bars), because "
+        "expired contracts cannot be downloaded; no F&O ban list, bid-ask spreads, lot sizing or results dates.",
+        "The shortlist is the day's top-ranked NR7 stocks among those found; hourly history covers about 12 months, "
+        "so NR7 days before it are skipped.",
+        "R is before costs.",
         *_COMMON],
     "nifty_options_proxy": [
         "Results are in R on the NIFTY index (5-minute bars): the option's premium can't be replayed, because "
@@ -369,7 +377,8 @@ class Funnel:
 
 # backtest segment -> the live instrument whose rules (and exit) it replays
 SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_proxy": "index_futures",
-                      "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options"}
+                      "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options",
+                      "nr7_proxy": "stock_futures"}
 
 
 def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segment: str | None = None) -> dict:
@@ -1021,6 +1030,7 @@ _SHORTLIST = {
     "cup_handle": ("cup_handle", "ts"), "wolfe": ("wolfe", "ts"),
     "cash_reversal": ("cash_reversal", "ts"), "vcp": ("vcp", "ts"),
     "nifty_options_proxy": ("nifty_options", "ts"),
+    "nr7_proxy": ("stock_futures", "ts"),
 }
 OPEN_FOREVER = "9999-12-31"
 
@@ -1060,7 +1070,7 @@ def apply_position_books(trades: list[dict], per_scan: int, scan_key: str = "ts"
     scans: dict[str, list[dict]] = {}
     for t in trades:
         t["shortlisted"] = False
-        if t["decision"] == "passed":
+        if t["decision"] == "passed" and t.get("eligible", True):   # NR7: only the day's top-ranked
             scans.setdefault(t["signal_ts"][:10] if scan_key == "day" else t["signal_ts"], []).append(t)
     skipped_short = 0
     for key in sorted(scans):
@@ -1081,6 +1091,119 @@ def apply_position_books(trades: list[dict], per_scan: int, scan_key: str = "ts"
 
 
 # --- summary -----------------------------------------------------------------------------
+
+def _nr7_settings() -> dict:
+    from backend.signals import nr7
+    return nr7.settings()
+
+
+def run_nr7(start: date, end: date, symbols: list[dict], nifty: list[dict],
+            progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
+            funnel: Funnel | None = None) -> list[dict]:
+    """NR7 book on **spot** bars (expired futures can't be downloaded): every NR7 day in
+    [start, end] is found point in time on spot daily bars and ranked across stocks
+    (top ``shortlist_size`` with score ≥ ``min_score`` = shortlisted, like the live
+    watchlist); each NR7 is then watched on the spot 1H bars of the next ``watch_sessions``
+    sessions with the live ``nr7.trigger()``, and a trigger is followed on spot 1H bars with
+    the stock-futures exit (breakeven/trail) up to ``max_hold_trading_days`` sessions.
+    Levels stay on spot (R is the same in % terms on the future)."""
+    from backend.signals import nr7
+    from backend.signals.indicators import atr as atr_series
+
+    cfg = _nr7_settings()
+    funnel = funnel or Funnel()
+    nifty_index = [b["ts"][:10] for b in nifty]
+    blocked_cache: dict = {}
+    first = cfg["entry_valid_bars"]
+    found: dict[str, list[tuple]] = {}           # NR7 day -> [(nr7 info, stock, hourly bars)]
+    hourly_cache: dict[str, list[dict]] = {}
+    for n, stock in enumerate(symbols, 1):
+        daily = get_candles(stock["spot_token"], "day", limit=5000)
+        d_index = [b["ts"][:10] for b in daily]
+        lo_k = bisect.bisect_left(d_index, start.isoformat())
+        hi_k = bisect.bisect_right(d_index, end.isoformat())
+        for k in range(max(lo_k, 80), hi_k):
+            funnel.add("stock_days_checked")
+            window = daily[k - 79:k + 1]
+            turnover = avg_turnover(daily[k - 19:k + 1]) / 1e7
+            if turnover < cfg["min_turnover_cr"]:
+                funnel.add("rejected: turnover below minimum")
+                continue
+            info = nr7.find_nr7(window, cfg, turnover_cr=turnover)
+            if not info["nr7"]:
+                if info.get("score") is not None:
+                    funnel.add("rejected: " + _reason_key(info.get("reason")))
+                continue
+            if info["score"] < cfg["min_score"]:
+                funnel.add("rejected: score below minimum")
+                continue
+            found.setdefault(d_index[k], []).append((info, stock))
+        progress(f"NR7 search {n}/{len(symbols)} stocks")
+
+    trades = []
+    days = sorted(found)
+    for i, day in enumerate(days, 1):
+        nr7_day = date.fromisoformat(day)
+        ranked = sorted(found[day], key=lambda x: -x[0]["score"])
+        watch_days = _next_days(nr7_day, cfg["watch_sessions"])
+        k = bisect.bisect_right(nifty_index, day)
+        regime = current_regime(nifty[max(0, k - 300):k])["regime"] if k >= 250 else None
+        for rank, (info, stock) in enumerate(ranked, 1):
+            funnel.add("nr7_found")
+            token = stock["spot_token"]
+            if token not in hourly_cache:
+                hourly_cache[token] = get_candles(token, "60minute", limit=20000)
+            hourly = hourly_cache[token]
+            h_index = [b["ts"][:10] for b in hourly]
+            a = bisect.bisect_left(h_index, watch_days[0].isoformat())
+            b_ = bisect.bisect_right(h_index, watch_days[-1].isoformat())
+            watch_bars = hourly[a:b_]
+            if not watch_bars:
+                funnel.add("skipped: no hourly history for the watch window")
+                continue
+            hit = None
+            for j, bar in enumerate(watch_bars):
+                t = nr7.trigger(info, bar, watch_bars[:j], cfg)
+                if t["status"] == "none":
+                    continue
+                hit = (j, bar, t)
+                break
+            if not hit or hit[2]["status"] != "trigger":
+                funnel.add("no trigger" if not hit else f"{hit[2]['status']}: " + _reason_key(hit[2].get("reason")))
+                continue
+            j, bar, t = hit
+            if _market_blocked(date.fromisoformat(bar["ts"][:10]), date.fromisoformat(bar["ts"][:10]), blocked_cache):
+                funnel.add("skipped: RBI/Budget day")
+                continue
+            s = 1 if t["direction"] == "long" else -1
+            entry, stop = t["entry_spot"], t["stop_spot"]
+            risk = s * (entry - stop)
+            pos = a + j
+            atr_1h = (atr_series(hourly[max(0, pos - 60):pos + 1], 14) or [None])[-1]
+            c = {"setup": "nr7", "direction": t["direction"], "regime": regime, "score": info["score"],
+                 "valid": True, "entry": round(entry, 2), "stop": round(stop, 2),
+                 "target": round(entry + s * cfg["min_rr"] * risk, 2), "rr": cfg["min_rr"], "atr": atr_1h}
+            trigger_day = date.fromisoformat(bar["ts"][:10])
+            hold = [trigger_day] + _next_days(trigger_day, cfg["max_hold_trading_days"] - 1)
+            path = mark_eod([x for x in hourly[pos + 1:] if x["ts"][:10] <= hold[-1].isoformat()])
+            if not path:
+                funnel.add("skipped: no bars after the trigger")
+                continue
+            fill_until = datetime.fromisoformat(bar["ts"]) + timedelta(hours=1 + first)
+            outcome = _simulate(c, path, fill_until.isoformat(timespec="seconds"), hold[-1], "stock_futures")
+            rec = _record(c, stock["symbol"], bar["ts"], "passed", outcome)
+            rec.update(data="hourly", untested=None, nr7_day=day, nr7_rank=rank,
+                       inside_bar=info["inside_bar"], nr7_trend=info["trend"],
+                       with_trend=(info["trend"] == "up" and s > 0) or (info["trend"] == "down" and s < 0),
+                       stop_type="nr7 range")
+            rec["eligible"] = rank <= cfg["shortlist_size"]   # on the live watchlist
+            rec["shortlisted"] = rec["eligible"]
+            funnel.add("triggered")
+            trades.append(rec)
+        if i % 20 == 0:
+            progress(f"NR7 triggers {i}/{len(days)} days")
+    return trades
+
 
 def max_drawdown_r(trades: list[dict]) -> float:
     """Largest peak-to-trough fall of cumulative R, trades counted in exit order."""
@@ -1202,21 +1325,27 @@ def start_backtest(segment: str, rule_set: str, start: date, end: date, max_symb
         raise ValueError("split date must be after the start date and on/before the end date")
     if _run_lock.locked():
         raise RuntimeError("a backtest is already running")
+    run_id = create_run(segment, rule_set, start, end, daily_only, split_date)
+    threading.Thread(target=_run_safely, args=(run_id, segment, sets[rule_set], start, end, max_symbols, daily_only,
+                                               split_date),
+                     daemon=True, name=f"backtest-{run_id}").start()
+    return run_id
+
+
+def create_run(segment: str, rule_set: str, start: date, end: date, daily_only: bool = False,
+               split_date: date | None = None) -> int:
+    """Insert a 'running' run row (``start_backtest`` and the all-setups batch)."""
     ensure_tables()
-    with use_config(sets[rule_set]):
+    with use_config(available_rule_sets()[rule_set]):
         version = get_config().rule_version
     with get_db() as conn:
-        run_id = conn.execute(
+        return conn.execute(
             """INSERT INTO rule_backtests (segment, rule_set, rule_version, start_date, end_date, status, progress,
                                           options)
                VALUES (?, ?, ?, ?, ?, 'running', 'starting', ?)""",
             (segment, rule_set, version, start.isoformat(), end.isoformat(),
              json.dumps({"daily_only": daily_only,
                          "split_date": split_date.isoformat() if split_date else None}))).lastrowid
-    threading.Thread(target=_run_safely, args=(run_id, segment, sets[rule_set], start, end, max_symbols, daily_only,
-                                               split_date),
-                     daemon=True, name=f"backtest-{run_id}").start()
-    return run_id
 
 
 def _run_safely(*args) -> None:
@@ -1252,7 +1381,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
             runner = {"cash_swing": run_cash_swing, "cup_handle": run_cup_handle, "wolfe": run_wolfe, "orb_proxy": run_orb,
                       "cash_reversal": run_cash_reversal, "vcp": run_vcp,
                       "stock_futures_proxy": run_futures_proxy, "index_futures_proxy": run_index_futures,
-                      "nifty_options_proxy": run_nifty_options}[segment]
+                      "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7}[segment]
             funnel = Funnel()
             trades = runner(start, end, symbols, nifty, lambda msg: _update(run_id, progress=msg),
                             daily_only=daily_only, funnel=funnel)
@@ -1261,6 +1390,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
             if cfg.global_.limits.one_open_trade_per_instrument:
                 block_name, scan_key = _SHORTLIST[segment]
                 per_scan = (cup_handle_settings()["shortlist"] if segment == "cup_handle"
+                            else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
                             else instrument_or_live(block_name).shortlist_per_scan)
                 stacking = apply_position_books(trades, per_scan, scan_key)
             summary = summarize(trades, segment, split_date.isoformat() if split_date else None)

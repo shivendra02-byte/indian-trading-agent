@@ -172,6 +172,33 @@ def orb_run():
     return run_orb_scan(force=True)
 
 
+@router.get("/api/scans/nr7")
+def nr7_latest():
+    """NR7 book: the watchlist (recent and active), the latest evening shortlist and 1H trigger runs."""
+    from datetime import date as _date
+    from backend.signals import nr7
+    from backend.signals.cash_swing import latest_run
+    cfg = nr7.settings()
+    return {"watchlist": nr7.watchlist(), "active": nr7.watchlist(_date.today()),
+            "shortlist_run": latest_run(segment=nr7.DAILY_SCAN), "trigger_run": latest_run(segment=nr7.TRIGGER_SCAN),
+            "settings": {k: cfg[k] for k in ("enabled", "lookback", "shortlist_size", "min_score", "watch_sessions",
+                                               "min_rr", "max_extension_atr", "stop_buffer_atr", "max_hold_trading_days")}}
+
+
+@router.post("/api/scans/nr7/shortlist")
+def nr7_shortlist(notify: bool = False):
+    """Build the NR7 watchlist now from the last completed daily bars (Telegram only with notify=true)."""
+    from backend.signals import nr7
+    return nr7.run_shortlist(force=True, notify=notify)
+
+
+@router.post("/api/scans/nr7/trigger")
+def nr7_trigger():
+    """Check the watched NR7 stocks against the latest completed 1H bar now."""
+    from backend.signals import nr7
+    return nr7.run_trigger(force=True)
+
+
 @router.get("/api/scans/hourly/{group}")
 def hourly_latest(group: Literal["nse", "mcx"]):
     from backend.signals.cash_swing import latest_run

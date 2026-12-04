@@ -7,6 +7,7 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.backtest import engine
@@ -18,7 +19,7 @@ router = APIRouter(prefix="/api/rule-backtests", tags=["rule-backtests"])
 
 class RunRequest(BaseModel):
     segment: Literal["cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "stock_futures_proxy", "orb_proxy", "index_futures_proxy",
-                     "nifty_options_proxy"]
+                     "nifty_options_proxy", "nr7_proxy"]
     rule_set: str = Field(max_length=60, pattern=r"^[A-Za-z0-9_\-]+$")
     start_date: date
     end_date: date
@@ -71,6 +72,51 @@ def runs(limit: int = Query(30, ge=1, le=500),
          date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
          date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
     return {"runs": engine.list_runs(limit, date_from, date_to)}
+
+
+class BatchRequest(BaseModel):
+    start_date: date
+    end_date: date
+    split_date: date | None = None
+    only: list[str] | None = Field(default=None, max_length=20)   # job keys; default every trading setup
+
+
+@router.get("/batch")
+def batches():
+    """All-setups backtests (latest first) and the list of setups a batch covers."""
+    from backend.backtest import batch
+    return {"batches": batch.list_batches(), "jobs": [{"key": k, "label": v} for k, v in batch.JOBS]}
+
+
+@router.post("/batch")
+def start_batch(data: BatchRequest):
+    """Backtest every trading setup on the same dates, one after another; one Excel file at the end."""
+    from backend.backtest import batch
+    try:
+        batch_id = batch.start_batch(data.start_date, data.end_date, data.split_date, data.only)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"id": batch_id, "status": "running"}
+
+
+@router.get("/batch/{batch_id}")
+def get_batch(batch_id: int):
+    from backend.backtest import batch
+    result = batch.get_batch(batch_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return result
+
+
+@router.get("/batch/{batch_id}/file")
+def batch_file(batch_id: int):
+    from backend.backtest import batch
+    path = batch.file_path(batch_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="The file for this batch is not ready")
+    import os
+    return FileResponse(path, filename=os.path.basename(path),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @router.get("/compare")
