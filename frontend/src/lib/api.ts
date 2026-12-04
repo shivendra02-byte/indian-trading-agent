@@ -184,6 +184,9 @@ export const runCupHandleScan = () => fetchAPI(`/api/scans/cup-handle/run`, { me
 export const getHourlyScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/hourly/${group}`);
 export const getOrbScan = () => fetchAPI(`/api/scans/orb`);
 export const runOrbScan = () => fetchAPI(`/api/scans/orb/run`, { method: "POST" });
+export const getNr7 = () => fetchAPI(`/api/scans/nr7`);
+export const runNr7Shortlist = () => fetchAPI(`/api/scans/nr7/shortlist`, { method: "POST" });
+export const runNr7Trigger = () => fetchAPI(`/api/scans/nr7/trigger`, { method: "POST" });
 export const runHourlyScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/hourly/${group}/run`, { method: "POST" });
 export const getJournal = (params: {
   segment?: string; decision?: string; status?: string; limit?: number;

@@ -236,6 +236,7 @@ instruments:
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
     orb_universe_size: 25          # top F&O stocks by 20-day turnover
+    nr7_enabled: true              # NR7 daily shortlist → 1H trigger (asked 4 Dec 2026; strategies.nr7; shares the F&O book limits)
     primary_tf: 60minute
     confirmation_tfs: [2h, 4h]     # must not be against the trade; the highest is scored
     context_tfs: [day]             # passed to the AI panel
@@ -776,6 +777,30 @@ strategies:
     atr_period: 14
     min_rr: 2.0
     lookback: 20
+  nr7:                             # NR7 breakout — daily shortlist, 1H trigger, stock futures (asked 4 Dec 2026; backend/signals/nr7.py)
+    ema_fast: 20                   # daily trend (scored): close beyond EMA50 and EMA20 beyond EMA50
+    ema_slow: 50
+    rsi_period: 14                 # (unused; required field)
+    volume_multiplier: 0.0         # (unused; volume dry-up is scored instead)
+    atr_period: 14                 # daily ATR
+    min_rr: 2.0                    # target = 2R
+    lookback: 7                    # narrowest high–low range of the last 7 daily bars
+    shortlist_size: 10             # best NR7 stocks watched each evening
+    min_score: 50                  # minimum NR7 score to be watched
+    watch_sessions: 2              # watched on 1H for the next 2 sessions, then dropped
+    min_turnover_cr: 50            # 20-day average spot turnover
+    full_liquidity_cr: 500         # liquidity factor full at this turnover
+    max_range_atr: 1.0             # an NR7 wider than 1 daily ATR is not a squeeze (rejected)
+    tight_range_atr: 0.35          # tightness factor full at ≤ 0.35 ATR …
+    loose_range_atr: 0.8           # … zero at ≥ 0.8 ATR
+    volume_days: 20                # volume dry-up: NR7-day volume vs the 20-day average (full ≤ 0.6×, zero ≥ 1.0×)
+    stop_buffer_atr: 0.1           # stop = other side of the NR7 bar ± 0.1 daily ATR
+    max_stop_atr: 1.5              # reject when the stop is further than this × daily ATR from the trigger close
+    max_extension_atr: 0.75        # reject a trigger close more than this × daily ATR beyond the level (chasing)
+    entry_valid_bars: 2            # limit at the future's trigger-bar close, valid for 2 hourly bars
+    max_hold_trading_days: 5       # time stop (never past the session before expiry); exits otherwise as stock futures
+    alert_watchlist: true          # Telegram the evening watchlist (the trade alert comes at the 1H trigger)
+    score_weights: {tightness: 30, inside_bar: 20, volume_dryup: 15, trend: 20, liquidity: 15}
   orb:                             # opening range breakout — intraday, stock futures (agreed 21 Nov 2026)
     ema_fast: 20                   # (unused by ORB; required fields)
     ema_slow: 50
