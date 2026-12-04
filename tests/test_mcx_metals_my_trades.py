@@ -1,5 +1,6 @@
 """Copper, zinc and zinc mini for My futures trades (asked 30 Nov 2026): kept in the instrument
-master with their ₹ per point, never scanned."""
+master with their ₹ per point. COPPER and ZINC are never scanned; ZINCMINI is scanned like the other
+MCX minis from 3 Dec 2026."""
 
 import unittest
 from unittest import mock
@@ -35,14 +36,50 @@ class McxMetalsTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual((out[0]["contract"], out[0]["point_value"], out[0]["active"]),
                          ("ZINCMINI26DECFUT", 1000.0, True))
 
-    def test_not_scanned(self):
+    def test_copper_and_big_zinc_not_scanned_zincmini_is(self):
         from backend.marketdata.store import MCX_MY_TRADES_ONLY, MCX_UNDERLYINGS
         self.assertFalse(set(MCX_MY_TRADES_ONLY) & set(MCX_UNDERLYINGS))
+        self.assertIn("ZINCMINI", MCX_UNDERLYINGS)
+        self.assertNotIn("ZINC", MCX_UNDERLYINGS)
+        self.assertNotIn("COPPER", MCX_UNDERLYINGS)
         from datetime import date
         from backend.signals import fno
         with mock.patch.object(fno, "active_future", side_effect=lambda name, **k: _mcx(name, 1)):
             symbols = {t["symbol"] for t in fno._instruments("mcx", date(2026, 12, 1))}
         self.assertEqual(symbols, set(MCX_UNDERLYINGS))
+        self.assertIn("ZINCMINI", symbols)
+
+
+class ZincMiniScanTests(IsolatedStateTestCase, unittest.TestCase):
+    """3 Dec 2026: ZINCMINI gets the same data and rules as the other MCX minis."""
+
+    def test_sync_plan_pulls_hourly_and_continuous_daily(self):
+        from datetime import date
+        from backend.marketdata import jobs
+        fut = _mcx("ZINCMINI", 4242)
+
+        def active(name, segment=None, today=None):
+            return fut if name == "ZINCMINI" else None
+
+        with mock.patch.object(jobs, "active_future", side_effect=active), \
+                mock.patch.object(jobs, "spot_instrument", return_value=None), \
+                mock.patch.object(jobs, "fno_universe", return_value=[]):
+            plan = jobs.build_sync_plan(date(2026, 12, 3))
+        zinc = {(p["interval"], bool(p.get("continuous"))) for p in plan if p.get("token") == 4242}
+        self.assertIn(("60minute", False), zinc)
+        self.assertIn(("day", True), zinc)
+
+    def test_sizing_uses_one_mt_lot(self):
+        from backend.decision.config import get_config
+        self.assertEqual(get_config().instrument("mcx").model_extra["value_per_point"]["ZINCMINI"], 1000)
+
+    def test_no_us_event_window(self):
+        from datetime import datetime
+        from backend.signals.events import mcx_event_block
+        # a Wednesday evening (crude's EIA window) and a US CPI-style evening: zinc is never blocked
+        self.assertEqual(mcx_event_block("ZINCMINI", datetime(2026, 12, 2, 20, 0)), (False, ""))
+        self.assertTrue(mcx_event_block("CRUDEOILM", datetime(2026, 12, 2, 20, 0))[0])
+
 
 if __name__ == "__main__":
     unittest.main()

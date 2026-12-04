@@ -7,10 +7,11 @@ from backend.db import get_db
 INDEX_UNDERLYINGS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50")
 # Index underlyings we scan (futures 1h, options 10m).
 SCANNED_INDICES = ("NIFTY", "BANKNIFTY")
-# MCX mini contracts we scan (Kite instrument "name").
-MCX_UNDERLYINGS = ("GOLDM", "SILVERM", "CRUDEOILM", "NATGASMINI")
+# MCX mini contracts we scan (Kite instrument "name"). ZINCMINI added 3 Dec 2026 (the late-Nov/Dec zinc
+# moves were never scanned); it gets every MCX rule, sync, history repair, divergence, research and the replay.
+MCX_UNDERLYINGS = ("GOLDM", "SILVERM", "CRUDEOILM", "NATGASMINI", "ZINCMINI")
 # More MCX futures kept in the master for My futures trades only — never scanned (asked 30 Nov 2026).
-MCX_MY_TRADES_ONLY = ("COPPER", "ZINC", "ZINCMINI")
+MCX_MY_TRADES_ONLY = ("COPPER", "ZINC")
 # BSE index futures kept in the master (Kite segment BFO-FUT) — for My futures trades (asked 24 Nov 2026).
 BFO_INDICES = ("SENSEX",)
 # Kite tradingsymbols of the spot indices (segment INDICES; SENSEX is on BSE).

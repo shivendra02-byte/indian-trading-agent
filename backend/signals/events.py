@@ -77,6 +77,7 @@ def market_events_between(first: date, last: date, kinds=("RBI", "BUDGET")) -> d
 # the following day is blocked as well.
 US_DATA_WINDOW = (time(17, 0), time(23, 59))
 EIA_WEEKDAYS = {"CRUDEOILM": (2, 3), "NATGASMINI": (3, 4)}   # Wed+Thu crude, Thu+Fri gas
+# ZINCMINI (3 Dec 2026): no US event window — base metals have no scheduled US release like CPI/EIA.
 
 
 def mcx_event_block(name: str, at: datetime) -> tuple[bool, str]:
