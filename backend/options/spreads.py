@@ -45,7 +45,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Callable
 
 from backend.db import get_db
@@ -436,9 +436,17 @@ def high_vol_plan(symbol: str, day: date, cfg: dict, cache: dict, bars: list[dic
     return state, HIGH_VOL_EFFECTIVE.get(state), note
 
 
-def _blocked(day: date, expiry: str) -> str | None:
+EVENT_DONE_BY = "12:00"   # an RBI/Budget announcement on the entry day counts until this time (4 Dec 2026)
+
+
+def _blocked(day: date, expiry: str, now: datetime | None = None) -> str | None:
+    """RBI/Budget between the entry and the expiry. ``now`` (live intraday entries): an event *on the
+    entry day* counts too while it is before ``EVENT_DONE_BY`` — the 4 Dec 2026 10:00 condor was opened
+    on RBI day before the decision and got full size."""
     from backend.signals import events
-    m = events.market_events_between(day + timedelta(days=1), date.fromisoformat(expiry), kinds=("RBI", "BUDGET"))
+    first = day if now is not None and now.date() == day and now.time() < time.fromisoformat(EVENT_DONE_BY) \
+        else day + timedelta(days=1)
+    m = events.market_events_between(first, date.fromisoformat(expiry), kinds=("RBI", "BUDGET"))
     if not m["verified"]:
         return "event calendar not verified to expiry"
     if m["events"]:
@@ -1313,7 +1321,7 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
         if not expiry:
             results[symbol] = "outside the entry window (days to expiry / weekday)"
             continue
-        blocked = _blocked(day, expiry)
+        blocked = _blocked(day, expiry, now)
         event_note, size_cfg = None, cfg
         if hv_state and blocked:      # HIGH_VOL + an event before expiry = volatility expanding: no trade
             results[symbol] = f"HIGH_VOL expanding: {blocked}"

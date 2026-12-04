@@ -32,6 +32,7 @@ type Row = {
   exit_reason: string | null;
   pnl_r: number | null;
   pnl_inr: number | null;
+  extra?: { daily_regime?: string; iv?: number; rv?: number; iv_rv?: number; skew?: number; size_mult?: number } | null;
 };
 type S = { trades: number; win_rate?: number; avg_r?: number; profit_factor?: number | null; max_drawdown_r?: number; total_inr?: number };
 type Status = {
@@ -41,7 +42,7 @@ type Status = {
   alignment: { variants: Record<string, Record<string, Ev>>; error?: string };
   open: Row[];
   closed: Row[];
-  record: Record<string, { all: S; ai_approved?: S; ai_rejected?: S } | S>;
+  record: Record<string, { all: S; ai_approved?: S; ai_rejected?: S; condor?: S; directional?: S } | S>;
   last_scan: { at?: string; results?: Record<string, Record<string, string>> };
 };
 type BtVariant = {
@@ -54,16 +55,48 @@ type BtVariant = {
   by_regime: Record<string, S>;
   by_exit: Record<string, S>;
   by_period?: { train: S; test: S };
+  by_spread_type?: { condor: S; directional: S };
   skipped: Record<string, number>;
 };
 type Job = {
   status: string;
   progress: string | null;
   error: string | null;
-  result: { variants: BtVariant[]; limitations: string[]; coverage: Record<string, Record<string, string | null>> } | null;
+  result: {
+    variants: BtVariant[];
+    ablation?: { variant: string; label: string; trades: number; win_rate?: number; avg_r?: number; total_r?: number;
+      profit_factor?: number | null; max_drawdown_r?: number; total_inr?: number; test?: S }[] | null;
+    limitations: string[]; coverage: Record<string, Record<string, string | null>> } | null;
 };
 
-const VARIANT_LABEL: Record<string, string> = { "2h": "2H regime → 1H → 15m", "1h": "1H regime → 15m → 5m" };
+const VARIANT_LABEL: Record<string, string> = {
+  "2h": "2H regime → 1H → 15m",
+  "1h": "1H regime → 15m → 5m",
+  "2h_daily": "2H + daily veto",
+  "1h_daily": "1H + daily veto",
+  v3: "v3 (2H + daily veto + all filters)",
+  v3_premium: "v3: premium (IV/RV) only",
+  v3_term: "v3: term structure only",
+  v3_late: "v3: late entry only",
+  v3_skew: "v3: skew only",
+  v3_size: "v3: size by premium only",
+};
+
+function extraNote(r: Row): string {
+  const x = r.extra;
+  if (!x) return "";
+  const parts = [
+    x.daily_regime ? `daily ${x.daily_regime}` : "",
+    x.iv_rv !== undefined && x.iv_rv !== null ? `IV/RV ${x.iv_rv}` : "",
+    x.skew !== undefined && x.skew !== null ? `skew ${x.skew}` : "",
+    x.size_mult && x.size_mult !== 1 ? `${x.size_mult}× size` : "",
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function isBook(v: unknown): v is { all: S; condor?: S; directional?: S } {
+  return typeof v === "object" && v !== null && "all" in v;
+}
 const n = (x: number | null | undefined, d = 2) => (x === null || x === undefined ? "—" : x.toFixed(d));
 
 function review(r: Row): string {
@@ -120,6 +153,7 @@ export function ShadowSpreadsV2() {
   const [job, setJob] = useState<Job | null>(null);
   const [running, setRunning] = useState(false);
   const [form, setForm] = useState({ start_date: "2025-06-01", end_date: "2026-12-03", split_date: "2026-06-01" });
+  const [ablation, setAblation] = useState(true);
 
   const fetchData = useCallback(() => {
     getSpreadsV2()
@@ -157,7 +191,7 @@ export function ShadowSpreadsV2() {
 
   const startBt = async () => {
     try {
-      const r = (await startSpreadsV2Backtest({ ...form, split_date: form.split_date || null })) as { status: string };
+      const r = (await startSpreadsV2Backtest({ ...form, split_date: form.split_date || null, ablation })) as { status: string };
       if (r.status === "busy") toast.error("A run is already going");
       getSpreadsV2Backtest().then((d) => setJob(d as Job)).catch(() => undefined);
     } catch (e) {
@@ -176,8 +210,10 @@ export function ShadowSpreadsV2() {
               Shadow spreads v2 <Badge variant="outline" className="ml-1">shadow</Badge>
             </CardTitle>
             <CardDescription>
-              NIFTY and SENSEX weeklies, two books side by side: 2H regime → 1H confirmation → 15m entry, and 1H regime
-              (2-bar buffer) → 15m → 5m. Trend → bull put / bear call (debit spread when IV is low), range → iron condor,
+              NIFTY and SENSEX weeklies, books side by side: 2H regime → 1H confirmation → 15m entry; 1H regime
+              (2-bar buffer) → 15m → 5m; 2H + a daily-regime veto (no condor when the index is HIGH_VOL / UNSTABLE on
+              the daily chart, trend spreads only with the daily trend); and v3 = 2H + daily veto + premium (IV ≥ 1.2×
+              realised), term structure, late entry (14:30–15:20), skew and size-by-premium filters (rules only, no AI). Trend → bull put / bear call (debit spread when IV is low), range → iron condor,
               volatile or unclear → nothing. Expiry {st?.settings.min_dte ?? 2}–{st?.settings.max_dte ?? 13} trading days
               out. Tracked only: no Telegram, not in the live limits or Today&apos;s P&amp;L. AI reviews today:{" "}
               {st ? `${st.ai_reviews_today}/${st.settings.ai_reviews_per_day}` : "—"} (own budget).
@@ -225,6 +261,21 @@ export function ShadowSpreadsV2() {
               </table>
             </div>
             {st.last_scan.at && <p className="text-muted-foreground">Last scan {st.last_scan.at.replace("T", " ")}.</p>}
+            {Object.entries(st.record).some(([k, v]) => k !== "all" && isBook(v)) && (
+              <StatTable
+                rows={Object.entries(st.record)
+                  .filter(([k, v]) => k !== "all" && isBook(v))
+                  .flatMap(([k, v]) => {
+                    const b = v as { all: S; condor?: S; directional?: S };
+                    const name = VARIANT_LABEL[k.replace(/^v2_/, "")] ?? k;
+                    return [
+                      [`${name} · all`, b.all],
+                      [`${name} · condor`, b.condor],
+                      [`${name} · directional`, b.directional],
+                    ] as [string, S | undefined][];
+                  })}
+              />
+            )}
 
             <div className="overflow-x-auto rounded-md border">
               <table className="w-full">
@@ -239,13 +290,16 @@ export function ShadowSpreadsV2() {
                   {rows.map((r) => (
                     <tr key={r.id} className="border-t">
                       <td className="px-2 py-1 whitespace-nowrap">{r.signal_ts.replace("T", " ").slice(0, 16)}</td>
-                      <td className="px-2 py-1">{r.book.replace("v2_", "")}</td>
+                      <td className="px-2 py-1">{VARIANT_LABEL[r.book.replace(/^v2_/, "")] ?? r.book}</td>
                       <td className="px-2 py-1 font-medium">{r.symbol}</td>
                       <td className="px-2 py-1">{r.strategy.replace(/_/g, " ")}</td>
                       <td className="px-2 py-1 whitespace-nowrap">{r.expiry} ({r.dte ?? "—"})</td>
                       <td className="px-2 py-1">{r.credit ?? "—"} / {r.width ?? "—"}</td>
                       <td className="px-2 py-1">{r.lots ?? "—"}</td>
-                      <td className="px-2 py-1">{r.regime ?? "—"}</td>
+                      <td className="px-2 py-1" title={extraNote(r)}>
+                        {r.regime ?? "—"}
+                        {extraNote(r) && <span className="block text-muted-foreground">{extraNote(r)}</span>}
+                      </td>
                       <td className="px-2 py-1">{review(r)}</td>
                       <td className="px-2 py-1">{r.status}{r.exit_reason ? ` (${r.exit_reason.replace(/_/g, " ")})` : ""}</td>
                       <td className="px-2 py-1">{r.last_value ?? "—"}</td>
@@ -263,7 +317,7 @@ export function ShadowSpreadsV2() {
         )}
 
         <div className="space-y-2 border-t pt-3">
-          <p className="font-medium">Backtest: 2H vs 1H regime</p>
+          <p className="font-medium">Backtest: books and v3 filter ablation</p>
           <div className="flex flex-wrap items-end gap-3">
             {(["start_date", "end_date", "split_date"] as const).map((k) => (
               <label key={k} className="space-y-1">
@@ -271,6 +325,10 @@ export function ShadowSpreadsV2() {
                 <Input type="date" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className="w-40" />
               </label>
             ))}
+            <label className="flex items-center gap-1">
+              <input type="checkbox" checked={ablation} onChange={(e) => setAblation(e.target.checked)} />
+              Ablation (2H, 2H + daily veto, each v3 filter alone, all v3)
+            </label>
             <Button size="sm" disabled={btRunning} onClick={startBt}>
               {btRunning ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />} Run backtest
             </Button>
@@ -280,12 +338,21 @@ export function ShadowSpreadsV2() {
           {job?.result && (
             <div className="space-y-3">
               <StatTable rows={job.result.variants.map((v) => [`${VARIANT_LABEL[v.variant] ?? v.label} · ${v.signal_days} signal days`, v.all])} />
+              {job.result.ablation && (
+                <div>
+                  <p className="mb-1 text-muted-foreground">Ablation, test period only (after costs and the gap model)</p>
+                  <StatTable rows={job.result.ablation.map((a) => [VARIANT_LABEL[a.variant] ?? a.label, a.test] as [string, S | undefined])} />
+                </div>
+              )}
               {job.result.variants.map((v) => (
                 <details key={v.variant} className="rounded border p-2">
                   <summary className="cursor-pointer">{VARIANT_LABEL[v.variant] ?? v.label}: by index, spread, regime, exit</summary>
                   <StatTable
                     rows={[
                       ...Object.entries(v.by_symbol),
+                      ...(v.by_spread_type
+                        ? ([["condor", v.by_spread_type.condor], ["directional", v.by_spread_type.directional]] as [string, S][])
+                        : []),
                       ...Object.entries(v.by_strategy).map(([k, s]) => [k.replace(/_/g, " "), s] as [string, S]),
                       ...Object.entries(v.by_regime),
                       ...Object.entries(v.by_exit).map(([k, s]) => [`exit: ${k.replace(/_/g, " ")}`, s] as [string, S]),
