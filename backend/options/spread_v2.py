@@ -34,6 +34,23 @@ live AI budget or Today's P&L. Up to ``ai_reviews_per_day`` AI reviews a day of 
 Telegram); the verdict is stored with the trade so approved vs rejected can be compared later.
 ``backtest()`` replays both variants on stored bars and end-of-day chains with an overnight-gap
 model for credit spreads.
+
+**4 Dec 2026 additions (shadow):**
+
+* ``2h_daily`` (and ``1h_daily``) = the variant plus a daily-regime veto (``daily_veto``): no iron
+  condor while the index's daily engine regime is HIGH_VOL / UNSTABLE, and a trend spread only when
+  the daily trend points the same way (STRONG/MODERATE). On 4 Dec 10:00 the 1h book opened a NIFTY
+  condor on a 1H RANGE label the morning after a range breakdown (daily HIGH_VOL).
+* ``v3`` = ``2h_daily`` plus filters from option-return research (block ``instruments.option_spreads.v3``):
+  premium (ATM IV ≥ ``min_iv_rv_ratio`` × realised volatility — Goyal & Saretto 2009), term structure
+  (skip when the near expiry's ATM IV is above the next month's — VIX term-structure timing), late
+  entries (bars ending ``entry_window``, so the position is held overnight where sellers are paid —
+  Muravyev & Ni 2020; Bhat, Pandey & Rao 2024 for NIFTY; weekend/holiday entries flagged — Jones &
+  Shemesh 2018), skew (steep put skew in a range → bull put spread instead of a condor — Bollen &
+  Whaley 2004, Bondarenko 2014) and size by premium (half size below ``full_size_ratio``).
+  ``v3_<filter>`` (``premium``, ``term``, ``late``, ``skew``, ``size``) = only that filter, for the
+  backtest's ablation table.
+* Aligned with the live rules: minimum credit 15% for bull put / bear call, stop 1.5× the credit.
 """
 
 from __future__ import annotations
@@ -57,6 +74,28 @@ TIMEFRAMES = {"2h": {"regime": "2h", "confirm": "1h", "entry": "15m"},
               "1h": {"regime": "1h", "confirm": "15m", "entry": "5m"}}
 MINUTES = {"2h": 120, "1h": 60, "15m": 15, "5m": 5}
 TREND = ("TREND_UP", "TREND_DOWN")
+V3_FILTERS = ("premium", "term", "late", "skew", "size")
+
+
+def spec(variant: str) -> dict:
+    """{'base': '2h'|'1h', 'daily_veto': bool, 'v3': {filter: on}} of a variant name, or {} if unknown."""
+    if variant in TIMEFRAMES:
+        return {"base": variant, "daily_veto": False, "v3": {}}
+    if variant in ("2h_daily", "1h_daily"):
+        return {"base": variant[:2], "daily_veto": True, "v3": {}}
+    if variant == "v3":
+        return {"base": "2h", "daily_veto": True, "v3": {f: True for f in V3_FILTERS}}
+    if variant.startswith("v3_") and variant[3:] in V3_FILTERS:
+        return {"base": "2h", "daily_veto": True, "v3": {variant[3:]: True}}
+    return {}
+
+
+def base(variant: str) -> str:
+    return (spec(variant) or {"base": variant})["base"]
+
+
+def tfs_of(variant: str) -> dict:
+    return TIMEFRAMES[base(variant)]
 
 DEFAULTS = {
     "enabled": False, "variants": ["2h", "1h"], "symbols": ["NIFTY", "SENSEX"],
@@ -66,12 +105,30 @@ DEFAULTS = {
     "confirm_bars": {"2h": 1, "1h": 2}, "first_signal": "09:30", "last_signal": "14:45",
     "pullback_bars": 6, "pullback_touch_atr": 0.25, "trigger_lookback": 3, "range_bars": 30,
     "range_edge_pct": 20, "swing_bars": 2, "min_dte": 2, "max_dte": 13, "short_delta": [0.16, 0.20],
-    "wing_pct": 0.75, "min_oi": 0, "min_credit_ratio": 0.15, "min_credit_ratio_single": 0.12,
-    "take_profit_pct": 50, "stop_multiple": 2.0,
+    "wing_pct": 0.75, "min_oi": 0, "min_credit_ratio": 0.15, "min_credit_ratio_single": 0.15,
+    "take_profit_pct": 50, "stop_multiple": 1.5,
     "debit": {"long_delta": [0.40, 0.60], "max_debit_ratio": 0.6, "take_profit_pct": 100, "stop_pct": 50},
     "debit_below_iv_pct": 30, "debit_below_vix": 11, "iv_lookback": 252, "iv_min_history": 60,
     "max_vix": 24, "max_loss_pct": 3.0, "event_size_mult": 0.5, "max_leg_spread_pct": 5.0,
     "min_leg_spread_points": 1.0, "strike_range_pct": 8, "regime_flip_exit": True, "ai_reviews_per_day": 2,
+    # 4 Dec 2026: the daily-regime veto of the *_daily / v3 books
+    "daily_veto": {"block_condor_in": ["HIGH_VOL", "UNSTABLE"], "trend_needs_daily": True},
+}
+
+V3_DEFAULTS = {
+    "enabled": False,
+    "rv_days": 15,                 # realised volatility of the index's daily closes, annualised
+    "min_iv_rv_ratio": 1.2,        # premium filter: ATM IV at least this × realised volatility
+    "min_iv_rv_points": None,      # ...and/or at least this many vol points above it (None = off)
+    "full_size_ratio": 1.4,        # size by premium: full size at/above this IV/RV ratio, half below
+    "max_term_inversion": 1.0,     # term structure: skip when near ATM IV > next month's × this
+    "term_min_days": 20,           # "next month" = the first expiry at least this many calendar days out
+    "entry_window": ["14:30", "15:20"],   # entry bar must end in this window (held overnight)
+    "skew_top_pct": 66.7,          # skew in its top third (percentile vs its own history) → bull put, not condor
+    "skew_lookback": 252,
+    "skew_min_history": 40,
+    "wing_pct": None,              # None = v2's wing; set after the width comparison
+    "ai_reviews_per_day": 0,       # v3 has no AI reviews of its own (rules only)
 }
 
 
@@ -85,7 +142,11 @@ def settings() -> dict:
     cfg["regime"] = {**DEFAULTS["regime"], **(raw.get("regime") or {})}
     cfg["debit"] = {**DEFAULTS["debit"], **(raw.get("debit") or {})}
     cfg["confirm_bars"] = {**DEFAULTS["confirm_bars"], **(raw.get("confirm_bars") or {})}
-    cfg["variants"] = [v for v in cfg["variants"] if v in TIMEFRAMES]
+    cfg["daily_veto"] = {**DEFAULTS["daily_veto"], **(raw.get("daily_veto") or {})}
+    cfg["v3"] = {**V3_DEFAULTS, **(live.get("v3") or {})}
+    cfg["variants"] = [v for v in cfg["variants"] if spec(v)]
+    if cfg["v3"]["enabled"] and "v3" not in cfg["variants"]:
+        cfg["variants"].append("v3")
     cfg.update(capital=live["capital"], risk_per_trade_pct=live["risk_per_trade_pct"],
                regime_source=live["regime_source"], lot_sizes={s: r.get("lot_size") for s, r in live["symbols"].items()})
     # spreads.legs_liquid / live_chain read these from cfg["intraday"]
@@ -105,7 +166,7 @@ def enabled() -> bool:
 def needs_5m() -> bool:
     try:
         cfg = settings()
-        return cfg["enabled"] and "1h" in cfg["variants"]
+        return cfg["enabled"] and any(base(v) == "1h" for v in cfg["variants"])
     except Exception:
         return False
 
@@ -157,8 +218,7 @@ def resample_2h(h1: Sequence[dict]) -> list[dict]:
 def frames(h1: Sequence[dict], m15: Sequence[dict], m5: Sequence[dict], variant: str) -> dict:
     """Regime / confirmation / entry series of a variant (not yet cut to completed bars)."""
     series = {"2h": resample_2h(h1), "1h": list(h1), "15m": list(m15), "5m": list(m5)}
-    tfs = TIMEFRAMES[variant]
-    return {role: series[tf] for role, tf in tfs.items()}
+    return {role: series[tf] for role, tf in tfs_of(variant).items()}
 
 
 # --- regime ----------------------------------------------------------------------------------------
@@ -208,7 +268,11 @@ def confirmed_labels(labels: Sequence[str | None], k: int) -> list[str]:
 def regime_now(bars: Sequence[dict], cfg: dict, variant: str) -> str:
     if not bars:
         return "TRANSITION"
-    return confirmed_labels(regime_labels(bars, cfg["regime"]), int(cfg["confirm_bars"].get(variant, 1)))[-1]
+    return confirmed_labels(regime_labels(bars, cfg["regime"]), confirm_k(variant, cfg))[-1]
+
+
+def confirm_k(variant: str, cfg: dict) -> int:
+    return int(cfg["confirm_bars"].get(variant, cfg["confirm_bars"].get(base(variant), 1)))
 
 
 def direction_of(label: str) -> str | None:
@@ -290,7 +354,7 @@ def evaluate(variant: str, label: str, regime_bars: Sequence[dict], confirm_bars
              entry_bars: Sequence[dict], now: datetime, cfg: dict) -> dict:
     """Completed bars in, the alignment of each timeframe and — when everything agrees — a signal."""
     from backend.options.spread_mtf import range_rejection
-    tfs = TIMEFRAMES[variant]
+    tfs = tfs_of(variant)
     out = {"variant": variant, "regime": label, "confirm": None, "entry": None, "signal": None,
            "at": now.isoformat(timespec="minutes")}
     first, last = time.fromisoformat(cfg["first_signal"]), time.fromisoformat(cfg["last_signal"])
@@ -338,6 +402,142 @@ def regime_flipped(label: str, direction: str) -> bool:
         return label in TREND + ("VOLATILE",)
     other = "TREND_DOWN" if direction == "up" else "TREND_UP"
     return label in (other, "VOLATILE")
+
+
+# --- daily veto and v3 filters (4 Dec 2026) --------------------------------------------------------
+
+def daily_veto_reason(daily_regime: str | None, direction: str, cfg: dict) -> str | None:
+    """Why the daily engine regime vetoes the signal (``daily_veto``), or None."""
+    from backend.signals.regime import direction as regime_direction
+    dv = cfg["daily_veto"]
+    if direction == "range":
+        if daily_regime in (dv.get("block_condor_in") or []):
+            return f"daily {daily_regime}: no iron condor"
+        return None
+    if dv.get("trend_needs_daily", True) and regime_direction(daily_regime) != direction:
+        return f"daily {daily_regime or 'unknown'} does not agree with a {direction} trade"
+    return None
+
+
+def variant_cfg(variant: str, cfg: dict) -> dict:
+    """The variant's own settings: v3's late entry window, v3's wing."""
+    sp = spec(variant)
+    out = cfg
+    if sp.get("v3", {}).get("late"):
+        first, last = cfg["v3"]["entry_window"]
+        out = {**out, "first_signal": first, "last_signal": last}
+    if sp.get("v3") and cfg["v3"].get("wing_pct"):
+        out = {**out, "wing_pct": float(cfg["v3"]["wing_pct"])}
+    return out
+
+
+def realised_vol(daily: Sequence[dict], n: int) -> float | None:
+    """Annualised standard deviation of the last ``n`` daily log returns."""
+    import math
+    closes = [b["close"] for b in daily[-(n + 1):] if b.get("close")]
+    if len(closes) < n + 1:
+        return None
+    r = [math.log(b / a) for a, b in zip(closes, closes[1:]) if a > 0 and b > 0]
+    if len(r) < 2:
+        return None
+    m = sum(r) / len(r)
+    return (sum((x - m) ** 2 for x in r) / (len(r) - 1)) ** 0.5 * math.sqrt(252)
+
+
+def premium_check(iv: float | None, rv: float | None, v3: dict) -> tuple[bool, str, float | None]:
+    """Options must be priced above the movement actually seen (implied vs realised volatility)."""
+    if not iv or not rv:
+        return False, "IV or realised volatility unknown", None
+    ratio = iv / rv
+    if ratio < float(v3["min_iv_rv_ratio"]):
+        return False, f"IV {100 * iv:.1f} only {ratio:.2f}× realised {100 * rv:.1f} (< {v3['min_iv_rv_ratio']:g})", ratio
+    pts = v3.get("min_iv_rv_points")
+    if pts is not None and 100 * (iv - rv) < float(pts):
+        return False, f"IV − realised = {100 * (iv - rv):.1f} vol points (< {pts:g})", ratio
+    return True, f"IV {100 * iv:.1f} = {ratio:.2f}× realised {100 * rv:.1f}", ratio
+
+
+def term_check(iv_near: float | None, iv_far: float | None, v3: dict) -> tuple[bool, str]:
+    """Skip when the near expiry is priced above the next month (an inverted term structure)."""
+    if not iv_near or not iv_far:
+        return False, "term structure unknown (no next-month chain)"
+    if iv_near > iv_far * float(v3["max_term_inversion"]):
+        return False, f"term structure inverted (near IV {100 * iv_near:.1f} > next month {100 * iv_far:.1f})"
+    return True, f"near IV {100 * iv_near:.1f} ≤ next month {100 * iv_far:.1f}"
+
+
+def next_month_expiry(day: date, expiries: Sequence[str], v3: dict) -> str | None:
+    far = [e for e in sorted(expiries) if (date.fromisoformat(e) - day).days >= int(v3["term_min_days"])]
+    return far[0] if far else None
+
+
+def skew_of(chain: Sequence[dict]) -> float | None:
+    """25-delta put IV minus 25-delta call IV (vol points); positive = puts dearer."""
+    def nearest(t: str):
+        rows = [r for r in chain if r.get("opt_type") == t and r.get("iv") and r.get("delta") is not None]
+        return min(rows, key=lambda r: abs(abs(r["delta"]) - 0.25)) if rows else None
+    p, c = nearest("PE"), nearest("CE")
+    if not p or not c:
+        return None
+    return round(100 * (float(p["iv"]) - float(c["iv"])), 2)
+
+
+def percentile(value: float | None, history: Sequence[float]) -> float | None:
+    if value is None or not history:
+        return None
+    return round(100 * sum(1 for h in history if h < value) / len(history), 1)
+
+
+_SKEW_CACHE: dict = {}
+
+
+def skew_history(symbol: str, day: date, cfg: dict) -> list[float]:
+    """Skew of the stored end-of-day chains (the v2 expiry rule) over the last ``skew_lookback`` days."""
+    from backend.options import store
+    from tradingagents.utils.market_calendar import previous_trading_day
+    out, d = [], day
+    for _ in range(int(cfg["v3"]["skew_lookback"])):
+        d = previous_trading_day(d)
+        key = (symbol, d.isoformat())
+        if key not in _SKEW_CACHE:
+            el = eligible_expiries(d, store.expiries(symbol, d.isoformat()), cfg)
+            _SKEW_CACHE[key] = skew_of(store.chain(symbol, d.isoformat(), el[-1])) if el else None
+        if _SKEW_CACHE[key] is not None:
+            out.append(_SKEW_CACHE[key])
+    return out
+
+
+def v3_checks(variant: str, cfg: dict, *, chain: list[dict], iv: float | None, daily: Sequence[dict],
+              far_iv: float | None, skew_hist: Sequence[float] | None, strategy: str) -> dict:
+    """Run the v3 filters a variant has on. Returns {'ok', 'reason', 'strategy', 'size_mult', 'diag'}."""
+    on = spec(variant).get("v3") or {}
+    v3 = cfg["v3"]
+    out = {"ok": True, "reason": "", "strategy": strategy, "size_mult": 1.0, "diag": {}}
+    if not on:
+        return out
+    rv = realised_vol(daily, int(v3["rv_days"]))
+    ok_p, note_p, ratio = premium_check(iv, rv, v3)
+    out["diag"].update(iv=round(100 * iv, 2) if iv else None, rv=round(100 * rv, 2) if rv else None,
+                       iv_rv=round(ratio, 2) if ratio else None)
+    from backend.options.spreads import is_debit
+    credit = not is_debit(strategy)
+    if on.get("premium") and credit and not ok_p:
+        return {**out, "ok": False, "reason": f"premium: {note_p}"}
+    if on.get("term") and credit:
+        ok_t, note_t = term_check(iv, far_iv, v3)
+        out["diag"].update(term_near=round(100 * iv, 2) if iv else None, term_far=round(100 * far_iv, 2) if far_iv else None)
+        if not ok_t:
+            return {**out, "ok": False, "reason": f"term: {note_t}"}
+    if on.get("skew") and strategy == "iron_condor":
+        sk = skew_of(chain)
+        hist = list(skew_hist or [])
+        pct = percentile(sk, hist) if len(hist) >= int(v3["skew_min_history"]) else None
+        out["diag"].update(skew=sk, skew_pct=pct)
+        if pct is not None and pct >= float(v3["skew_top_pct"]):
+            out["strategy"] = "bull_put"
+    if on.get("size") and credit and ratio is not None and ratio < float(v3["full_size_ratio"]):
+        out["size_mult"] = 0.5
+    return out
 
 
 # --- construction ----------------------------------------------------------------------------------
@@ -425,10 +625,13 @@ def ensure_table() -> None:
             exit_value REAL, exit_reason TEXT, pnl_points REAL, pnl_r REAL, pnl_inr REAL, alert TEXT DEFAULT 'off',
             created_at TEXT DEFAULT (datetime('now', 'localtime')),
             UNIQUE (book, symbol, signal_ts))""")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(option_spreads_shadow)")}
+        if "extra" not in cols:   # 4 Dec 2026: daily regime, v3 diagnostics (IV, realised vol, term, skew)
+            conn.execute("ALTER TABLE option_spreads_shadow ADD COLUMN extra TEXT")
 
 
 def book_name(variant: str) -> str:
-    return f"v2_{variant}"
+    return variant if variant.startswith("v3") else f"v2_{variant}"
 
 
 def spreads(status: str | None = None) -> list[dict]:
@@ -444,6 +647,7 @@ def spreads(status: str | None = None) -> list[dict]:
         item["legs"] = json.loads(item["legs"])
         item["panel"] = json.loads(item["panel"]) if item["panel"] else None
         item["invalid"] = json.loads(item["invalid"]) if item.get("invalid") else None
+        item["extra"] = json.loads(item["extra"]) if item.get("extra") else None
         out.append(item)
     return out
 
@@ -455,7 +659,9 @@ def record() -> dict:
     for b in sorted({r["book"] for r in rows}):
         mine = [r for r in rows if r["book"] == b]
         out[b] = {"all": _stats(mine), "ai_approved": _stats([r for r in mine if r["decision"] == "approved"]),
-                  "ai_rejected": _stats([r for r in mine if r["decision"] == "rejected_panel"])}
+                  "ai_rejected": _stats([r for r in mine if r["decision"] == "rejected_panel"]),
+                  "condor": _stats([r for r in mine if r["strategy"] == "iron_condor"]),
+                  "directional": _stats([r for r in mine if r["strategy"] != "iron_condor"])}
     return out
 
 
@@ -475,7 +681,7 @@ def _update(sid: int, panel_decision: str, panel: dict, decision: str | None) ->
 
 def build_prompt(sp: dict, cfg: dict) -> str:
     from backend.options.spreads import is_debit
-    tfs = TIMEFRAMES[sp["variant"]]
+    tfs = tfs_of(sp["variant"])
     plan = {k: sp.get(k) for k in ("symbol", "strategy", "expiry", "dte", "credit", "width", "lots", "lot_size",
                                    "regime", "direction", "invalid", "iv_pct", "vix", "spot", "signal_ts", "exit_by")}
     plan["legs"] = sp["legs"]
@@ -506,6 +712,13 @@ def _review_new(new: list[dict], today: date, cfg: dict, llm_call) -> list[dict]
     from backend.options.spreads import is_debit
     if not new:
         return []
+    rules_only = [c for c in new if c["book"].startswith("v3") and not int(cfg["v3"].get("ai_reviews_per_day") or 0)]
+    for c in rules_only:   # 4 Dec 2026: v3 is judged on its rules alone
+        _update(c["id"], "not_sent", {"evaluated_at": None, "skipped": "v3: rules only (no AI reviews)"}, None)
+    new = [c for c in new if c not in rules_only]
+    head = [{"id": c["id"], "decision": "not_sent", "reason": "v3 rules only"} for c in rules_only]
+    if not new:
+        return head
     g = get_config().global_
     if llm_call is None and os.environ.get("TRADINGAGENTS_AI_PANEL", "").lower() == "off":
         return [{"id": c["id"], "decision": "shortlisted", "reason": "AI panel off (env)"} for c in new]
@@ -537,7 +750,7 @@ def _review_new(new: list[dict], today: date, cfg: dict, llm_call) -> list[dict]
         _update(c["id"], verdict["decision"], {**verdict, "evaluated_at": now, "model": model},
                 "approved" if approved else "rejected_panel")
         out.append({"id": c["id"], "decision": "approved" if approved else "rejected_panel"})
-    return out
+    return head + out
 
 
 # --- live scan and follow ----------------------------------------------------------------------------
@@ -562,7 +775,7 @@ def source_bars(name: str, now: datetime, with_5m: bool) -> dict:
 
 def evaluate_now(variant: str, b: dict, now: datetime, cfg: dict) -> dict:
     f = frames(b["h1"], b["m15"], b["m5"], variant)
-    tfs = TIMEFRAMES[variant]
+    tfs = tfs_of(variant)
     reg = completed(f["regime"], tfs["regime"], now)
     con = completed(f["confirm"], tfs["confirm"], now)
     ent = completed(f["entry"], tfs["entry"], now)
@@ -579,13 +792,13 @@ def alignment(now: datetime | None = None) -> dict:
     out: dict = {}
     if not cfg["enabled"]:
         return {"enabled": False, "variants": {}}
-    with_5m = "1h" in cfg["variants"]
+    with_5m = any(base(v) == "1h" for v in cfg["variants"])
     cache = {src: source_bars(src, now, with_5m) for src in trend_sources()}
     for v in cfg["variants"]:
         out[v] = {}
         for symbol in cfg["symbols"]:
             src = cfg["regime_source"].get(symbol, symbol)
-            ev = evaluate_now(v, cache[src], now, cfg)
+            ev = evaluate_now(v, cache[src], now, variant_cfg(v, cfg))
             ev["source"] = src
             out[v][symbol] = ev
     return {"enabled": True, "at": now.isoformat(timespec="minutes"), "variants": out}
@@ -619,17 +832,19 @@ def scan(now: datetime | None = None, client=None, llm_call=None, manual: bool =
         return {"status": "skipped", "reason": "NSE is closed — the v2 scan runs after each entry bar in market hours"}
     open_now = spreads("open")
     held = {(s["book"], s["symbol"]) for s in open_now}
-    with_5m = "1h" in cfg["variants"]
+    with_5m = any(base(v) == "1h" for v in cfg["variants"])
     bars = {src: source_bars(src, now, with_5m) for src in trend_sources()}
     results: dict = {}
     new: list[dict] = []
     chains: dict = {}
+    regime_cache: dict = {}
     for v in cfg["variants"]:
         book = book_name(v)
+        vcfg = variant_cfg(v, cfg)
         results[book] = {}
         for symbol in cfg["symbols"]:
             src = cfg["regime_source"].get(symbol, symbol)
-            ev = evaluate_now(v, bars[src], now, cfg)
+            ev = evaluate_now(v, bars[src], now, vcfg)
             if (book, symbol) in held:
                 results[book][symbol] = "spread already open"
                 continue
@@ -637,7 +852,15 @@ def scan(now: datetime | None = None, client=None, llm_call=None, manual: bool =
             if not sig:
                 results[book][symbol] = ev.get("reason") or "no signal"
                 continue
-            res = _open(book, v, symbol, sig, ev["regime"], now, cfg, client, chains, option_expiries, store)
+            daily_regime = None
+            if spec(v).get("daily_veto"):
+                daily_regime = live._regime_on(symbol, iso, cfg, regime_cache)
+                veto = daily_veto_reason(daily_regime, sig["direction"], cfg)
+                if veto:
+                    results[book][symbol] = veto
+                    continue
+            res = _open(book, v, symbol, sig, ev["regime"], now, vcfg, client, chains, option_expiries, store,
+                        daily_regime=daily_regime)
             if isinstance(res, str):
                 results[book][symbol] = res
                 if res.startswith("Kite:"):
@@ -655,7 +878,7 @@ def scan(now: datetime | None = None, client=None, llm_call=None, manual: bool =
 
 
 def _open(book: str, variant: str, symbol: str, sig: dict, label: str, now: datetime, cfg: dict, client,
-          chains: dict, option_expiries, store) -> dict | str:
+          chains: dict, option_expiries, store, daily_regime: str | None = None) -> dict | str:
     from backend.options import spreads as live
     day, iso = now.date(), now.date().isoformat()
     with get_db() as conn:
@@ -697,13 +920,49 @@ def _open(book: str, variant: str, symbol: str, sig: dict, label: str, now: date
         return f"live chain failed: {type(exc).__name__}"
     if vix is not None and vix > cfg["max_vix"]:
         return f"India VIX {vix:.1f} > {cfg['max_vix']:g}"
-    blocked = live._blocked(day, expiry)
+    extra: dict = {"daily_regime": daily_regime} if daily_regime else {}
+    size_mult = 1.0
+    if spec(variant).get("v3"):
+        from backend.marketdata.candles import get_candles
+        from backend.marketdata.instruments import spot_instrument
+        on = spec(variant)["v3"]
+        src = cfg["regime_source"].get(symbol, symbol)
+        try:
+            inst = spot_instrument(src)
+            daily = get_candles(inst["instrument_token"], "day", limit=60) if inst else []
+        except Exception:
+            daily = []
+        daily = [b for b in daily if b["ts"][:10] < iso]
+        far_iv = None
+        if on.get("term"):
+            nm = next_month_expiry(day, option_expiries(symbol, day), cfg["v3"])
+            if nm:
+                try:
+                    far_iv = live.atm_iv(chain_for(nm)[0])
+                except Exception:
+                    far_iv = None
+        try:
+            hist = skew_history(symbol, day, cfg) if on.get("skew") and strategy == "iron_condor" else None
+        except Exception:
+            hist = None
+        chk = v3_checks(variant, cfg, chain=chain, iv=live.atm_iv(chain), daily=daily, far_iv=far_iv,
+                        skew_hist=hist, strategy=strategy)
+        extra.update(chk["diag"])
+        if not chk["ok"]:
+            return chk["reason"]
+        strategy, size_mult = chk["strategy"], chk["size_mult"]
+        extra["weekend_entry"] = _before_break(day)
+    blocked = live._blocked(day, expiry, now)
     event_note, size_cfg = None, cfg
+    if size_mult != 1.0:
+        size_cfg = {**cfg, "risk_per_trade_pct": cfg["risk_per_trade_pct"] * size_mult,
+                    "max_loss_pct": cfg["max_loss_pct"] * size_mult}
+        extra["size_mult"] = size_mult
     if blocked and blocked.startswith("event before expiry") and cfg.get("event_size_mult"):
         mult = float(cfg["event_size_mult"])
         event_note = f"{blocked[len('event before expiry: '):]} before expiry — {mult:g}× size"
-        size_cfg = {**cfg, "risk_per_trade_pct": cfg["risk_per_trade_pct"] * mult,
-                    "max_loss_pct": cfg["max_loss_pct"] * mult}
+        size_cfg = {**size_cfg, "risk_per_trade_pct": size_cfg["risk_per_trade_pct"] * mult,
+                    "max_loss_pct": size_cfg["max_loss_pct"] * mult}
     elif blocked:
         return blocked
     built, why = build(chain, strategy, spot, cfg, sig.get("invalid") if sig["direction"] == "range" else None)
@@ -727,15 +986,22 @@ def _open(book: str, variant: str, symbol: str, sig: dict, label: str, now: date
         cur = conn.execute(
             "INSERT OR IGNORE INTO option_spreads_shadow (book, variant, symbol, signal_date, signal_ts, expiry, "
             "strategy, legs, credit, width, lot_size, lots, regime, direction, setup, invalid, iv_pct, vix, spot, dte, "
-            "exit_by, event_note, last_check_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "exit_by, event_note, last_check_at, extra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (book, variant, symbol, iso, c["signal_ts"], expiry, c["strategy"], json.dumps(c["legs"]), c["credit"],
              c["width"], lot, lots, label, c["direction"], c["setup"], json.dumps(c["invalid"]), iv_pct, c["vix"],
-             spot, c["dte"], c["exit_by"], event_note, now.isoformat(timespec="seconds")))
+             spot, c["dte"], c["exit_by"], event_note, now.isoformat(timespec="seconds"),
+             json.dumps(extra) if extra else None))
         if not cur.rowcount:
             return "already recorded for this bar"
         c["id"] = cur.lastrowid
     c["_client"] = client
     return c
+
+
+def _before_break(day: date) -> bool:
+    """True when the next calendar day is not a trading day (Friday, or before a holiday)."""
+    from tradingagents.utils.market_calendar import is_trading_day
+    return not is_trading_day(day + timedelta(days=1))
 
 
 def follow(now: datetime | None = None, client=None) -> dict:
@@ -780,7 +1046,7 @@ def follow(now: datetime | None = None, client=None) -> dict:
         followed += 1
         src = cfg["regime_source"].get(sp["symbol"], sp["symbol"])
         if src not in cache:
-            cache[src] = source_bars(src, now, "1h" in cfg["variants"])
+            cache[src] = source_bars(src, now, any(base(v) == "1h" for v in cfg["variants"]))
         b = cache[src]
         h1 = completed(b["h1"], "1h", now)
         close_1h = h1[-1]["close"] if h1 and h1[-1]["ts"][:10] == iso else None
@@ -788,9 +1054,10 @@ def follow(now: datetime | None = None, client=None) -> dict:
         reason = live.exit_check(sp, val, iso, last_day, cfg)
         if not reason and invalidated(sp.get("invalid"), sp.get("direction"), close_1h):
             reason = "invalidated"
-        if not reason and cfg["regime_flip_exit"]:
+        same_day_v3 = sp["book"].startswith("v3") and sp["signal_date"] == iso
+        if not reason and cfg["regime_flip_exit"] and not same_day_v3:   # v3: held overnight
             f = frames(b["h1"], b["m15"], b["m5"], sp["variant"])
-            label = regime_now(completed(f["regime"], TIMEFRAMES[sp["variant"]]["regime"], now), cfg, sp["variant"])
+            label = regime_now(completed(f["regime"], tfs_of(sp["variant"])["regime"], now), cfg, sp["variant"])
             if regime_flipped(label, sp["direction"]):
                 reason = "regime_flip"
         with get_db() as conn:
@@ -855,14 +1122,27 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
     from tradingagents.utils.market_calendar import is_trading_day
 
     cfg = cfg or settings()
-    variants = [v for v in (variants or cfg["variants"]) if v in TIMEFRAMES]
+    from backend.signals.regime import current_regime
+    variants = [v for v in (variants or cfg["variants"]) if spec(v)]
     symbols = symbols or list(cfg["symbols"])
     costs = research_settings()["costs"]
     srcs = {s: cfg["regime_source"].get(s, s) for s in symbols}
     data = data or {src: _history(src) for src in set(srcs.values())}
     results = []
+    daily_regime_cache: dict = {}
+
+    def daily_regime_before(src: str, iso: str) -> str:
+        """The daily engine regime from completed daily bars before ``iso`` (point in time)."""
+        key = (src, iso)
+        if key not in daily_regime_cache:
+            bars = [b for b in data[src]["daily"] if b["ts"][:10] < iso][-300:]
+            daily_regime_cache[key] = current_regime(bars)["regime"] if bars else "UNSTABLE"
+        return daily_regime_cache[key]
+
     for vi, v in enumerate(variants):
-        tfs = TIMEFRAMES[v]
+        tfs = tfs_of(v)
+        vcfg = variant_cfg(v, cfg)
+        vspec = spec(v)
         trades, skipped, signals = [], defaultdict(int), 0
         for symbol in symbols:
             src = srcs[symbol]
@@ -873,7 +1153,7 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                 continue
             reg_view, con_view, ent_view = (_View(f["regime"], tfs["regime"]), _View(f["confirm"], tfs["confirm"]),
                                             _View(f["entry"], tfs["entry"]))
-            labels = confirmed_labels(regime_labels(f["regime"], cfg["regime"]), int(cfg["confirm_bars"].get(v, 1)))
+            labels = confirmed_labels(regime_labels(f["regime"], cfg["regime"]), confirm_k(v, cfg))
             h1_by_day = defaultdict(list)
             for b in d_["h1"]:
                 h1_by_day[b["ts"][:10]].append(b)
@@ -937,7 +1217,7 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                     label = labels[bisect.bisect_right(reg_view.ends, now) - 1]
                     if label not in TREND + ("RANGE",):
                         continue
-                    ev = evaluate(v, label, reg, con_view.upto(now, 300), ent_view.upto(now, 200), now, cfg)
+                    ev = evaluate(v, label, reg, con_view.upto(now, 300), ent_view.upto(now, 200), now, vcfg)
                     if ev.get("signal"):
                         fired, fired_label = ev["signal"], label
                         break
@@ -945,7 +1225,17 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                     d += timedelta(days=1)
                     continue
                 signals += 1
-                c = _backtest_candidate(symbol, d, fired, fired_label, cfg, store, live)
+                daily_regime = None
+                if vspec.get("daily_veto"):
+                    daily_regime = daily_regime_before(src, iso)
+                    veto = daily_veto_reason(daily_regime, fired["direction"], cfg)
+                    if veto:
+                        skipped[_strip_numbers(veto)] += 1
+                        d += timedelta(days=1)
+                        continue
+                c = _backtest_candidate(symbol, d, fired, fired_label, vcfg, store, live, variant=v,
+                                        daily=[b for b in d_["daily"] if b["ts"][:10] < iso][-60:],
+                                        daily_regime=daily_regime)
                 if isinstance(c, str):
                     skipped[live._skip_key(c, None)] += 1
                 else:
@@ -967,23 +1257,33 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
     rows = []
     for r in results:
         t = r["trades"]
-        row = {"variant": r["variant"], "label": " → ".join(TIMEFRAMES[r["variant"]].values()),
+        row = {"variant": r["variant"], "book": book_name(r["variant"]), "label": variant_label(r["variant"]),
                "signal_days": r["signals"], "all": stats(t),
+               "by_spread_type": {k: stats([x for x in t if (x["strategy"] == "iron_condor") == (k == "condor")])
+                                  for k in ("condor", "directional")},
                "by_symbol": {s: stats([x for x in t if x["symbol"] == s]) for s in symbols},
                "by_strategy": {s: stats([x for x in t if x["strategy"] == s]) for s in sorted({x["strategy"] for x in t})},
                "by_regime": {s: stats([x for x in t if x["regime"] == s]) for s in sorted({x["regime"] for x in t})},
                "by_exit": {s: stats([x for x in t if x["exit_reason"] == s]) for s in sorted({x["exit_reason"] for x in t})},
                "skipped": dict(sorted(r["skipped"].items(), key=lambda kv: -kv[1])),
                "trades": [{k: x.get(k) for k in ("symbol", "signal_ts", "strategy", "regime", "dte", "credit", "width",
-                                                 "exit_date", "exit_reason", "pnl_r", "pnl_inr")} for x in t][-80:]}
+                                                 "exit_date", "exit_reason", "pnl_r", "pnl_inr", "daily_regime",
+                                                 "iv_rv", "size_mult")} for x in t][-80:]}
         if split_date:
             cut = split_date.isoformat()
             row["by_period"] = {"train": stats([x for x in t if x["signal_date"] < cut]),
                                 "test": stats([x for x in t if x["signal_date"] >= cut])}
         rows.append(row)
-    coverage = {src: {k: (d_[k][0]["ts"][:10] if d_[k] else None) for k in ("h1", "m15", "m5")} for src, d_ in data.items()}
+    coverage = {src: {k: (d_[k][0]["ts"][:10] if d_[k] else None) for k in ("h1", "m15", "m5", "daily")}
+                for src, d_ in data.items()}
+    v3_rows = [r for r in rows if r["variant"].startswith("v3")]
+    ablation = ([{"variant": r["variant"], "label": r["label"], **{k: r["all"].get(k) for k in
+                  ("trades", "win_rate", "avg_r", "total_r", "profit_factor", "max_drawdown_r", "total_inr")},
+                  "test": (r.get("by_period") or {}).get("test")} for r in rows
+                 if r["variant"] in ("2h", "2h_daily") or r["variant"].startswith("v3")] if v3_rows else None)
     return {"status": "ok", "start": start.isoformat(), "end": end.isoformat(),
             "split_date": split_date.isoformat() if split_date else None, "coverage": coverage, "variants": rows,
+            "ablation": ablation,
             "limitations": [
                 "Entries are priced on the signal day's closing option prices (no intraday chains are stored); no "
                 "bid-ask check.",
@@ -994,10 +1294,34 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                 "applied to SENSEX's previous close.",
                 "The 1h variant needs 5-minute history (from the NIFTY options history download); days without it "
                 "can't signal — see coverage.",
-                "SENSEX is timed on NIFTY's bars (as live). Costs: the research cost model."]}
+                "SENSEX is timed on NIFTY's bars (as live). Costs: the research cost model.",
+                "Daily veto: the index's daily engine regime from daily bars before the signal day.",
+                "v3: realised volatility from the stored daily closes; the term filter needs a stored chain of an "
+                "expiry ≥ term_min_days out (skipped as 'term structure unknown' otherwise); the skew percentile "
+                "needs skew_min_history stored days (until then no condor is swapped). Late-window entries are "
+                "priced at that day's close, which is close to their real time."]}
 
 
-def _backtest_candidate(symbol: str, d: date, sig: dict, label: str, cfg: dict, store, live) -> dict | str:
+def variant_label(variant: str) -> str:
+    sp = spec(variant)
+    out = " → ".join(tfs_of(variant).values())
+    if sp.get("daily_veto"):
+        out += " + daily veto"
+    if variant == "v3":
+        out += " + all v3 filters"
+    elif sp.get("v3"):
+        out += f" + v3 {next(iter(sp['v3']))} only"
+    return out
+
+
+def _strip_numbers(text: str) -> str:
+    import re
+    return re.sub(r"\d+(\.\d+)?", "#", text)
+
+
+def _backtest_candidate(symbol: str, d: date, sig: dict, label: str, cfg: dict, store, live,
+                        variant: str = "2h", daily: Sequence[dict] | None = None,
+                        daily_regime: str | None = None) -> dict | str:
     iso = d.isoformat()
     exps = store.expiries(symbol, iso)
     eligible = eligible_expiries(d, exps, cfg)
@@ -1020,11 +1344,34 @@ def _backtest_candidate(symbol: str, d: date, sig: dict, label: str, cfg: dict, 
         return "no chain or spot"
     if vix is not None and vix > cfg["max_vix"]:
         return f"India VIX above {cfg['max_vix']:g}"
-    blocked = live._blocked(d, expiry)
+    extra: dict = {"daily_regime": daily_regime}
     size_cfg = cfg
+    on = spec(variant).get("v3") or {}
+    if on:
+        far_iv = None
+        if on.get("term"):
+            nm = next_month_expiry(d, exps, cfg["v3"])
+            far_iv = live.atm_iv(store.chain(symbol, iso, nm)) if nm else None
+        chk = v3_checks(variant, cfg, chain=chain, iv=live.atm_iv(chain), daily=daily or [], far_iv=far_iv,
+                        skew_hist=skew_history(symbol, d, cfg) if on.get("skew") and strategy == "iron_condor" else None,
+                        strategy=strategy)
+        extra.update(chk["diag"])
+        if not chk["ok"]:
+            return chk["reason"]
+        if chk["strategy"] != strategy:
+            strategy = chk["strategy"]
+            new_exp = pick_expiry(eligible, live.is_debit(strategy))
+            if new_exp != expiry:
+                expiry, chain = new_exp, store.chain(symbol, iso, new_exp)
+        if chk["size_mult"] != 1.0:
+            size_cfg = {**cfg, "risk_per_trade_pct": cfg["risk_per_trade_pct"] * chk["size_mult"],
+                        "max_loss_pct": cfg["max_loss_pct"] * chk["size_mult"]}
+        extra["size_mult"] = chk["size_mult"]
+    blocked = live._blocked(d, expiry)
     if blocked and blocked.startswith("event before expiry") and cfg.get("event_size_mult"):
         mult = float(cfg["event_size_mult"])
-        size_cfg = {**cfg, "risk_per_trade_pct": cfg["risk_per_trade_pct"] * mult, "max_loss_pct": cfg["max_loss_pct"] * mult}
+        size_cfg = {**size_cfg, "risk_per_trade_pct": size_cfg["risk_per_trade_pct"] * mult,
+                    "max_loss_pct": size_cfg["max_loss_pct"] * mult}
     elif blocked:
         return blocked
     built, why = build(chain, strategy, spot, cfg, sig.get("invalid") if sig["direction"] == "range" else None)
@@ -1037,7 +1384,7 @@ def _backtest_candidate(symbol: str, d: date, sig: dict, label: str, cfg: dict, 
     return {**built, "symbol": symbol, "signal_date": iso, "signal_ts": sig["signal_ts"], "expiry": expiry,
             "lot_size": lot, "lots": lots, "regime": label, "direction": sig["direction"],
             "invalid": sig.get("invalid"), "iv_pct": iv_pct, "vix": vix, "dte": trading_days_to(d, expiry),
-            "exit_by": live.last_trading_day_before(expiry), "last_spot": spot}
+            "exit_by": live.last_trading_day_before(expiry), "last_spot": spot, **extra}
 
 
 def backtest_status() -> dict:
@@ -1045,7 +1392,13 @@ def backtest_status() -> dict:
         return dict(_bt)
 
 
-def start_backtest(start: date, end: date, variants: list[str] | None, split_date: date | None) -> dict:
+ABLATION = ["2h", "2h_daily", "v3_premium", "v3_term", "v3_late", "v3_skew", "v3_size", "v3"]
+
+
+def start_backtest(start: date, end: date, variants: list[str] | None, split_date: date | None,
+                   ablation: bool = False) -> dict:
+    if ablation:
+        variants = list(dict.fromkeys((variants or []) + ABLATION))
     with _bt_lock:
         if _bt["status"] == "running":
             return {"status": "busy"}

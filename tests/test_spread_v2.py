@@ -207,7 +207,7 @@ class ShadowBookTests(IsolatedStateTestCase, unittest.TestCase):
     def test_config(self):
         cfg = v2.settings()
         self.assertTrue(cfg["enabled"])
-        self.assertEqual((cfg["variants"], cfg["symbols"]), (["2h", "1h"], ["NIFTY", "SENSEX"]))
+        self.assertEqual((cfg["variants"], cfg["symbols"]), (["2h", "1h", "2h_daily", "v3"], ["NIFTY", "SENSEX"]))
         self.assertEqual((cfg["min_dte"], cfg["max_dte"], cfg["ai_reviews_per_day"]), (2, 13, 2))
         self.assertEqual(cfg["confirm_bars"], {"2h": 1, "1h": 2})
 
@@ -307,7 +307,7 @@ class BacktestTests(IsolatedStateTestCase, unittest.TestCase):
     def test_runs_on_empty_history(self):
         empty = {"NIFTY": {"h1": [], "m15": [], "m5": [], "daily": []}}
         out = v2.backtest(date(2026, 1, 1), date(2026, 2, 1), data=empty)
-        self.assertEqual([r["variant"] for r in out["variants"]], ["2h", "1h"])
+        self.assertEqual([r["variant"] for r in out["variants"]], ["2h", "1h", "2h_daily", "v3"])
         self.assertEqual(out["variants"][0]["all"], {"trades": 0})
         self.assertIn("NIFTY: no 15m history", out["variants"][0]["skipped"])
 
