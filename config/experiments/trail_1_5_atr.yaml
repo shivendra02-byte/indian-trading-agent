@@ -405,6 +405,14 @@ instruments:
     lot_size: 65                   # fallback when the instrument master has none
     assumed_delta: 0.5             # option P&L estimate: index points x lot x delta
     underlying: NIFTY
+    premium_recording:             # 4 Dec 2026: store real 5-minute option premiums daily (expired options can't be downloaded later)
+      enabled: true
+      symbols: [NIFTY]             # add BANKNIFTY / SENSEX later if wanted
+      strikes_each_side: 6         # every strike within 6 steps of the day's index low/high
+      expiries: 2                  # nearest two weekly expiries
+      after: "15:45"               # once a day after the close (needs today's Kite login; runs while paused)
+      retry_minutes: 30
+      catchup_days: 5              # missed days are recorded while their contracts are still listed
     time_stop: false
     exit_management:               # breakeven at 1R, then 2 ATR behind the best close; out at 15:15
       mode: breakeven_trail

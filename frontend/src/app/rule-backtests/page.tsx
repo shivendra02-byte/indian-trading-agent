@@ -85,6 +85,22 @@ type Summary = {
   by_period?: { train: PeriodBlock; test: PeriodBlock; split_date: string };
   stacked_signals?: number;
   one_open_trade_per_instrument?: boolean;
+  premium?: PremiumSummary;
+};
+type PremiumSide = {
+  trades: number;
+  index_avg_r?: number;
+  premium_avg_r?: number;
+  premium_win_rate?: number;
+  premium_inr_per_lot?: number;
+  avg_premium_move_pct?: number;
+};
+type PremiumSummary = {
+  closed_trades: number;
+  with_premiums: number;
+  all: PremiumSide;
+  by_setup: Record<string, PremiumSide>;
+  note: string;
 };
 type RunDetail = RunRow & { summary: Summary | null };
 type HistoryProgress = {
@@ -337,6 +353,44 @@ function RunDetailCard({ run }: { run: RunDetail }) {
           <div>
             <p className="mb-1 text-xs font-medium">By year (signal date)</p>
             <StatsTable rows={Object.entries(s.by_year)} />
+          </div>
+        )}
+        {s.premium && (
+          <div>
+            <p className="mb-1 text-xs font-medium">
+              Real option premiums: {s.premium.with_premiums} of {s.premium.closed_trades} trades could be priced on the
+              recorded ATM option
+            </p>
+            {s.premium.with_premiums > 0 ? (
+              <table className="w-full text-xs">
+                <thead className="text-muted-foreground">
+                  <tr className="border-b text-left">
+                    <th className="py-1 pr-2">Setup</th>
+                    <th className="py-1 pr-2 text-right">Trades</th>
+                    <th className="py-1 pr-2 text-right">Index avg R</th>
+                    <th className="py-1 pr-2 text-right">Premium avg R</th>
+                    <th className="py-1 pr-2 text-right">Premium win %</th>
+                    <th className="py-1 pr-2 text-right">Avg premium move %</th>
+                    <th className="py-1 pr-2 text-right">₹ per lot (before costs)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[["All", s.premium.all] as const, ...Object.entries(s.premium.by_setup)].map(([k, v]) => (
+                    <tr key={k} className="border-b last:border-0">
+                      <td className="py-1 pr-2">{k}</td>
+                      <td className="py-1 pr-2 text-right">{v.trades}</td>
+                      <td className="py-1 pr-2 text-right">{v.index_avg_r ?? "—"}</td>
+                      <td className="py-1 pr-2 text-right">{v.premium_avg_r ?? "—"}</td>
+                      <td className="py-1 pr-2 text-right">{v.premium_win_rate ?? "—"}</td>
+                      <td className="py-1 pr-2 text-right">{v.avg_premium_move_pct ?? "—"}</td>
+                      <td className="py-1 pr-2 text-right">{v.premium_inr_per_lot?.toLocaleString("en-IN") ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="text-xs text-muted-foreground">{s.premium.note}</p>
+            )}
           </div>
         )}
         {s.by_stop_type && Object.keys(s.by_stop_type).length > 1 && (
