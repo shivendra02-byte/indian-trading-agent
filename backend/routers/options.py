@@ -182,7 +182,9 @@ class V2BacktestRequest(BaseModel):
     start_date: date
     end_date: date
     split_date: date | None = None
-    variants: list[Literal["2h", "1h"]] | None = None
+    variants: list[Literal["2h", "1h", "2h_daily", "1h_daily", "v3", "v3_premium", "v3_term", "v3_late",
+                           "v3_skew", "v3_size"]] | None = None
+    ablation: bool = False   # 2h, 2h_daily, each v3 filter alone and all v3 filters
 
 
 @router.post("/spreads/v2/backtest")
@@ -190,7 +192,7 @@ def spreads_v2_backtest(req: V2BacktestRequest):
     from backend.options import spread_v2
     if req.end_date <= req.start_date:
         raise HTTPException(status_code=400, detail="end_date must be after start_date")
-    return spread_v2.start_backtest(req.start_date, req.end_date, req.variants, req.split_date)
+    return spread_v2.start_backtest(req.start_date, req.end_date, req.variants, req.split_date, req.ablation)
 
 
 @router.get("/spreads/v2/backtest")

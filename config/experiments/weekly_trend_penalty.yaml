@@ -472,7 +472,7 @@ instruments:
       stop_pct: 50                 # stop when it has lost half the debit (1R)
     v2:                            # agreed 4 Dec 2026: SHADOW multi-timeframe spreads (backend/options/spread_v2.py)
       enabled: true                # own table option_spreads_shadow: never alerted, never in the live limits / P&L
-      variants: ["2h", "1h"]       # 2h = 2H regime → 1H confirm → 15m entry; 1h = 1H regime → 15m → 5m (each its own book)
+      variants: ["2h", "1h", "2h_daily"]   # 2h_daily = 2h + daily-regime veto (4 Dec 2026); 2h = 2H regime → 1H confirm → 15m entry; 1h = 1H regime → 15m → 5m (each its own book)
       symbols: [NIFTY, SENSEX]     # SENSEX is timed on NIFTY's bars (as live)
       regime:                      # label of each completed regime-timeframe bar
         ema_fast: 20
@@ -499,9 +499,9 @@ instruments:
       short_delta: [0.16, 0.20]    # short legs by delta
       wing_pct: 0.75               # wing = 0.75% of spot, rounded to the strike step (NIFTY ~200, SENSEX ~600)
       min_credit_ratio: 0.15       # iron condor
-      min_credit_ratio_single: 0.12
+      min_credit_ratio_single: 0.15   # 4 Dec 2026: aligned with live (was 0.12)
       take_profit_pct: 50
-      stop_multiple: 2.0           # stop at 2x the credit
+      stop_multiple: 1.5           # 4 Dec 2026: aligned with live (was 2x the credit)
       debit: {long_delta: [0.40, 0.60], max_debit_ratio: 0.6, take_profit_pct: 100, stop_pct: 50}
       debit_below_iv_pct: 30       # ATM IV percentile below 30 → debit spread (no IV history: India VIX below 11)
       debit_below_vix: 11
@@ -516,6 +516,23 @@ instruments:
       regime_flip_exit: true       # close when the regime turns against the trade (trend → other trend / VOLATILE;
                                    # condor → any trend / VOLATILE); TRANSITION does not close
       ai_reviews_per_day: 2        # own budget, on top of global.limits.max_ai_evaluations_day; no Telegram
+      daily_veto:                  # books *_daily and v3: the index's daily engine regime (4 Dec 2026)
+        block_condor_in: [HIGH_VOL, UNSTABLE]   # no iron condor while daily is one of these
+        trend_needs_daily: true    # trend spreads only when daily is STRONG/MODERATE in the same direction
+    v3:                            # shadow book on top of 2h_daily (4 Dec 2026; backend/options/spread_v2.py). Never alerted
+      enabled: true                # adds the "v3" book to the v2 scan
+      rv_days: 15                  # realised vol of the index's daily closes (10-20), annualised
+      min_iv_rv_ratio: 1.2         # premium filter (Goyal & Saretto 2009): ATM IV >= 1.2x realised vol
+      min_iv_rv_points: null       # and/or ATM IV - realised vol >= this many vol points (null = off)
+      full_size_ratio: 1.4         # size by premium: full size at IV/RV >= 1.4, half size below
+      max_term_inversion: 1.0      # skip when near ATM IV > next month's ATM IV x this (inverted term structure)
+      term_min_days: 20            # "next month" = first expiry at least 20 calendar days out
+      entry_window: ["14:30", "15:20"]   # entry bar end; held overnight (Muravyev & Ni 2020; Bhat, Pandey & Rao 2024)
+      skew_top_pct: 66.7           # 25-delta put-call skew in its top third → bull put instead of an iron condor
+      skew_lookback: 252
+      skew_min_history: 40
+      wing_pct: null               # null = v2's wing_pct; set after the condor width comparison
+      ai_reviews_per_day: 0        # rules only: v3 uses none of the AI budget
     max_open: 3                    # approved spreads open at once (one per index)
     max_loss_pct: 3.0              # worst case (width - credit) of the position, % of capital
     regime_strategy: {STRONG_UP: bull_put, STRONG_DOWN: bear_call, SIDEWAYS: iron_condor}   # none in HIGH_VOL / UNSTABLE

@@ -354,7 +354,8 @@ export const startSpreadsV2Backtest = (data: {
   start_date: string;
   end_date: string;
   split_date?: string | null;
-  variants?: ("2h" | "1h")[];
+  variants?: string[];
+  ablation?: boolean;
 }) => fetchAPI(`/api/options/spreads/v2/backtest`, { method: "POST", body: JSON.stringify(data) });
 export const getSpreadsV2Backtest = () => fetchAPI(`/api/options/spreads/v2/backtest`);
 export const runOptionSpreads = () => fetchAPI(`/api/options/spreads/run`, { method: "POST" });
