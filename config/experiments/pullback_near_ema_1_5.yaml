@@ -515,6 +515,7 @@ instruments:
         trend_needs_daily: true    # trend spreads only when daily is STRONG/MODERATE in the same direction
     v3:                            # shadow book on top of 2h_daily (4 Dec 2026; backend/options/spread_v2.py). Never alerted
       enabled: true                # adds the "v3" book to the v2 scan
+      filters: [premium, size]     # 4 Dec 2026 ablation: term (dropped every bear call), late and skew (too few trades) off; any of premium, term, late, skew, size
       rv_days: 15                  # realised vol of the index's daily closes (10-20), annualised
       min_iv_rv_ratio: 1.2         # premium filter (Goyal & Saretto 2009): ATM IV >= 1.2x realised vol
       min_iv_rv_points: null       # and/or ATM IV - realised vol >= this many vol points (null = off)

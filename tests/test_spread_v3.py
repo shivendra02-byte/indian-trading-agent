@@ -27,7 +27,12 @@ class VariantTests(unittest.TestCase):
     def test_specs_and_books(self):
         self.assertEqual(v2.spec("2h_daily"), {"base": "2h", "daily_veto": True, "v3": {}})
         self.assertEqual(v2.spec("1h_daily")["base"], "1h")
-        self.assertEqual(set(v2.spec("v3")["v3"]), set(v2.V3_FILTERS))
+        cfg = v2.settings()
+        self.assertEqual(v2.filters_on("v3", cfg), {"premium": True, "size": True})    # from the YAML
+        self.assertEqual(v2.filters_on("v3", {**cfg, "v3": {**cfg["v3"], "filters": ["term", "bogus"]}}),
+                         {"term": True})
+        self.assertEqual(v2.filters_on("v3_skew", cfg), {"skew": True})
+        self.assertEqual(v2.filters_on("2h_daily", cfg), {})
         self.assertEqual(v2.spec("v3_term")["v3"], {"term": True})
         self.assertEqual(v2.spec("bogus"), {})
         self.assertEqual((v2.book_name("2h_daily"), v2.book_name("v3"), v2.book_name("v3_skew")),
@@ -42,7 +47,9 @@ class VariantTests(unittest.TestCase):
 
     def test_late_window_only_for_v3_late(self):
         cfg = v2.settings()
-        self.assertEqual(v2.variant_cfg("v3", cfg)["first_signal"], "14:30")
+        self.assertEqual(v2.variant_cfg("v3", cfg)["first_signal"], cfg["first_signal"])   # late is off in v3 now
+        late_cfg = {**cfg, "v3": {**cfg["v3"], "filters": ["late"]}}
+        self.assertEqual(v2.variant_cfg("v3", late_cfg)["first_signal"], "14:30")
         self.assertEqual(v2.variant_cfg("v3_late", cfg)["last_signal"], "15:20")
         self.assertEqual(v2.variant_cfg("v3_premium", cfg)["first_signal"], cfg["first_signal"])
         self.assertEqual(v2.variant_cfg("2h_daily", cfg)["first_signal"], cfg["first_signal"])
@@ -131,6 +138,17 @@ class V3FilterTests(unittest.TestCase):
         self.assertEqual(low["strategy"], "iron_condor")
         short = self.checks("v3_skew", strategy="iron_condor", skew_hist=[1.0] * 10)   # too little history
         self.assertEqual(short["strategy"], "iron_condor")
+
+
+class SkipReasonTests(unittest.TestCase):
+    def test_reason_kept_and_credit_bucketed(self):
+        self.assertEqual(v2.skip_reason("bear_call: credit 25.0 < 0.15 × width 200"),
+                         "bear_call: credit 12–15% of width (minimum 15%)")
+        self.assertEqual(v2.skip_reason("bull_put: credit 15.0 < 0.15 × width 200"),
+                         "bull_put: credit below 8% of width (minimum 15%)")
+        self.assertEqual(v2.skip_reason("iron_condor: no PE with delta 0.16–0.2"),
+                         "iron_condor: no PE with delta #–#")
+        self.assertEqual(v2.skip_reason("India VIX above 24"), "India VIX above #")
 
 
 class EventOnEntryDayTests(unittest.TestCase):
