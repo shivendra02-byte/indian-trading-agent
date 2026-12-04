@@ -258,6 +258,26 @@ def spreads_compare_credit(req: CreditCompareRequest):
     return compare_min_credit(req.start_date, req.end_date, req.ratios, req.split_date, req.symbols)
 
 
+class WidthCompareRequest(BaseModel):
+    start_date: date
+    end_date: date
+    split_date: date | None = None
+    symbols: list[Literal["NIFTY", "BANKNIFTY", "SENSEX"]] | None = None
+    widths: dict[Literal["NIFTY", "BANKNIFTY", "SENSEX"], list[int]] | None = None
+
+
+@router.post("/spreads/compare-widths")
+def spreads_compare_widths(req: WidthCompareRequest):
+    """4 Dec 2026: the live rules at several wing widths (costs, 1H stop checks) — does a wider
+    condor keep more of the premium after costs?"""
+    from backend.options.spread_research import compare_widths
+    if req.end_date <= req.start_date:
+        raise HTTPException(status_code=400, detail="end_date must be after start_date")
+    if req.widths and any(not v or len(v) > 5 or any(w <= 0 or w > 5000 for w in v) for v in req.widths.values()):
+        raise HTTPException(status_code=400, detail="1–5 widths per index, each 1–5000 points")
+    return compare_widths(req.start_date, req.end_date, req.split_date, req.symbols, req.widths)
+
+
 class TriggerVariant(BaseModel):
     name: str = Field(max_length=60)
     pullback_touch_atr: float = Field(gt=0, le=3)

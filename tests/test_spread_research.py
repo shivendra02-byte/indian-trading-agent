@@ -101,7 +101,7 @@ class SimulateTests(IsolatedStateTestCase, unittest.TestCase):
         chains = research.Chains()
         live = research.simulate_exit(ENTRY, None, self.scfg, self.rcfg, chains, with_costs=False)
         self.assertEqual((live["exit_reason"], live["exit_date"]), ("stop", "2025-11-20"))
-        self.assertAlmostEqual(live["pnl_r"], (33 - 90) / 33, places=3)          # live 1R = one credit
+        self.assertAlmostEqual(live["pnl_r"], (33 - 90) / 16.5, places=3)        # live 1R = half a credit (1.5x stop)
         wide = research.simulate_exit(ENTRY, {"take_profit_pct": 50, "stop_multiple": None, "trail": None,
                                               "partial": None}, self.scfg, self.rcfg, chains, with_costs=False)
         self.assertEqual(wide["exit_reason"], "expiry_exit")

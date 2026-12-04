@@ -54,6 +54,10 @@ type Result = {
     test: M;
     walk_forward: { folds: { quarter: string; cells_chosen: number; exit: string; result: M }[]; all: M };
   };
+  // 4 Dec 2026: the rules built switched off, judged on the same days; condors in a rough market by India VIX
+  switched_off_rules?: { all: M; train: M; test: M; high_vol: Record<string, M>; moderate_up: M; baseline_moderate_up: M };
+  unstable_condors_by_vix?: Record<string, M>;
+  hourly_coverage?: Record<string, { source: string; days: number; first: string | null; last: string | null }> | null;
   limitations: string[];
 };
 type Run = { id: number; created_at: string; status: string; error?: string | null; params: Record<string, unknown> };
@@ -369,6 +373,46 @@ export function SpreadResearch({ defaults }: { defaults: { start_date: string; e
                 ]}
               />
             </section>
+
+            {r.switched_off_rules && (
+              <section className="space-y-2">
+                <h3 className="font-medium">Rules built switched off (HIGH_VOL split, MODERATE_UP credit only)</h3>
+                <p className="text-xs text-muted-foreground">
+                  The live rules plus the two switched-off rules, on the same days with the live exits. Switch them on in the YAML only
+                  if they hold up in both periods.
+                </p>
+                <MetricTable
+                  rows={[
+                    ["With the rules · all", r.switched_off_rules.all],
+                    ["With the rules · train", r.switched_off_rules.train],
+                    ["With the rules · test (unseen)", r.switched_off_rules.test],
+                    ...Object.entries(r.switched_off_rules.high_vol).map(
+                      ([k, m]) => [`HIGH_VOL ${k.replace(/_/g, " ")}`, m] as [ReactNode, M],
+                    ),
+                    ["MODERATE_UP with the rule", r.switched_off_rules.moderate_up],
+                    ["MODERATE_UP live today", r.switched_off_rules.baseline_moderate_up],
+                  ]}
+                />
+              </section>
+            )}
+
+            {r.unstable_condors_by_vix && (
+              <section className="space-y-2">
+                <h3 className="font-medium">Iron condors in an unstable / high-volatility market, by India VIX</h3>
+                <MetricTable
+                  rows={Object.entries(r.unstable_condors_by_vix).map(([k, m]) => [`VIX ${k}`, m] as [ReactNode, M])}
+                />
+              </section>
+            )}
+
+            {r.hourly_coverage && (
+              <p className="text-xs text-muted-foreground">
+                1H stop checks:{" "}
+                {Object.entries(r.hourly_coverage)
+                  .map(([k, c]) => `${k} ${c.days ? `${c.days} days of ${c.source} 1H bars (${c.first} → ${c.last})` : "no 1H bars (daily closes)"}`)
+                  .join(" · ")}
+              </p>
+            )}
 
             <ul className="list-disc pl-5 text-xs text-muted-foreground">
               {r.limitations.map((l) => (

@@ -589,7 +589,7 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
              context: dict[str, Sequence[dict]] | None = None, min_primary_bars: int = 60,
              volume_available: bool = True, stock_regime: str | None = None,
              breakdown_shorts: dict | None = None, selection_mode: str | None = None,
-             max_target_atr: float | None = None) -> list[dict]:
+             max_target_atr: float | None = None, require_permission: bool = False) -> list[dict]:
     """Check every setup for each direction.
 
     ``htf_bars``: the scored higher timeframe (must agree for pullback/breakout).
@@ -605,6 +605,9 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
     ``rs_override``: {"long": (points, diff), "short": ...} computed elsewhere.
     ``oi``: {"change_pct", "price_change"} for futures.
     ``max_target_atr``: the book's target cap in ATR (``geometry()``); None = no cap.
+    ``require_permission`` (4 Dec 2026, per book ``shortlist_requires_permission``): a setup the
+    regime does not permit (regime fit 0/10) is not valid even in scored mode — still trackable, so it
+    is journaled and shadow-tracked, but never shortlisted or sent to the AI.
     ``breakdown_shorts``: {"extra_regimes": [...], "cap_stop_atr": x} (MCX, agreed 25 Nov 2026) —
     breakout shorts are also permitted (with the trend only) in those regimes, and a breakout
     short's stop wider than ``cap_stop_atr`` ATR is placed at ``cap_stop_atr`` ATR instead of rejecting."""
@@ -739,10 +742,15 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
                 scored["score"] = round(max(0.0, scored["score"] - sum(penalties.values())), 1)
                 scored["penalties"] = penalties
             failed = []   # checks that make the candidate invalid (strict mode; hard regimes in both)
-            if not permitted and (hard_block or not scored_mode):
-                failed.append(f"{setup} {direction} not allowed in {setup_regime}")
+            if not permitted and (hard_block or not scored_mode or require_permission):
+                failed.append(f"{setup} {direction} not allowed in {setup_regime}"
+                              + (" (regime fit 0)" if scored_mode and not hard_block else ""))
+            if soft.get("volume") is False and _extra(st, "volume_hard", False):
+                # 4 Dec 2026: a volume breakout needs its volume in every mode (AUROPHARMA fired at 1.28x
+                # in scored cash swing with setup quality 25/25).
+                failed.append(f"volume {ctx['vol_ratio']:.1f}x < {volume_needed}x")
             if not scored_mode:
-                if soft.get("volume") is False:
+                if soft.get("volume") is False and not _extra(st, "volume_hard", False):
                     failed.append(f"volume {ctx['vol_ratio']:.1f}x < {volume_needed}x")
                 if soft.get("rsi_turn") is False:
                     failed.append("RSI did not turn from its band")
@@ -756,3 +764,29 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
                          "risk_mult": (rule or {}).get("risk_mult", 1.0), "rs_vs_nifty_pct": rs_diff,
                          "atr": round(ctx["atr"][-1], 4)})
     return out
+
+
+SETUP_TIE_ORDER = ("pullback", "range_reversal", "mean_reversion", "fib_pullback", "breakout", "choch_flip")
+
+
+def drop_duplicate_levels(cands: list[dict]) -> list[dict]:
+    """One trade per bar (4 Dec 2026): valid candidates of one instrument with the same direction,
+    entry, stop and target are the same order, whichever setup found them. Keep the highest score
+    (pullback first on a tie); the others become not valid and not trackable, with the reason named,
+    so a scan never lists or journals the same trade twice. Returns ``cands`` (changed in place)."""
+    groups: dict[tuple, list[dict]] = {}
+    for c in cands:
+        if c.get("valid") and c.get("entry") is not None:
+            groups.setdefault((c.get("direction"), c.get("entry"), c.get("stop"), c.get("target")), []).append(c)
+    for same in groups.values():
+        if len(same) < 2:
+            continue
+        def key(c):
+            order = SETUP_TIE_ORDER.index(c["setup"]) if c.get("setup") in SETUP_TIE_ORDER else len(SETUP_TIE_ORDER)
+            return (-(c.get("score") or 0), order)
+        keep, *dupes = sorted(same, key=key)
+        for d in dupes:
+            d.update({"valid": False, "trackable": False,
+                      "reject_reason": f"same trade as the {setup_display(keep['setup'], keep['direction'])} setup"})
+            d.setdefault("stages", []).append(stage("selection", "fail", d["reject_reason"]))
+    return cands

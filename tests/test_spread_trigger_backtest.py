@@ -79,7 +79,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual((wide["signal_days"], wide["all"]["trades"]), (1, 1))
         t = wide["trades"][0]
         self.assertEqual((t["exit_reason"], t["exit_date"]), ("invalidated", "2026-11-25"))
-        self.assertEqual(t["pnl_r"], round((30 - 20 - 1) / 30, 3))   # credit 30, bought back at 20, 1 point costs
+        # credit 30, bought back at 20, 1 point costs; 1R = the loss at the 1.5x stop = 15 points
+        self.assertEqual(t["pnl_r"], round((30 - 20 - 1) / 15, 3))
         self.assertIn(0.25, self.calls)
         self.assertIn(0.75, self.calls)
 

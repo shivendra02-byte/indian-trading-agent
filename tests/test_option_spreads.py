@@ -77,7 +77,11 @@ class PureTests(unittest.TestCase):
         self.assertEqual(spreads.exit_check(sp, 66.0, "2025-11-20", "2025-11-24", cfg), "stop")
         self.assertEqual(spreads.exit_check(sp, 30.0, "2025-11-24", "2025-11-24", cfg), "expiry_exit")
         self.assertIsNone(spreads.exit_check(sp, 30.0, "2025-11-20", "2025-11-24", cfg))
-        self.assertEqual(spreads.pnl(sp, 66.0, cfg)["pnl_r"], -1.0)
+        # 4 Dec 2026: stop at 1.5x the credit, so 1R = half a credit
+        self.assertEqual(cfg["stop_multiple"], 1.5)
+        self.assertEqual(spreads.exit_check(sp, 49.5, "2025-11-20", "2025-11-24", cfg), "stop")
+        self.assertIsNone(spreads.exit_check(sp, 49.0, "2025-11-20", "2025-11-24", cfg))
+        self.assertEqual(spreads.pnl(sp, 49.5, cfg)["pnl_r"], -1.0)
 
     def test_value(self):
         legs = [{"strike": 25500, "type": "PE", "side": "short"}, {"strike": 25300, "type": "PE", "side": "long"}]
@@ -120,17 +124,17 @@ class DebitSpreadTests(unittest.TestCase):
         built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, cfg)   # credit 20 = 10% of 200
         self.assertTrue(built, why)
 
-    def test_live_single_minimum_is_12_pct(self):
-        # agreed 26 Nov 2026: bull put / bear call need 12% of the width, the condor keeps 15%
+    def test_live_single_minimum_is_15_pct(self):
+        # 4 Dec 2026: back to 15% (was 12% from 26 Nov; 12% added losing trades after costs)
         live = spreads.settings()
-        self.assertEqual(live["min_credit_ratio_single"], 0.12)
+        self.assertEqual(live["min_credit_ratio_single"], 0.15)
         self.assertEqual(live["min_credit_ratio"], 0.15)
         cfg = {**self.cfg, "min_credit_ratio_single": live["min_credit_ratio_single"]}
-        built, why = spreads.build(chain("2025-11-19", 35, 10), "bull_put", RULE, cfg)   # credit 25 = 12.5%
+        built, why = spreads.build(chain("2025-11-19", 40, 10), "bull_put", RULE, cfg)   # credit 30 = 15%
         self.assertTrue(built, why)
-        built, why = spreads.build(chain("2025-11-19", 32, 10), "bull_put", RULE, cfg)   # credit 22 = 11%
+        built, why = spreads.build(chain("2025-11-19", 35, 10), "bull_put", RULE, cfg)   # credit 25 = 12.5%
         self.assertIsNone(built)
-        self.assertIn("0.12", why)
+        self.assertIn("0.15", why)
 
 
 def _store(rows):
@@ -163,7 +167,12 @@ class BookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(len(res["trades"]), 1)
         t = res["trades"][0]
         self.assertEqual((t["strategy"], t["exit_reason"], t["exit_date"]), ("bull_put", "take_profit", "2025-11-20"))
-        self.assertAlmostEqual(t["pnl_r"], 18 / 33, places=3)
+        # 4 Dec 2026: costs come off and 1R = the loss at the 1.5x stop (16.5 points)
+        self.assertAlmostEqual(t["pnl_points_gross"], 18.0, places=2)
+        self.assertGreater(t["cost_points"], 0)
+        self.assertAlmostEqual(t["pnl_r"], round((18 - t["cost_points"]) / 16.5, 3), places=2)
+        self.assertAlmostEqual(t["pnl_r_risk"], round(t["pnl_points"] / (200 - 33), 3), places=3)
+        self.assertEqual(t["stop_check"], "close")                       # no 1H index bars stored here
         self.assertEqual(res["by_strategy"]["bull_put"]["trades"], 1)
 
     def test_compare_min_credit(self):
@@ -177,7 +186,7 @@ class BookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(by[0.15]["added"]["trades"], 1)
         t = by[0.15]["added_trades"][0]
         self.assertEqual((t["strategy"], t["credit_pct"]), ("bull_put", 16.5))
-        self.assertLess(t["pnl_r"], 18 / 33)                                   # costs come off
+        self.assertLess(t["pnl_r"], 18 / 16.5)                                 # costs come off
         self.assertGreater(by[0.15]["singles"]["avg_cost_points"], 0)
 
     def test_compare_strategies_keeps_a_book_each(self):

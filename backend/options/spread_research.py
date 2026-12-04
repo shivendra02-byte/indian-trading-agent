@@ -120,16 +120,32 @@ def cost_points(trade: dict, exit_prices: dict | None, c: dict) -> float:
 class Chains:
     """Cached chain prices: {(symbol, day, expiry): {(strike, type): price}}."""
 
-    def __init__(self):
+    def __init__(self, hourly_stops: bool = True):
         self.cache: dict = {}
+        self.rows_cache: dict = {}
+        self.hourly_stops = hourly_stops
+        self._hourly = None
+
+    def rows(self, symbol: str, day: str, expiry: str) -> list[dict]:
+        key = (symbol, day, expiry)
+        if key not in self.rows_cache:
+            from backend.options import store
+            self.rows_cache[key] = store.chain(symbol, day, expiry)
+        return self.rows_cache[key]
 
     def prices(self, symbol: str, day: str, expiry: str) -> dict:
         key = (symbol, day, expiry)
         if key not in self.cache:
-            from backend.options import store
             from backend.options.spreads import _prices
-            self.cache[key] = _prices(store.chain(symbol, day, expiry))
+            self.cache[key] = _prices(self.rows(symbol, day, expiry))
         return self.cache[key]
+
+    @property
+    def hourly(self):
+        if self._hourly is None:
+            from backend.options.hourly_marks import HourlyIndex
+            self._hourly = HourlyIndex()
+        return self._hourly
 
 
 def _trading_days(start: str, end: str) -> list[str]:
@@ -179,8 +195,38 @@ def simulate_exit(entry: dict, rule: dict | None, scfg: dict, rcfg: dict, chains
     best = 0.0
     exit_day = exit_val = reason = None
     exit_prices = None
+    stop_check = "close"
+    prev_rows = chains.rows(entry["symbol"], entry["signal_date"], entry["expiry"])
+
+    def tp_stop(v: float) -> str | None:
+        """Take profit / stop only (trail and partial stay on daily closes) — for the 1H estimate."""
+        if debit:
+            d = scfg["debit"]
+            if v >= min(credit * (1 + d["take_profit_pct"] / 100), 0.9 * entry["width"]):
+                return "take_profit"
+            return "stop" if v <= credit * (1 - d["stop_pct"] / 100) else None
+        tp, sm = rule.get("take_profit_pct"), rule.get("stop_multiple")
+        if tp and (credit - v) >= credit * tp / 100:
+            return "take_profit"
+        return "stop" if sm and v >= credit * sm else None
+
     for day in days:
         prices = chains.prices(entry["symbol"], day, entry["expiry"])
+        rows_today = chains.rows(entry["symbol"], day, entry["expiry"])
+        if chains.hourly_stops and prev_rows and not rule.get("partial"):
+            from backend.decision.config import get_config
+            from backend.options.hourly_marks import first_hit
+            hit = first_hit(entry, day, prev_rows, chains.hourly, get_config().global_.option_data.risk_free_rate,
+                            lambda v: tp_stop(v) is not None, debit=debit)
+            if hit:
+                exit_day, exit_val, reason, exit_prices = day, hit[1], tp_stop(hit[1]), prices
+                stop_check = f"1h {hit[0][11:]}"
+                break
+        from backend.options.spreads import stale_quote
+        if rows_today:
+            prev_rows = rows_today
+        if stale_quote(entry, rows_today) and day < entry["exit_by"]:
+            continue
         val = value(entry["legs"], prices, debit)
         if val is None:
             continue
@@ -216,7 +262,8 @@ def simulate_exit(entry: dict, rule: dict | None, scfg: dict, rcfg: dict, chains
     if marks:
         marks[-1] = (exit_day, net * mult)
     return {**entry, "status": "closed", "exit_date": exit_day, "exit_value": round(exit_val, 2),
-            "exit_reason": reason, "pnl_points_gross": round(gross, 2), "cost_points": cost,
+            "exit_reason": reason, "stop_check": stop_check, "pnl_points_gross": round(gross, 2), "cost_points": cost,
+            "pnl_r_risk": round(net / ((credit if debit else entry["width"] - credit) or 1), 3),
             "pnl_points": round(net, 2), "pnl_r": round(net / one_r, 3) if one_r else 0.0,
             "pnl_inr": round(net * mult, 0), "marks": marks}
 
@@ -345,7 +392,8 @@ def _grid(rcfg: dict) -> list[dict]:
 def _entries(result: dict) -> list[dict]:
     keep = ("symbol", "signal_date", "expiry", "strategy", "legs", "credit", "width", "lot_size", "lots",
             "regime", "vix", "exit_by")
-    return [{k: t[k] for k in keep} for t in result["trades"]]
+    return [{**{k: t[k] for k in keep}, **({"high_vol_state": t["high_vol_state"]} if t.get("high_vol_state") else {})}
+            for t in result["trades"]]
 
 
 def _split(trades: list[dict], cut: str, key: str = "signal_date") -> tuple[list[dict], list[dict]]:
@@ -398,7 +446,7 @@ def run(start: date, end: date, split_date: date, symbols: list[str] | None = No
         scfg = {**scfg, "min_credit_ratio_single": min_credit_ratio_single}
     capital = float(scfg["capital"])
     s, e, cut = start.isoformat(), end.isoformat(), split_date.isoformat()
-    chains = Chains()
+    chains = Chains(hourly_stops=True)
     live = live_rule(scfg)
 
     say("live rules: entries")
@@ -470,6 +518,30 @@ def run(start: date, end: date, split_date: date, symbols: list[str] | None = No
     exp_c = {"exit": rule_name(chosen_exit), "test": metrics(c_trades, cut, e, capital),
              "walk_forward": {"folds": folds, "all": metrics(wf_trades, qs[2] if len(qs) > 2 else s, e, capital)}}
 
+    # 4 Dec 2026: the rules built switched off — HIGH_VOL split + MODERATE_UP credit only — on the
+    # same days, live exits, so they can be judged before being switched on.
+    say("switched-off rules: HIGH_VOL split, MODERATE_UP credit only")
+    flag_cfg = {**scfg, "high_vol_rules": {**(scfg.get("high_vol_rules") or {}), "enabled": True},
+                "moderate_up_credit_only": True}
+    flagged = spreads.backtest(start, end, symbols, split_date, cfg=flag_cfg)
+    f_trades = [simulate_exit(x, live, scfg, rcfg, chains, costs) for x in _entries(flagged)]
+    states = sorted({t.get("high_vol_state") for t in f_trades if t.get("high_vol_state")})
+    ftr, fte = _split(f_trades, cut)
+    exp_flags = {"all": metrics(f_trades, s, e, capital), "train": metrics(ftr, s, cut, capital),
+                 "test": metrics(fte, cut, e, capital),
+                 "high_vol": {st: metrics([t for t in f_trades if t.get("high_vol_state") == st], s, e, capital)
+                              for st in states},
+                 "moderate_up": metrics([t for t in f_trades if t["regime"] == "MODERATE_UP"], s, e, capital),
+                 "baseline_moderate_up": metrics([t for t in base_trades if t["regime"] == "MODERATE_UP"], s, e,
+                                                 capital)}
+
+    # 4 Dec 2026: condors in an unstable / high-volatility market split by India VIX (the VIX ≤ 13 idea)
+    def vix_band(v):
+        return "unknown" if v is None else "≤13" if v <= 13 else "13–17" if v <= 17 else ">17"
+    rough = [t for t in wide_trades if t["strategy"] == "iron_condor" and t["regime"] in ("UNSTABLE", "HIGH_VOL")]
+    condor_vix = {b: metrics([t for t in rough if vix_band(t.get("vix")) == b], s, e, capital)
+                  for b in ("≤13", "13–17", ">17", "unknown")}
+
     def lean(trades):
         return [{k: v for k, v in t.items() if k not in ("marks", "legs")} | {"legs": _legs(t)} for t in trades]
 
@@ -482,14 +554,19 @@ def run(start: date, end: date, split_date: date, symbols: list[str] | None = No
         "funnel": base.get("funnel"),
         "baseline": baseline, "experiment_a": {"chosen_on_train": rule_name(chosen_exit), "rules": a_rows},
         "experiment_b": exp_b, "experiment_c": exp_c,
+        "switched_off_rules": exp_flags, "unstable_condors_by_vix": condor_vix,
+        "hourly_coverage": base.get("hourly_coverage"),
         "trades": {"baseline": lean(base_trades), "all_strategies": lean(wide_trades)},
         "limitations": [
-            "Exits are checked on daily closes only: a stop can be passed during the day.",
+            "Take profit / stop on each 1H open and close of the index (Black-76 with the previous day's leg "
+            "IVs; trail and partial exits on daily closes); days without 1H index bars use the daily close.",
             "Costs are a model (slippage per leg, brokerage, STT, exchange, GST, stamp) — check the rates.",
             "Experiments B and C give each strategy its own book; the live book takes one spread per index.",
             "Exit rules are tried on credit spreads; debit spreads keep their own rule.",
             "R is measured against the live rules' 1R for every exit rule, so rows are comparable.",
-            "Only days with stored option files are replayed; SENSEX uses the NIFTY regime."],
+            "Only days with stored option files are replayed; SENSEX uses its own regime once its daily bars "
+            "are stored (else NIFTY's).",
+            "Live-rule entries respect the live portfolio limits (one spread per index, max_open in all)."],
     }
 
 
@@ -596,26 +673,18 @@ def compare_min_credit(start: date, end: date, ratios: list[float] | None = None
     model on every trade. Per ratio: trades, win rate, average R and ₹ after costs, profit factor,
     max drawdown, train/test; plus the trades a lower minimum adds over the next higher one."""
     from backend.options import spreads as sp_mod
-    from backend.options import store
 
     ratios = sorted({round(float(r), 4) for r in (ratios or [0.10, 0.12, 0.15])})
-    rcfg = settings()
     scfg = sp_mod.settings()
     singles = ("bull_put", "bear_call")
     runs: dict[float, list[dict]] = {}
     for r in ratios:
-        res = sp_mod.backtest(start, end, symbols, split_date, min_credit_ratio_single=r, debit_below_vix=0)
-        rows = []
-        for t in res["trades"]:
-            prices = sp_mod._prices(store.chain(t["symbol"], t["exit_date"], t["expiry"]))
-            cost = cost_points(t, prices, rcfg["costs"])
-            one_r = sp_mod.one_r_points(t, scfg)
-            net = t["pnl_points"] - cost
-            rows.append({**t, "cost_points": cost, "pnl_points_gross": t["pnl_points"],
-                         "pnl_points": round(net, 2), "pnl_r": round(net / one_r, 3) if one_r else 0.0,
-                         "pnl_inr": round(net * t["lot_size"] * t["lots"], 0),
-                         "credit_pct": round(100 * t["credit"] / t["width"], 1) if t.get("width") else None})
-        runs[r] = rows
+        # 4 Dec 2026: the backtest itself takes off costs and checks stops on 1H closes
+        res = sp_mod.backtest(start, end, symbols, split_date, min_credit_ratio_single=r, debit_below_vix=0,
+                              cfg={**scfg, "debit_below_iv_pct": None})
+        runs[r] = [{**t, "pnl_inr": round(t["pnl_inr"], 0),
+                    "credit_pct": round(100 * t["credit"] / t["width"], 1) if t.get("width") else None}
+                   for t in res["trades"]]
 
     def summary(rows: list[dict]) -> dict:
         s = sp_mod._stats(rows)
@@ -656,5 +725,42 @@ def compare_min_credit(start: date, end: date, ratios: list[float] | None = None
             "split_date": split_date.isoformat() if split_date else None, "ratios": out_rows,
             "notes": ["Credit spreads only (VIX/IV switch to debit spreads off) so only the minimum credit differs.",
                       "Costs: the research cost model (slippage per leg, brokerage, STT, exchange, GST, stamp) — a model.",
-                      "Stops and fills on end-of-day option closes; the live strategy checks 1H closes.",
+                      "Take profit / stop on each 1H open and close of the index (spread re-priced with the "
+                      "previous day's leg IVs); fills at the day's closing prices.",
                       "A lower minimum can also change later entries (one spread per index at a time)."]}
+
+
+# --- condor width comparison (4 Dec 2026) -------------------------------------------------------
+
+DEFAULT_WIDTHS = {"NIFTY": [200, 300, 400], "BANKNIFTY": [500, 750, 1000], "SENSEX": [500, 750, 1000]}
+
+
+def compare_widths(start: date, end: date, split_date: date | None = None, symbols: list[str] | None = None,
+                   widths: dict | None = None) -> dict:
+    """The live spread rules re-run per wing width (costs and 1H stop checks included, as in
+    ``spreads.backtest``). Costs are roughly fixed per leg, so a wider wing collects more credit per
+    rupee of cost — the question is whether it still wins after the larger worst case."""
+    from backend.options import spreads as sp_mod
+    widths = {k: sorted(v) for k, v in (widths or DEFAULT_WIDTHS).items()}
+    scfg = sp_mod.settings()
+    symbols = [x for x in (symbols or list(scfg["symbols"])) if x in widths]
+    n = max(len(v) for v in widths.values()) if widths else 0
+    out_rows = []
+    for i in range(n):
+        wing = {sym: widths[sym][min(i, len(widths[sym]) - 1)] for sym in symbols}
+        res = sp_mod.backtest(start, end, symbols, split_date, cfg=scfg, wings=wing)
+        trades = res["trades"]
+        row = {"wings": wing, "all": sp_mod._stats(trades),
+               "by_strategy": {k: sp_mod._stats([t for t in trades if t["strategy"] == k])
+                               for k in ("iron_condor", "bull_put", "bear_call", "bull_call", "bear_put")},
+               "by_symbol": {sym: sp_mod._stats([t for t in trades if t["symbol"] == sym]) for sym in symbols}}
+        if split_date:
+            cut = split_date.isoformat()
+            row["by_period"] = {"train": sp_mod._stats([t for t in trades if t["signal_date"] < cut]),
+                                "test": sp_mod._stats([t for t in trades if t["signal_date"] >= cut])}
+        out_rows.append(row)
+    return {"status": "ok", "start": start.isoformat(), "end": end.isoformat(),
+            "split_date": split_date.isoformat() if split_date else None, "rows": out_rows,
+            "notes": ["Live rules with only the wing width changed (all strategies use the index's wing).",
+                      "Costs and 1H stop checks as in the spread backtest; R uses the live 1R, ₹ the real lots."]}
+

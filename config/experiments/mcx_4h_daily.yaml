@@ -227,6 +227,7 @@ global:
 
 instruments:
   stock_futures:
+    shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
     blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
@@ -287,6 +288,7 @@ instruments:
       short_stages: [3, 4]         # ... no shorts in Stage 1/2
       require_stage: true
   index_futures:
+    shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
     blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
@@ -418,9 +420,17 @@ instruments:
     min_oi: 0                      # open interest of the short leg (contracts)
     min_credit_ratio: 0.15         # credit at least 15% of the width
     take_profit_pct: 50            # buy back at 50% of the credit
-    stop_multiple: 2.0             # stop when the spread costs 2x the credit (1R = one credit)
+    stop_multiple: 1.5             # 4 Dec 2026 (research run #6: better in train and test than 2x): stop when the spread costs 1.5x the credit (1R = half a credit)
     max_vix: 25.0                  # no new spread above this India VIX
-    min_credit_ratio_single: 0.12  # agreed 26 Nov 2026: bull put / bear call need >= 12% of the width (condor keeps 15%); null = min_credit_ratio
+    min_credit_ratio_single: 0.15  # 4 Dec 2026: back to 15% (12% added 46 trades, PF 0.87, −₹14,232 after costs); null = min_credit_ratio
+    blocked_strategies:            # 4 Dec 2026: NIFTY bear call in STRONG_DOWN lost in train and test (research #6: −0.45R n16, −0.25R n13)
+      - {strategy: bear_call, regimes: [STRONG_DOWN], symbols: [NIFTY]}
+    moderate_up_credit_only: false # 4 Dec 2026, built OFF: MODERATE_UP never buys a bull call (4 wins in 26, −22R); no bull put ≥ min credit = no spread
+    high_vol_rules:                # 4 Dec 2026, built OFF: HIGH_VOL split instead of standing aside (switch on only after the corrected backtest)
+      enabled: false
+      trend: {size_mult: 0.5, short_delta: [0.10, 0.15]}      # HIGH_VOL with a trend: credit spread that way, half size, further-out short leg
+      cooling: {max_vix: 13.0, atr_falling_bars: 3, atr_period: 14, range_bars: 30, size_mult: 0.5, short_delta: [0.10, 0.15]}   # ATR falling + back in range + VIX ≤ 13: wide iron condor
+      vix_rise_days: 5             # India VIX above its close 5 sessions ago (or RBI/Budget before expiry) = expanding: no trade
     mode: intraday                 # agreed 24 Nov 2026 (replaces the evening run): daily regime → 4H confirms → 1H setup → 15m trigger, live chain; exits on 1H closes. eod = the old evening rules
     intraday:                      # backend/options/spread_mtf.py
       first_signal: "09:30"        # 15-minute bar ends from which a trigger counts
@@ -515,6 +525,7 @@ instruments:
       BANKNIFTY: {wing: 500, lot_size: 30, weekdays: [0, 1, 2, 3, 4], min_days: 10, max_days: 20}   # monthly, 10-20 days out
       SENSEX: {wing: 500, lot_size: 20, weekdays: [0, 1, 2, 3, 4], min_days: 7, max_days: 13}  # agreed 25 Nov 2026: like NIFTY, the next weekly, always 7+ days out (was Fri-Mon, 3-6 days)
   cash_swing:
+    shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
     cash_universe:                 # agreed 26 Nov 2026: cash swing, VCP and cash reversal scan F&O stocks + the NIFTY 500
       nifty500: true
       min_turnover_cr_non_fno: 20  # NIFTY 500 stocks outside F&O (F&O stocks keep each book's own floor)
@@ -726,6 +737,7 @@ strategies:
     max_close_from_ema_atr: null   # 3 Dec 2026 experiment (off live): reject when the signal close is more than this many ATR beyond the fast EMA (a recovered dip = chasing)
     reject_new_extreme: true       # 3 Dec 2026: a close beyond the prior lookback-bar high/low is a breakout, not a pullback
   breakout:
+    volume_hard: true              # 4 Dec 2026: the breakout volume minimum is hard in every mode (AUROPHARMA fired at 1.28x in scored cash swing)
     ema_fast: 20
     ema_slow: 50
     rsi_period: 14

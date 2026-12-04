@@ -169,6 +169,42 @@ function pct(a: number, b: number) {
   return `${(((a - b) / b) * 100).toFixed(1)}%`;
 }
 
+const NUM = /\d[\d.,]*/g;
+
+function toNumber(t: string): number {
+  return Number(t.replace(/,/g, "").replace(/\.$/, ""));
+}
+
+function fmt(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(Math.abs(n) >= 100 ? 0 : 1);
+}
+
+/** Group rejection reasons that differ only in their numbers. A number that is the same in every
+ * reason of a group (a threshold like "< ₹50 cr" or "20-bar") is kept; one that varies is shown as
+ * its range ("₹3–48 cr"). */
+export function groupReasons(all: string[]): Record<string, number> {
+  const groups = new Map<string, { n: number; values: number[][]; parts: string[] }>();
+  for (const r of all) {
+    const key = r.replace(NUM, "#");
+    const nums = (r.match(NUM) ?? []).map(toNumber);
+    const g = groups.get(key) ?? { n: 0, values: nums.map(() => [] as number[]), parts: key.split("#") };
+    g.n += 1;
+    nums.forEach((v, i) => g.values[i]?.push(v));
+    groups.set(key, g);
+  }
+  const out: Record<string, number> = {};
+  for (const g of groups.values()) {
+    const shown = g.values.map((vals) => {
+      const lo = Math.min(...vals);
+      const hi = Math.max(...vals);
+      return lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
+    });
+    const text = g.parts.map((p, i) => p + (i < shown.length ? shown[i] : "")).join("");
+    out[text] = (out[text] ?? 0) + g.n;
+  }
+  return out;
+}
+
 function SetupCard({ c }: { c: Candidate }) {
   return (
     <Card className={c.shortlisted ? "border-green-600" : undefined}>
@@ -192,12 +228,12 @@ function SetupCard({ c }: { c: Candidate }) {
           </div>
         )}
         {c.factors && (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-3">
             {FACTOR_LABEL.map(([key, label, max]) =>
               c.factors && c.factors[key] !== null && c.factors[key] !== undefined ? (
-                <div key={key} className="flex justify-between">
+                <div key={key} className="flex items-center justify-between gap-2 rounded bg-muted/50 px-2 py-1">
                   <span className="text-muted-foreground">{label}</span>
-                  <span>{c.factors[key]}/{c.setup === "orb" && key === "relative_strength" ? 15 : max}</span>
+                  <span className="font-medium tabular-nums">{c.factors[key]}/{c.setup === "orb" && key === "relative_strength" ? 15 : max}</span>
                 </div>
               ) : null,
             )}
@@ -271,13 +307,7 @@ export function ScanView({ title, subtitle, load: loadScan, run: runScan, emptyT
 
   const valid = run?.candidates.filter((c) => c.valid) ?? [];
   const rejected = run?.candidates.filter((c) => !c.valid) ?? [];
-  const reasons = rejected.reduce<Record<string, number>>((acc, c) => {
-    for (const r of (c.reject_reason ?? "unknown").split("; ")) {
-      const key = r.replace(/\d[\d.,]*/g, "#");
-      acc[key] = (acc[key] ?? 0) + 1;
-    }
-    return acc;
-  }, {});
+  const reasons = groupReasons(rejected.flatMap((c) => (c.reject_reason ?? "unknown").split("; ")));
 
   return (
     <div className="space-y-6">
