@@ -56,6 +56,7 @@ type BtVariant = {
   by_exit: Record<string, S>;
   by_period?: { train: S; test: S };
   by_spread_type?: { condor: S; directional: S };
+  pricing?: { all_traded: number; with_settle_leg: number; with_model_leg: number };
   skipped: Record<string, number>;
 };
 type Job = {
@@ -66,6 +67,7 @@ type Job = {
     variants: BtVariant[];
     ablation?: { variant: string; label: string; trades: number; win_rate?: number; avg_r?: number; total_r?: number;
       profit_factor?: number | null; max_drawdown_r?: number; total_inr?: number; test?: S }[] | null;
+    settings?: { min_credit_ratio_single: number; repair_prices: boolean };
     limitations: string[]; coverage: Record<string, Record<string, string | null>> } | null;
 };
 
@@ -153,6 +155,8 @@ export function ShadowSpreadsV2() {
   const [running, setRunning] = useState(false);
   const [form, setForm] = useState({ start_date: "2025-06-01", end_date: "2026-12-03", split_date: "2026-06-01" });
   const [ablation, setAblation] = useState(true);
+  const [minCredit, setMinCredit] = useState("15");
+  const [repair, setRepair] = useState(true);
 
   const fetchData = useCallback(() => {
     getSpreadsV2()
@@ -190,7 +194,13 @@ export function ShadowSpreadsV2() {
 
   const startBt = async () => {
     try {
-      const r = (await startSpreadsV2Backtest({ ...form, split_date: form.split_date || null, ablation })) as { status: string };
+      const r = (await startSpreadsV2Backtest({
+        ...form,
+        split_date: form.split_date || null,
+        ablation,
+        min_credit_ratio_single: Number(minCredit) / 100,
+        repair_prices: repair,
+      })) as { status: string };
       if (r.status === "busy") toast.error("A run is already going");
       getSpreadsV2Backtest().then((d) => setJob(d as Job)).catch(() => undefined);
     } catch (e) {
@@ -328,6 +338,24 @@ export function ShadowSpreadsV2() {
               <input type="checkbox" checked={ablation} onChange={(e) => setAblation(e.target.checked)} />
               Ablation (2H, 2H + daily veto, each v3 filter alone, the v3 book)
             </label>
+            <label className="space-y-1">
+              <span className="block text-muted-foreground">Min credit (bull put / bear call)</span>
+              <select
+                value={minCredit}
+                onChange={(e) => setMinCredit(e.target.value)}
+                className="h-9 rounded-md border bg-background px-2"
+              >
+                {["10", "12", "15"].map((v) => (
+                  <option key={v} value={v}>
+                    {v}% of width
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-1" title="Untraded strikes at their settlement price, unpriced strikes from the neighbours' IV, wing at the nearest listed strike">
+              <input type="checkbox" checked={repair} onChange={(e) => setRepair(e.target.checked)} />
+              Repair missing option prices
+            </label>
             <Button size="sm" disabled={btRunning} onClick={startBt}>
               {btRunning ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />} Run backtest
             </Button>
@@ -336,6 +364,12 @@ export function ShadowSpreadsV2() {
           {job?.status === "error" && <p className="text-red-600">{job.error}</p>}
           {job?.result && (
             <div className="space-y-3">
+              {job.result.settings && (
+                <p className="text-muted-foreground">
+                  Run with minimum credit {Math.round(job.result.settings.min_credit_ratio_single * 100)}% ·{" "}
+                  {job.result.settings.repair_prices ? "missing prices repaired" : "prices as stored"}
+                </p>
+              )}
               <StatTable rows={job.result.variants.map((v) => [`${VARIANT_LABEL[v.variant] ?? v.label} · ${v.signal_days} signal days`, v.all])} />
               {job.result.ablation && (
                 <div>
@@ -358,6 +392,12 @@ export function ShadowSpreadsV2() {
                       ...(v.by_period ? ([["train", v.by_period.train], ["test", v.by_period.test]] as [string, S][]) : []),
                     ]}
                   />
+                  {v.pricing && (
+                    <p className="mt-1 text-muted-foreground">
+                      Entry pricing: {v.pricing.all_traded} all legs traded · {v.pricing.with_settle_leg} with a settlement-priced
+                      leg · {v.pricing.with_model_leg} with a model-priced leg
+                    </p>
+                  )}
                   {Object.keys(v.skipped).length > 0 && (
                     <p className="mt-1 text-muted-foreground">
                       Skipped: {Object.entries(v.skipped).map(([k, c]) => `${k} (${c})`).join(" · ")}

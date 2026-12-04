@@ -587,7 +587,7 @@ def wing_points(spot: float, chain: Sequence[dict], cfg: dict) -> float:
 def build(chain: list[dict], strategy: str, spot: float, cfg: dict, rng: dict | None = None) -> tuple[dict | None, str]:
     from backend.options import spreads
     wing = wing_points(spot, chain, cfg)
-    built, why = spreads.build(chain, strategy, {"wing": wing}, cfg)
+    built, why = spreads.build(chain, strategy, {"wing": wing, "nearest_wing": bool(cfg.get("nearest_wing"))}, cfg)
     if not built:
         return None, why
     if strategy == "iron_condor" and rng:
@@ -596,6 +596,79 @@ def build(chain: list[dict], strategy: str, spot: float, cfg: dict, rng: dict | 
             return None, f"short strikes {shorts.get('PE', 0):g}/{shorts.get('CE', 0):g} inside the range " \
                          f"{rng['below']:.0f}–{rng['above']:.0f}"
     return built, ""
+
+
+def repair_chain(chain: Sequence[dict], r: float) -> list[dict]:
+    """Backtest only (4 Dec 2026): make one day's stored end-of-day chain priced consistently.
+
+    * a strike that traded keeps its closing price (``priced_by: trade``);
+    * a strike that did not trade is priced at its settlement price (``settle``), never at an old
+      last-traded price — mixing the two made a long leg dearer than its short leg ("no credit");
+    * a listed strike with neither gets a Black-76 price from the implied volatility of the nearest
+      priced strikes of the same type (``model``), so the delta band and the wing can be found.
+    IV / delta are recomputed for every repaired row. Live spreads never use this (they use Kite quotes).
+    """
+    from backend.options import black76
+    rows = []
+    for row in chain:
+        x = dict(row)
+        close, settle, vol = x.get("close") or 0, x.get("settle") or 0, x.get("volume")
+        if close > 0 and (vol is None or vol > 0):
+            x["priced_by"] = "trade"
+        elif settle > 0:
+            x["close"], x["priced_by"] = settle, "settle"
+        else:
+            x["close"], x["settle"], x["priced_by"] = None, None, None
+        rows.append(x)
+    fwd = next((x["forward"] for x in rows if x.get("forward")), None)
+    days = next((x["days_to_expiry"] for x in rows if x.get("days_to_expiry") is not None), None)
+    if not fwd or not days or days <= 0:
+        return rows
+    T = days / 365.0
+    for x in rows:
+        if x["priced_by"] == "settle" or (x["priced_by"] == "trade" and x.get("iv") is None):
+            iv = black76.implied_vol(x["close"], fwd, x["strike"], T, r, x["opt_type"])
+            x["iv"] = iv
+            x["delta"] = black76.greeks(fwd, x["strike"], T, r, iv, x["opt_type"])["delta"] if iv else None
+    for t in ("CE", "PE"):
+        known = sorted((x["strike"], x["iv"]) for x in rows if x["opt_type"] == t and x["priced_by"] and x.get("iv"))
+        if not known:
+            continue
+        for x in rows:
+            if x["opt_type"] != t or x["priced_by"]:
+                continue
+            k = x["strike"]
+            below = [p for p in known if p[0] <= k]
+            above = [p for p in known if p[0] >= k]
+            if below and above and above[0][0] != below[-1][0]:
+                (k0, v0), (k1, v1) = below[-1], above[0]
+                iv = v0 + (v1 - v0) * (k - k0) / (k1 - k0)
+            else:
+                iv = (below[-1] if below else above[0])[1]
+            price = black76.price(fwd, k, T, r, iv, t)
+            if price <= 0.05:
+                continue
+            x.update(close=round(price, 2), iv=iv, priced_by="model",
+                     delta=black76.greeks(fwd, k, T, r, iv, t)["delta"])
+    return rows
+
+
+class _RepairedStore:
+    """The option store with every chain passed through ``repair_chain`` (backtests only)."""
+
+    def __init__(self, store, r: float):
+        self._store, self._r, self._cache = store, r, {}
+
+    def chain(self, symbol: str, day: str, expiry: str) -> list[dict]:
+        key = (symbol, day, expiry)
+        if key not in self._cache:
+            self._cache[key] = repair_chain(self._store.chain(symbol, day, expiry), self._r)
+            if len(self._cache) > 400:
+                self._cache.pop(next(iter(self._cache)))
+        return self._cache[key]
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
 
 
 def intrinsic(leg: dict, spot: float) -> float:
@@ -1121,7 +1194,8 @@ def _history(name: str) -> dict:
 
 def backtest(start: date, end: date, variants: list[str] | None = None, split_date: date | None = None,
              symbols: list[str] | None = None, progress: Callable[[str], None] | None = None,
-             data: dict | None = None, cfg: dict | None = None) -> dict:
+             data: dict | None = None, cfg: dict | None = None, min_credit_ratio_single: float | None = None,
+             repair_prices: bool = True) -> dict:
     """Replay both variants bar by bar on stored index bars; price on the signal day's end-of-day
     chain with the v2 construction rules; follow on daily closes (take profit / stop, with the
     overnight-gap model for credit spreads), on that day's 1H closes (invalidation) and regime-bar
@@ -1134,6 +1208,12 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
 
     cfg = cfg or settings()
     from backend.signals.regime import current_regime
+    cfg = {**cfg, "nearest_wing": repair_prices}
+    if min_credit_ratio_single is not None:
+        cfg["min_credit_ratio_single"] = float(min_credit_ratio_single)
+    if repair_prices:
+        from backend.decision.config import get_config as _get_config
+        store = _RepairedStore(store, _get_config().global_.option_data.risk_free_rate)
     variants = [v for v in (variants or cfg["variants"]) if spec(v)]
     symbols = symbols or list(cfg["symbols"])
     costs = research_settings()["costs"]
@@ -1272,6 +1352,7 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                "signal_days": r["signals"], "all": stats(t),
                "by_spread_type": {k: stats([x for x in t if (x["strategy"] == "iron_condor") == (k == "condor")])
                                   for k in ("condor", "directional")},
+               "pricing": pricing_counts(t),
                "by_symbol": {s: stats([x for x in t if x["symbol"] == s]) for s in symbols},
                "by_strategy": {s: stats([x for x in t if x["strategy"] == s]) for s in sorted({x["strategy"] for x in t})},
                "by_regime": {s: stats([x for x in t if x["regime"] == s]) for s in sorted({x["regime"] for x in t})},
@@ -1295,7 +1376,13 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
     return {"status": "ok", "start": start.isoformat(), "end": end.isoformat(),
             "split_date": split_date.isoformat() if split_date else None, "coverage": coverage, "variants": rows,
             "ablation": ablation,
+            "settings": {"min_credit_ratio_single": cfg["min_credit_ratio_single"], "repair_prices": repair_prices},
             "limitations": [
+                ("Prices repaired (backtest only): untraded strikes use their settlement price, strikes with no "
+                 "price get a Black-76 price from the nearest strikes' IV, and the wing is the nearest listed strike "
+                 "to the target width (the width is the real distance). Each book's 'pricing' counts the trades "
+                 "that needed a settlement or model price." if repair_prices else
+                 "Prices as stored: a strike that did not trade can carry an old price or none."),
                 "Entries are priced on the signal day's closing option prices (no intraday chains are stored); no "
                 "bid-ask check.",
                 "Take profit and stop are checked on daily closes; invalidation on that day's 1H closes and the regime "
@@ -1311,6 +1398,20 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                 "expiry ≥ term_min_days out (skipped as 'term structure unknown' otherwise); the skew percentile "
                 "needs skew_min_history stored days (until then no condor is swapped). Late-window entries are "
                 "priced at that day's close, which is close to their real time."]}
+
+
+def pricing_counts(trades: Sequence[dict]) -> dict:
+    """How the entry legs of a book's trades were priced: all traded, some at settlement, some by model."""
+    out = {"all_traded": 0, "with_settle_leg": 0, "with_model_leg": 0}
+    for t in trades:
+        how = {l.get("priced_by") for l in t.get("legs") or []}
+        if "model" in how:
+            out["with_model_leg"] += 1
+        elif "settle" in how:
+            out["with_settle_leg"] += 1
+        else:
+            out["all_traded"] += 1
+    return out
 
 
 def variant_label(variant: str) -> str:
@@ -1427,7 +1528,8 @@ ABLATION = ["2h", "2h_daily", "v3_premium", "v3_term", "v3_late", "v3_skew", "v3
 
 
 def start_backtest(start: date, end: date, variants: list[str] | None, split_date: date | None,
-                   ablation: bool = False) -> dict:
+                   ablation: bool = False, min_credit_ratio_single: float | None = None,
+                   repair_prices: bool = True) -> dict:
     if ablation:
         variants = list(dict.fromkeys((variants or []) + ABLATION))
     with _bt_lock:
@@ -1441,7 +1543,8 @@ def start_backtest(start: date, end: date, variants: list[str] | None, split_dat
 
     def body() -> None:
         try:
-            res = backtest(start, end, variants, split_date, progress=progress)
+            res = backtest(start, end, variants, split_date, progress=progress,
+                           min_credit_ratio_single=min_credit_ratio_single, repair_prices=repair_prices)
             with _bt_lock:
                 _bt.update(status="done", result=res, progress=None)
         except Exception as exc:
