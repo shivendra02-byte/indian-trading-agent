@@ -275,29 +275,46 @@ def build_debit(chain: list[dict], strategy: str, rule: dict, cfg: dict) -> tupl
             "max_loss_points": round(debit, 2)}, ""
 
 
+def nearest_wing(chain: list[dict], opt_type: str, short_strike: float, wing: float) -> dict | None:
+    """The priced strike beyond the short leg closest to ``wing`` points away (0.5–1.5 × wing).
+    Used by the v2 backtest (``rule["nearest_wing"]``): the exchange lists 100-point strikes far
+    out, so a 200-point wing from a 50-point short strike may not exist (4 Dec 2026)."""
+    sign = -1 if opt_type == "PE" else 1
+    rows = [r for r in chain if r["opt_type"] == opt_type and _price(r)
+            and 0.5 * wing <= sign * (r["strike"] - short_strike) <= 1.5 * wing]
+    return min(rows, key=lambda r: (abs(abs(r["strike"] - short_strike) - wing), -abs(r["strike"] - short_strike))) \
+        if rows else None
+
+
 def build(chain: list[dict], strategy: str, rule: dict, cfg: dict) -> tuple[dict | None, str]:
     """Legs, credit and width for one strategy from one day's chain of one expiry."""
     if is_debit(strategy):
         return build_debit(chain, strategy, rule, cfg)
     by_key = {(r["strike"], r["opt_type"]): r for r in chain}
     sides = {"bull_put": ["PE"], "bear_call": ["CE"], "iron_condor": ["PE", "CE"]}[strategy]
-    legs, credit = [], 0.0
+    legs, credit, side_widths = [], 0.0, []
     for t in sides:
         short = pick_short(chain, t, cfg["short_delta"], cfg["min_oi"])
         if not short:
             return None, f"no {t} with delta {cfg['short_delta'][0]}–{cfg['short_delta'][1]}"
         far = short["strike"] - rule["wing"] if t == "PE" else short["strike"] + rule["wing"]
         long = by_key.get((far, t))
-        if not long or not _price(long):
-            return None, f"no priced {t} {far:g} for the wing"
+        if (not long or not _price(long)) and rule.get("nearest_wing"):
+            long = nearest_wing(chain, t, short["strike"], float(rule["wing"]))
+        if not long:
+            return None, f"no {t} {far:g} for the wing (strike not listed)"
+        if not _price(long):
+            return None, f"no priced {t} {far:g} for the wing (no price)"
         c = _price(short) - _price(long)
         if c <= 0:
             return None, f"{t} side has no credit"
         credit += c
+        side_widths.append(abs(short["strike"] - long["strike"]))
         legs += [{"type": t, "strike": short["strike"], "side": "short", "price": _price(short),
-                  "delta": round(short["delta"], 3), "iv": short.get("iv")},
-                 {"type": t, "strike": far, "side": "long", "price": _price(long)}]
-    width = float(rule["wing"])
+                  "delta": round(short["delta"], 3), "iv": short.get("iv"), "priced_by": short.get("priced_by")},
+                 {"type": t, "strike": long["strike"], "side": "long", "price": _price(long),
+                  "priced_by": long.get("priced_by")}]
+    width = float(max(side_widths)) if rule.get("nearest_wing") else float(rule["wing"])
     ratio = cfg["min_credit_ratio"]
     if strategy != "iron_condor" and cfg.get("min_credit_ratio_single") is not None:
         ratio = cfg["min_credit_ratio_single"]
