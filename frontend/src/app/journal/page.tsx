@@ -210,6 +210,7 @@ const DECISIONS = ["", "shortlisted", "approved", "rejected_panel", "not_selecte
 // Option spreads live in their own table (option_spreads); shown here read-only (30 Nov 2026).
 type SpreadRow = {
   id: number;
+  book?: string;          // "live" or a shadow v2 book ("v2_2h", "v2_1h")
   symbol: string;
   strategy: string;
   signal_date: string;
@@ -244,22 +245,24 @@ function inRange(day: string, r: Range): boolean {
   return (!r.from || day >= r.from) && (!r.to || day <= r.to);
 }
 
-function OptionSpreadsSection({ range }: { range: Range }) {
+function OptionSpreadsSection({ range, book }: { range: Range; book: BookChoice }) {
   const [all, setAll] = useState<{ open: SpreadRow[]; closed: SpreadRow[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    getOptionSpreads()
+    // Live = the live spread book; Shadow = the v2 shadow books (4 Dec 2026); All = both
+    getOptionSpreads(book)
       .then((res) => setAll(res as { open: SpreadRow[]; closed: SpreadRow[] }))
       .catch((e) => setError(errorMessage(e, "Could not load option spreads")));
-  }, []);
+  }, [book]);
   const rows = all ? [...all.open, ...all.closed.filter((s) => inRange(s.signal_date, range))] : null;
 
   return (
     <div className="space-y-2">
       <h2 className="font-semibold">Option spreads</h2>
       <p className="text-xs text-muted-foreground">
-        Kept in their own book: every open spread, then the closed ones of the chosen period. Only AI-approved or
+        Kept in their own book: every open spread, then the closed ones of the chosen period. Shadow = the v2 books
+        (2H / 1H regime), tracked only. Only AI-approved or
         alerted spreads count on Today&apos;s P&amp;L; a spread blocks a new one on the same index only on the day it
         was opened. Details on the Option Spreads page.
       </p>
@@ -272,7 +275,7 @@ function OptionSpreadsSection({ range }: { range: Range }) {
           <table className="w-full text-xs">
             <thead className="bg-muted/50 text-left">
               <tr>
-                {["Date", "Index", "Spread", "Legs", "Expiry", "Credit / width", "Lots", "Review", "Status", "Value now / exit", "R", "₹"].map((h) => (
+                {["Date", "Book", "Index", "Spread", "Legs", "Expiry", "Credit / width", "Lots", "Review", "Status", "Value now / exit", "R", "₹"].map((h) => (
                   <th key={h} className="px-2 py-1.5 font-medium">{h}</th>
                 ))}
               </tr>
@@ -281,6 +284,7 @@ function OptionSpreadsSection({ range }: { range: Range }) {
               {rows.map((s) => (
                 <tr key={s.id} className="border-t">
                   <td className="px-2 py-1">{s.signal_date}</td>
+                  <td className="px-2 py-1">{!s.book || s.book === "live" ? "live" : `shadow ${s.book.replace("v2_", "")}`}</td>
                   <td className="px-2 py-1 font-medium">{s.symbol}</td>
                   <td className="px-2 py-1">{s.strategy.replace(/_/g, " ")}</td>
                   <td className="px-2 py-1 whitespace-nowrap">
@@ -299,7 +303,7 @@ function OptionSpreadsSection({ range }: { range: Range }) {
                 </tr>
               ))}
               {rows.length === 0 && (
-                <tr><td colSpan={12} className="px-2 py-4 text-center text-muted-foreground">No option spreads yet.</td></tr>
+                <tr><td colSpan={13} className="px-2 py-4 text-center text-muted-foreground">No option spreads yet.</td></tr>
               )}
             </tbody>
           </table>
@@ -572,7 +576,7 @@ export default function JournalPage() {
             </p>
           </div>
 
-          <OptionSpreadsSection range={range} />
+          <OptionSpreadsSection range={range} book={book} />
         </>
       ) : null}
     </div>

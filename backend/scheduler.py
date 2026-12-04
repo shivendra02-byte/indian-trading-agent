@@ -22,6 +22,9 @@ Jobs:
 * ``candles:NSE:15minute`` then ``scan:spreads`` — option spreads in intraday mode
   (24 Nov 2026): index 15-minute bars, then the multi-timeframe entry scan, for bars
   ending inside the spread entry window.
+* ``scan:spreads_v2`` — SHADOW multi-timeframe spreads (4 Dec 2026, ``options/spread_v2.py``): after
+  each synced 15-minute bar (2H/1H/15m variant) and, with the 1H-regime variant, each 5-minute bar
+  (15m/5m); open v2 spreads are followed on each NSE 1H close with the live ones.
 * ``postmortem:weekly`` — Saturday from 08:00 (Sunday catches up), once a week:
   the weekly post-mortem over the journal. Runs on weekends and while paused
   (it only reads the journal; its AI review is skipped while paused).
@@ -73,6 +76,19 @@ def _spreads_intraday() -> dict | None:
             return None
         ic = settings()["intraday"]
         return {"first": time.fromisoformat(ic["first_signal"]), "last": time.fromisoformat(ic["last_signal"])}
+    except Exception:
+        return None
+
+
+def _spreads_v2() -> dict | None:
+    """Entry window of the shadow v2 spread scan and whether it needs 5-minute bars, or None."""
+    try:
+        from backend.options.spread_v2 import settings
+        cfg = settings()
+        if not cfg["enabled"]:
+            return None
+        return {"first": time.fromisoformat(cfg["first_signal"]), "last": time.fromisoformat(cfg["last_signal"]),
+                "need_5m": "1h" in cfg["variants"]}
     except Exception:
         return None
 
@@ -174,6 +190,21 @@ def due_jobs(now: datetime, state: dict) -> list[str]:
               and state.get("scans_done", {}).get("spreads") != bar15
               and "candles:NSE:60minute" not in jobs):
             jobs.append("scan:spreads")
+    v2 = state.get("spreads_v2")
+    if v2:   # shadow v2 spreads: 15-minute (and 5-minute) index bars, then the scan
+        bar15 = latest_closed_bar(NSE, "15minute", now)
+        if bar15 and (done.get("candles:NSE:15minute") is None or done["candles:NSE:15minute"] < bar15) \
+                and "candles:NSE:15minute" not in jobs:
+            jobs.append("candles:NSE:15minute")
+        bar5 = latest_closed_bar(NSE, "5minute", now) if v2["need_5m"] else None
+        if bar5 and (done.get("candles:NSE:5minute") is None or done["candles:NSE:5minute"] < bar5) \
+                and "candles:NSE:5minute" not in jobs:
+            jobs.append("candles:NSE:5minute")
+        trigger = bar5 or bar15
+        pending = any(j in jobs for j in ("candles:NSE:15minute", "candles:NSE:5minute", "candles:NSE:60minute"))
+        if (trigger and not pending and v2["first"] <= trigger.time() <= v2["last"]
+                and state.get("scans_done", {}).get("spreads_v2") != trigger):
+            jobs.append("scan:spreads_v2")
     nse_close = latest_closed_bar(NSE, "day", now)
     day_synced = done.get("candles:NSE:day")
     if (nse_close and now.time() >= CASH_SWING_SCAN_AT and day_synced and day_synced >= nse_close
@@ -236,6 +267,7 @@ class MarketDataScheduler:
             "scans_done": self.scans_done,
             "nifty_options": _nifty_options_on(),
             "spreads_intraday": _spreads_intraday(),
+            "spreads_v2": _spreads_v2(),
         }
 
     def tick(self, now: datetime | None = None) -> list[str]:
@@ -289,6 +321,15 @@ class MarketDataScheduler:
                 except Exception as exc:  # never let it stop the scheduler
                     result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
                 self.scans_done["spreads"] = latest_closed_bar(NSE, "15minute", now)
+            elif job == "scan:spreads_v2":
+                from backend.options.spread_v2 import scan as scan_v2
+                try:
+                    result = scan_v2(now=now)
+                except Exception as exc:  # never let it stop the scheduler
+                    result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+                v2 = state.get("spreads_v2") or {}
+                self.scans_done["spreads_v2"] = (latest_closed_bar(NSE, "5minute", now) if v2.get("need_5m")
+                                                 else latest_closed_bar(NSE, "15minute", now))
             elif job == "scan:orb":
                 from backend.signals.orb import run_orb_scan
                 result = run_orb_scan(now=now)
@@ -347,6 +388,12 @@ class MarketDataScheduler:
         except Exception as exc:  # never let it stop the scheduler
             result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
         self.last_results["options:spreads_1h"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
+        try:   # shadow v2 spreads (4 Dec 2026)
+            from backend.options.spread_v2 import follow as follow_v2
+            result = follow_v2(now=now)
+        except Exception as exc:  # never let it stop the scheduler
+            result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+        self.last_results["options:spreads_v2_1h"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
 
     def _my_trades(self, exchange: str, interval: str, now: datetime) -> None:
         """Trailing stops of your own futures trades after each synced bar."""

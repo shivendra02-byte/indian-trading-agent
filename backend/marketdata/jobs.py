@@ -93,6 +93,18 @@ def build_sync_plan(today: date | None = None) -> list[dict]:
                 add(f"{name} 15m", spot_instrument(name), "15minute", NSE, 20)
     except Exception:  # never let it break the main sync plan
         pass
+    try:  # shadow v2 spreads (4 Dec 2026): 15-minute bars, plus 5-minute for the 1H-regime variant
+        from backend.options import spread_v2
+        if spread_v2.enabled():
+            have = {(p["token"], p["interval"]) for p in plan}
+            for name in spread_v2.trend_sources():
+                inst = spot_instrument(name)
+                if inst and (inst["instrument_token"], "15minute") not in have:
+                    add(f"{name} 15m", inst, "15minute", NSE, 20)
+                if inst and spread_v2.needs_5m() and (inst["instrument_token"], "5minute") not in have:
+                    add(f"{name} 5m", inst, "5minute", NSE, 20)
+    except Exception:  # never let it break the main sync plan
+        pass
     try:  # your own trades: keep their contract's bars current (any expiry, any interval they trail on)
         from backend.my_trades import open_contracts
         have = {(p["token"], p["interval"]) for p in plan}

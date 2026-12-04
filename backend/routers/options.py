@@ -130,13 +130,73 @@ class SpreadBacktestRequest(BaseModel):
 
 
 @router.get("/spreads")
-def spreads_status():
+def spreads_status(book: Literal["live", "shadow", "all"] = "live"):
+    """Live spreads (default); ``shadow`` = the v2 shadow book (4 Dec 2026); ``all`` = both, each row
+    tagged with its ``book``."""
+    from backend.options import spread_v2
     from backend.options.spreads import record, settings, spreads
     cfg = settings()
-    return {"enabled": cfg["enabled"], "settings": {k: cfg[k] for k in (
+    out = {"enabled": cfg["enabled"], "book": book, "settings": {k: cfg[k] for k in (
         "short_delta", "min_credit_ratio", "take_profit_pct", "stop_multiple", "max_vix", "max_open", "symbols",
-        "regime_strategy", "mode", "intraday", "debit_below_iv_pct", "debit_below_vix")},
-        "open": spreads("open"), "closed": spreads("closed"), "record": record()}
+        "regime_strategy", "mode", "intraday", "debit_below_iv_pct", "debit_below_vix")}}
+    live_open = [{**r, "book": "live"} for r in spreads("open")] if book != "shadow" else []
+    live_closed = [{**r, "book": "live"} for r in spreads("closed")] if book != "shadow" else []
+    sh_open = spread_v2.spreads("open") if book != "live" else []
+    sh_closed = spread_v2.spreads("closed") if book != "live" else []
+    out.update(open=live_open + sh_open, closed=live_closed + sh_closed, record=record())
+    if book != "live":
+        out["shadow_record"] = spread_v2.record()
+    return out
+
+
+# --- shadow v2 spreads: 2H/1H regime, own book (agreed 4 Dec 2026) -----------------------------------
+
+@router.get("/spreads/v2")
+def spreads_v2_status():
+    """Settings, the alignment of both variants per index (no Kite call), the shadow book and the
+    last scan."""
+    from backend.options import spread_v2
+    cfg = spread_v2.settings()
+    try:
+        align = spread_v2.alignment()
+    except Exception as exc:   # no bars yet etc.: still show the book
+        align = {"enabled": cfg["enabled"], "error": f"{type(exc).__name__}: {exc}"[:200], "variants": {}}
+    return {"enabled": cfg["enabled"],
+            "settings": {k: cfg[k] for k in ("variants", "symbols", "regime", "confirm_bars", "min_dte", "max_dte",
+                                             "short_delta", "wing_pct", "take_profit_pct", "stop_multiple", "debit",
+                                             "debit_below_iv_pct", "debit_below_vix", "max_vix", "max_loss_pct",
+                                             "ai_reviews_per_day", "first_signal", "last_signal")},
+            "ai_reviews_today": spread_v2.evaluations_today(date.today()),
+            "alignment": align, "open": spread_v2.spreads("open"), "closed": spread_v2.spreads("closed"),
+            "record": spread_v2.record(), "last_scan": spread_v2.last_scan()}
+
+
+@router.post("/spreads/v2/run")
+def spreads_v2_run():
+    """Run the shadow v2 scan now (market hours, Kite login)."""
+    from backend.options import spread_v2
+    return spread_v2.scan(manual=True)
+
+
+class V2BacktestRequest(BaseModel):
+    start_date: date
+    end_date: date
+    split_date: date | None = None
+    variants: list[Literal["2h", "1h"]] | None = None
+
+
+@router.post("/spreads/v2/backtest")
+def spreads_v2_backtest(req: V2BacktestRequest):
+    from backend.options import spread_v2
+    if req.end_date <= req.start_date:
+        raise HTTPException(status_code=400, detail="end_date must be after start_date")
+    return spread_v2.start_backtest(req.start_date, req.end_date, req.variants, req.split_date)
+
+
+@router.get("/spreads/v2/backtest")
+def spreads_v2_backtest_status():
+    from backend.options import spread_v2
+    return spread_v2.backtest_status()
 
 
 @router.get("/spreads/alignment")
