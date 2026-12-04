@@ -20,6 +20,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/utils";
+import { BatchBacktestCard } from "@/components/backtest/BatchBacktestCard";
 
 const PERIOD_KEY = "rule-backtests.period";
 
@@ -108,6 +109,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   cash_reversal: "Trend reversal (daily, cash)",
   vcp: "VCP breakout (daily, cash)",
   nifty_options_proxy: "NIFTY option buying (5-min, R on the index)",
+  nr7_proxy: "NR7 breakout (daily NR7, 1H trigger, spot proxy)",
 };
 
 function formatEta(seconds: number | null | undefined): string {
@@ -540,6 +542,8 @@ export default function RuleBacktestsPage() {
       </div>
 
       <HistoryBar p={history} />
+
+      <BatchBacktestCard />
 
       <Card>
         <CardContent className="flex flex-wrap items-end gap-3 pt-6 text-sm">

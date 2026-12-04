@@ -158,8 +158,9 @@ export default function Nr7Page() {
             After the close: F&amp;O stocks whose day had the narrowest range of the last {s?.lookback ?? 7} days, ranked;
             the best {s?.shortlist_size ?? 10} are watched for {s?.watch_sessions ?? 2} sessions. Each 1H bar: a close above
             the NR7 high = long, below the low = short (stock future, stop beyond the other side, target {s?.min_rr ?? 2}R,
-            breakeven then trail, out within {s?.max_hold_trading_days ?? 5} sessions). The trigger is AI-reviewed and
-            alerted like every futures trade.
+            breakeven then trail, out within {s?.max_hold_trading_days ?? 5} sessions). <strong>Shadow</strong> until its
+            backtest (Rule Backtest → NR7, or &quot;Backtest every setup&quot;) shows an edge: tracked in the journal, no AI review,
+            no Telegram.
           </p>
         </div>
         <div className="flex shrink-0 gap-2">

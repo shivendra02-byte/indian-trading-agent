@@ -46,7 +46,7 @@ class QuotaTests(IsolatedStateTestCase, unittest.TestCase):
                          ("13:15", 1))
         self.assertEqual(g.limits.max_ai_evaluations_day, 9)
         self.assertEqual(sorted(g.shadow_strategies),
-                         ["cash_reversal", "cup_handle", "momentum", "nifty_options", "orb", "reversal",
+                         ["cash_reversal", "cup_handle", "momentum", "nifty_options", "nr7", "orb", "reversal",
                           "trend_pullback", "vcp", "wolfe"])
 
     def test_only_top_score_of_a_scan_is_reviewed(self):

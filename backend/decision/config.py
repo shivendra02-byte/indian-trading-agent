@@ -208,7 +208,7 @@ class AiPanelCfg(_Strict):
 
 
 SHADOW_NAMES = ("cup_handle", "wolfe", "orb", "momentum", "cash_swing", "stock_futures",
-                "index_futures", "mcx", "option_spreads", "cash_reversal", "vcp", "reversal")
+                "index_futures", "mcx", "option_spreads", "cash_reversal", "vcp", "reversal", "nr7")
 
 
 class StopAlertsCfg(_Strict):
@@ -397,7 +397,7 @@ class GlobalCfg(_Strict):
     # (agreed 23 Nov 2026). Names: a journal segment, "orb" (setup), "momentum" or "option_spreads".
     shadow_strategies: list[Literal["cup_handle", "wolfe", "orb", "momentum", "cash_swing", "stock_futures",
                                     "index_futures", "mcx", "option_spreads", "nifty_options", "trend_pullback",
-                                    "cash_reversal", "vcp", "reversal"]] = []
+                                    "cash_reversal", "vcp", "reversal", "nr7"]] = []
 
     def is_shadow(self, segment: str, setup: str | None = None) -> bool:
         names = set(self.shadow_strategies)

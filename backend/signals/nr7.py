@@ -1,6 +1,8 @@
 """NR7 breakout book — daily shortlist, 1H trigger, stock futures (asked 4 Dec 2026).
 
-**Live**: journal segment ``stock_futures``, setup ``nr7`` — shares the F&O book limits, the
+**Shadow since 4 Dec 2026** (``nr7`` in ``global.shadow_strategies``: journal-tracked, no AI review,
+no Telegram — not even the watchlist — until the ``nr7_proxy`` backtest shows an edge). Journal
+segment ``stock_futures``, setup ``nr7`` — shares the F&O book limits, the
 futures AI-review share and the Telegram alerts with the hourly futures scan (like ORB).
 All numbers come from ``strategies.nr7`` in config/decision_engine.yaml; switch:
 ``instruments.stock_futures.nr7_enabled``.
@@ -301,7 +303,8 @@ def run_shortlist(now: datetime | None = None, force: bool = False, notify: bool
                  r["atr"], r["range_atr"], int(r["inside_bar"]), r["vol_ratio"], r["trend"], r["score"],
                  json.dumps(r["factors"]), r["rank"]))
     alert = None
-    if chosen and notify and cfg["alert_watchlist"]:
+    shadow = get_config().global_.is_shadow(SEGMENT, SETUP)    # shadow: watchlist not sent either
+    if chosen and notify and cfg["alert_watchlist"] and not shadow:
         alert = send_watchlist(chosen, signal_day, watch_days)
     return _finish_run(run_id, "ok", {
         "signal_date": signal_day.isoformat(), "nr7_found": len(found) + sum(

@@ -1195,7 +1195,7 @@ def _history(name: str) -> dict:
 def backtest(start: date, end: date, variants: list[str] | None = None, split_date: date | None = None,
              symbols: list[str] | None = None, progress: Callable[[str], None] | None = None,
              data: dict | None = None, cfg: dict | None = None, min_credit_ratio_single: float | None = None,
-             repair_prices: bool = True) -> dict:
+             repair_prices: bool = True, full_trades: bool = False) -> dict:
     """Replay both variants bar by bar on stored index bars; price on the signal day's end-of-day
     chain with the v2 construction rules; follow on daily closes (take profit / stop, with the
     overnight-gap model for credit spreads), on that day's 1H closes (invalidation) and regime-bar
@@ -1360,7 +1360,7 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                "skipped": dict(sorted(r["skipped"].items(), key=lambda kv: -kv[1])),
                "trades": [{k: x.get(k) for k in ("symbol", "signal_ts", "strategy", "regime", "dte", "credit", "width",
                                                  "exit_date", "exit_reason", "pnl_r", "pnl_inr", "daily_regime",
-                                                 "iv_rv", "size_mult")} for x in t][-80:]}
+                                                 "iv_rv", "size_mult")} for x in t][(0 if full_trades else -80):]}
         if split_date:
             cut = split_date.isoformat()
             row["by_period"] = {"train": stats([x for x in t if x["signal_date"] < cut]),

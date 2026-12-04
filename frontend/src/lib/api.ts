@@ -235,6 +235,11 @@ export const deleteRuleBacktest = (id: number) => fetchAPI(`/api/rule-backtests/
 export const deleteFinishedRuleBacktests = () => fetchAPI(`/api/rule-backtests`, { method: "DELETE" });
 export const downloadBacktestHistory = () => fetchAPI(`/api/rule-backtests/history`, { method: "POST" });
 export const getHistoryProgress = () => fetchAPI(`/api/rule-backtests/history`);
+export const getBacktestBatches = () => fetchAPI(`/api/rule-backtests/batch`);
+export const getBacktestBatch = (id: number) => fetchAPI(`/api/rule-backtests/batch/${id}`);
+export const startBacktestBatch = (data: { start_date: string; end_date: string; split_date?: string | null; only?: string[] }) =>
+  fetchAPI(`/api/rule-backtests/batch`, { method: "POST", body: JSON.stringify(data) });
+export const backtestBatchFileUrl = (id: number) => `${getApiBase()}/api/rule-backtests/batch/${id}/file`;
 
 // Option data (end-of-day NSE/BSE files, India VIX, IV/Greeks)
 export const getOptionDataStatus = () => fetchAPI(`/api/options/status`);

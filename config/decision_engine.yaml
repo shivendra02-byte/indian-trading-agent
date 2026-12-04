@@ -113,6 +113,7 @@ global:
     - reversal                     # trend reversal (stretch → exhaustion → structure break) on futures/MCX + cash (25 Nov 2026)
     - cash_reversal                # the cash reversal book (replaces Wolfe Wave)
     - vcp                          # Minervini VCP breakouts (cash), shadow until backtested
+    - nr7                          # NR7 breakouts (stock futures), shadow until its backtest shows an edge (4 Dec 2026)
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
     interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
     atr_period: 14
