@@ -1,0 +1,313 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, Play, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+import { getSpreadsV2, getSpreadsV2Backtest, runSpreadsV2, startSpreadsV2Backtest } from "@/lib/api";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { errorMessage } from "@/lib/utils";
+
+// Shapes from backend/options/spread_v2.py and GET /api/options/spreads/v2 (agreed 4 Dec 2026)
+type Tf = { ok: boolean | null; note: string } | null;
+type Ev = { regime: string; confirm: Tf; entry: Tf; signal: Record<string, unknown> | null; reason?: string; source?: string };
+type Row = {
+  id: number;
+  book: string;
+  symbol: string;
+  strategy: string;
+  signal_ts: string;
+  expiry: string;
+  dte: number | null;
+  credit: number | null;
+  width: number | null;
+  lots: number | null;
+  regime: string | null;
+  decision: string;
+  panel_decision: string | null;
+  status: string;
+  last_value: number | null;
+  exit_reason: string | null;
+  pnl_r: number | null;
+  pnl_inr: number | null;
+};
+type S = { trades: number; win_rate?: number; avg_r?: number; profit_factor?: number | null; max_drawdown_r?: number; total_inr?: number };
+type Status = {
+  enabled: boolean;
+  ai_reviews_today: number;
+  settings: { ai_reviews_per_day: number; min_dte: number; max_dte: number };
+  alignment: { variants: Record<string, Record<string, Ev>>; error?: string };
+  open: Row[];
+  closed: Row[];
+  record: Record<string, { all: S; ai_approved?: S; ai_rejected?: S } | S>;
+  last_scan: { at?: string; results?: Record<string, Record<string, string>> };
+};
+type BtVariant = {
+  variant: string;
+  label: string;
+  signal_days: number;
+  all: S;
+  by_symbol: Record<string, S>;
+  by_strategy: Record<string, S>;
+  by_regime: Record<string, S>;
+  by_exit: Record<string, S>;
+  by_period?: { train: S; test: S };
+  skipped: Record<string, number>;
+};
+type Job = {
+  status: string;
+  progress: string | null;
+  error: string | null;
+  result: { variants: BtVariant[]; limitations: string[]; coverage: Record<string, Record<string, string | null>> } | null;
+};
+
+const VARIANT_LABEL: Record<string, string> = { "2h": "2H regime → 1H → 15m", "1h": "1H regime → 15m → 5m" };
+const n = (x: number | null | undefined, d = 2) => (x === null || x === undefined ? "—" : x.toFixed(d));
+
+function review(r: Row): string {
+  if (r.decision === "approved") return "AI approved";
+  if (r.decision === "rejected_panel") return "AI rejected";
+  if (r.panel_decision === "not_sent") return "not reviewed";
+  if (r.panel_decision === "error") return "AI error";
+  return "waiting";
+}
+
+function Mark({ t }: { t: Tf }) {
+  if (!t) return <span className="text-muted-foreground">—</span>;
+  const icon = t.ok === null ? "·" : t.ok ? "✓" : "✗";
+  const tone = t.ok === null ? "text-muted-foreground" : t.ok ? "text-green-600" : "text-red-600";
+  return <span className={tone} title={t.note}>{icon} <span className="text-muted-foreground">{t.note}</span></span>;
+}
+
+function StatRow({ name, s }: { name: string; s?: S }) {
+  const tone = (s?.avg_r ?? 0) > 0 ? "text-green-600" : (s?.avg_r ?? 0) < 0 ? "text-red-600" : "";
+  return (
+    <tr className="border-t">
+      <td className="px-2 py-1">{name}</td>
+      <td className="px-2 py-1 text-right">{s?.trades ?? 0}</td>
+      <td className="px-2 py-1 text-right">{s?.trades ? `${n(s.win_rate, 1)}%` : "—"}</td>
+      <td className={`px-2 py-1 text-right font-medium ${tone}`}>{s?.trades ? n(s.avg_r, 3) : "—"}</td>
+      <td className="px-2 py-1 text-right">{s?.trades ? n(s.profit_factor) : "—"}</td>
+      <td className="px-2 py-1 text-right">{s?.trades ? n(s.max_drawdown_r) : "—"}</td>
+      <td className="px-2 py-1 text-right">{s?.total_inr !== undefined ? `₹${Math.round(s.total_inr).toLocaleString("en-IN")}` : "—"}</td>
+    </tr>
+  );
+}
+
+function StatTable({ rows }: { rows: [string, S | undefined][] }) {
+  return (
+    <table className="w-full text-xs">
+      <thead className="text-muted-foreground">
+        <tr>
+          {["", "Trades", "Win %", "Avg R", "PF", "Max DD R", "Total ₹"].map((h) => (
+            <th key={h} className={`px-2 py-1 font-normal ${h ? "text-right" : "text-left"}`}>{h}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([k, s]) => (
+          <StatRow key={k} name={k} s={s} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function ShadowSpreadsV2() {
+  const [st, setSt] = useState<Status | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
+  const [running, setRunning] = useState(false);
+  const [form, setForm] = useState({ start_date: "2025-06-01", end_date: "2026-12-03", split_date: "2026-06-01" });
+
+  const fetchData = useCallback(() => {
+    getSpreadsV2()
+      .then((d) => setSt(d as Status))
+      .catch((e) => toast.error(errorMessage(e, "Could not load v2 spreads")));
+    getSpreadsV2Backtest()
+      .then((d) => setJob(d as Job))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  useEffect(() => {          // poll while a backtest is going
+    if (job?.status !== "running") return;
+    const t = setTimeout(() => {
+      getSpreadsV2Backtest().then((d) => setJob(d as Job)).catch(() => undefined);
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [job]);
+
+  const scanNow = async () => {
+    setRunning(true);
+    try {
+      const r = (await runSpreadsV2()) as { status: string; reason?: string };
+      if (r.status !== "ok") toast.message(r.reason ?? r.status);
+      fetchData();
+    } catch (e) {
+      toast.error(errorMessage(e, "Scan failed"));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const startBt = async () => {
+    try {
+      const r = (await startSpreadsV2Backtest({ ...form, split_date: form.split_date || null })) as { status: string };
+      if (r.status === "busy") toast.error("A run is already going");
+      getSpreadsV2Backtest().then((d) => setJob(d as Job)).catch(() => undefined);
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not start"));
+    }
+  };
+
+  const rows = st ? [...st.open, ...st.closed] : [];
+  const btRunning = job?.status === "running";
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <CardTitle className="text-base">
+              Shadow spreads v2 <Badge variant="outline" className="ml-1">shadow</Badge>
+            </CardTitle>
+            <CardDescription>
+              NIFTY and SENSEX weeklies, two books side by side: 2H regime → 1H confirmation → 15m entry, and 1H regime
+              (2-bar buffer) → 15m → 5m. Trend → bull put / bear call (debit spread when IV is low), range → iron condor,
+              volatile or unclear → nothing. Expiry {st?.settings.min_dte ?? 2}–{st?.settings.max_dte ?? 13} trading days
+              out. Tracked only: no Telegram, not in the live limits or Today&apos;s P&amp;L. AI reviews today:{" "}
+              {st ? `${st.ai_reviews_today}/${st.settings.ai_reviews_per_day}` : "—"} (own budget).
+            </CardDescription>
+          </div>
+          <div className="flex gap-1">
+            <Button size="sm" variant="outline" onClick={fetchData}><RefreshCw className="h-4 w-4" /></Button>
+            <Button size="sm" disabled={running} onClick={scanNow}>
+              {running ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />} Scan now
+            </Button>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4 text-xs">
+        {!st ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : !st.enabled ? (
+          <p className="text-muted-foreground">Off in config (instruments.option_spreads.v2.enabled).</p>
+        ) : (
+          <>
+            {st.alignment.error && <p className="text-red-600">{st.alignment.error}</p>}
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead className="text-muted-foreground">
+                  <tr>
+                    {["Book", "Index", "Regime", "Confirmation", "Entry", "Now"].map((h) => (
+                      <th key={h} className="px-2 py-1 text-left font-normal">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(st.alignment.variants).flatMap(([v, bySym]) =>
+                    Object.entries(bySym).map(([sym, ev]) => (
+                      <tr key={`${v}-${sym}`} className="border-t align-top">
+                        <td className="px-2 py-1 whitespace-nowrap">{VARIANT_LABEL[v] ?? v}</td>
+                        <td className="px-2 py-1 font-medium">{sym}{ev.source && ev.source !== sym ? ` (${ev.source} bars)` : ""}</td>
+                        <td className="px-2 py-1"><Badge variant="outline">{ev.regime}</Badge></td>
+                        <td className="px-2 py-1"><Mark t={ev.confirm} /></td>
+                        <td className="px-2 py-1"><Mark t={ev.entry} /></td>
+                        <td className="px-2 py-1">{ev.signal ? <span className="text-green-600">signal</span> : ev.reason ?? "—"}</td>
+                      </tr>
+                    )),
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {st.last_scan.at && <p className="text-muted-foreground">Last scan {st.last_scan.at.replace("T", " ")}.</p>}
+
+            <div className="overflow-x-auto rounded-md border">
+              <table className="w-full">
+                <thead className="bg-muted/50 text-left">
+                  <tr>
+                    {["Signal", "Book", "Index", "Spread", "Expiry (days)", "Credit / width", "Lots", "Regime", "AI", "Status", "Value / exit", "R", "₹"].map((h) => (
+                      <th key={h} className="px-2 py-1.5 font-medium">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.id} className="border-t">
+                      <td className="px-2 py-1 whitespace-nowrap">{r.signal_ts.replace("T", " ").slice(0, 16)}</td>
+                      <td className="px-2 py-1">{r.book.replace("v2_", "")}</td>
+                      <td className="px-2 py-1 font-medium">{r.symbol}</td>
+                      <td className="px-2 py-1">{r.strategy.replace(/_/g, " ")}</td>
+                      <td className="px-2 py-1 whitespace-nowrap">{r.expiry} ({r.dte ?? "—"})</td>
+                      <td className="px-2 py-1">{r.credit ?? "—"} / {r.width ?? "—"}</td>
+                      <td className="px-2 py-1">{r.lots ?? "—"}</td>
+                      <td className="px-2 py-1">{r.regime ?? "—"}</td>
+                      <td className="px-2 py-1">{review(r)}</td>
+                      <td className="px-2 py-1">{r.status}{r.exit_reason ? ` (${r.exit_reason.replace(/_/g, " ")})` : ""}</td>
+                      <td className="px-2 py-1">{r.last_value ?? "—"}</td>
+                      <td className={`px-2 py-1 ${r.pnl_r !== null && r.pnl_r < 0 ? "text-red-600" : "text-green-600"}`}>{r.pnl_r ?? "—"}</td>
+                      <td className="px-2 py-1">{r.pnl_inr?.toLocaleString("en-IN") ?? "—"}</td>
+                    </tr>
+                  ))}
+                  {rows.length === 0 && (
+                    <tr><td colSpan={13} className="px-2 py-4 text-center text-muted-foreground">No v2 spreads yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        <div className="space-y-2 border-t pt-3">
+          <p className="font-medium">Backtest: 2H vs 1H regime</p>
+          <div className="flex flex-wrap items-end gap-3">
+            {(["start_date", "end_date", "split_date"] as const).map((k) => (
+              <label key={k} className="space-y-1">
+                <span className="block text-muted-foreground">{k === "split_date" ? "Train/test split" : k.replace("_", " ")}</span>
+                <Input type="date" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className="w-40" />
+              </label>
+            ))}
+            <Button size="sm" disabled={btRunning} onClick={startBt}>
+              {btRunning ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />} Run backtest
+            </Button>
+          </div>
+          {btRunning && <p className="text-muted-foreground">Running… {job?.progress}</p>}
+          {job?.status === "error" && <p className="text-red-600">{job.error}</p>}
+          {job?.result && (
+            <div className="space-y-3">
+              <StatTable rows={job.result.variants.map((v) => [`${VARIANT_LABEL[v.variant] ?? v.label} · ${v.signal_days} signal days`, v.all])} />
+              {job.result.variants.map((v) => (
+                <details key={v.variant} className="rounded border p-2">
+                  <summary className="cursor-pointer">{VARIANT_LABEL[v.variant] ?? v.label}: by index, spread, regime, exit</summary>
+                  <StatTable
+                    rows={[
+                      ...Object.entries(v.by_symbol),
+                      ...Object.entries(v.by_strategy).map(([k, s]) => [k.replace(/_/g, " "), s] as [string, S]),
+                      ...Object.entries(v.by_regime),
+                      ...Object.entries(v.by_exit).map(([k, s]) => [`exit: ${k.replace(/_/g, " ")}`, s] as [string, S]),
+                      ...(v.by_period ? ([["train", v.by_period.train], ["test", v.by_period.test]] as [string, S][]) : []),
+                    ]}
+                  />
+                  {Object.keys(v.skipped).length > 0 && (
+                    <p className="mt-1 text-muted-foreground">
+                      Skipped: {Object.entries(v.skipped).map(([k, c]) => `${k} (${c})`).join(" · ")}
+                    </p>
+                  )}
+                </details>
+              ))}
+              <ul className="list-disc pl-5 text-muted-foreground">
+                {job.result.limitations.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

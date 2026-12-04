@@ -12,6 +12,7 @@ import { errorMessage } from "@/lib/utils";
 import { SpreadResearch } from "@/components/spreads/SpreadResearch";
 import { CreditCompare } from "@/components/spreads/CreditCompare";
 import { TriggerBacktest } from "@/components/spreads/TriggerBacktest";
+import { ShadowSpreadsV2 } from "@/components/spreads/ShadowSpreadsV2";
 
 type Leg = { type: "CE" | "PE"; strike: number; side: "short" | "long"; price: number; delta?: number };
 type Spread = {
@@ -511,6 +512,7 @@ export default function OptionSpreadsPage() {
           )}
         </CardContent>
       </Card>
+      <ShadowSpreadsV2 />
       <TriggerBacktest />
       <CreditCompare />
       <SpreadResearch

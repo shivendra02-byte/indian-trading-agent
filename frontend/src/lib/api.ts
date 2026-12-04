@@ -345,7 +345,18 @@ export const startMomentumBacktest = (data: {
 }) => fetchAPI(`/api/momentum/backtests`, { method: "POST", body: JSON.stringify(data) });
 export const deleteMomentumBacktest = (id: number) => fetchAPI(`/api/momentum/backtests/${id}`, { method: "DELETE" });
 // Index option credit spreads (EOD chains, AI-reviewed, paper)
-export const getOptionSpreads = () => fetchAPI(`/api/options/spreads`);
+export const getOptionSpreads = (book: "live" | "shadow" | "all" = "live") =>
+  fetchAPI(`/api/options/spreads${book === "live" ? "" : `?book=${book}`}`);
+// Shadow v2 spreads: 2H/1H regime → confirmation → entry, own book (agreed 4 Dec 2026)
+export const getSpreadsV2 = () => fetchAPI(`/api/options/spreads/v2`);
+export const runSpreadsV2 = () => fetchAPI(`/api/options/spreads/v2/run`, { method: "POST" });
+export const startSpreadsV2Backtest = (data: {
+  start_date: string;
+  end_date: string;
+  split_date?: string | null;
+  variants?: ("2h" | "1h")[];
+}) => fetchAPI(`/api/options/spreads/v2/backtest`, { method: "POST", body: JSON.stringify(data) });
+export const getSpreadsV2Backtest = () => fetchAPI(`/api/options/spreads/v2/backtest`);
 export const runOptionSpreads = () => fetchAPI(`/api/options/spreads/run`, { method: "POST" });
 export const getSpreadAlignment = () => fetchAPI(`/api/options/spreads/alignment`);
 export const getSpreadScans = (day?: string) =>
