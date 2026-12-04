@@ -74,7 +74,7 @@ function StatCells({ s }: { s: S | undefined }) {
 const HEAD = ["Trades", "Win %", "Avg R", "Avg ₹", "PF", "Max DD R", "Total ₹"];
 
 export function CreditCompare() {
-  const [form, setForm] = useState({ start_date: "2024-06-01", end_date: "2026-11-25", split_date: "2025-12-01", ratios: "10, 12, 15" });
+  const [form, setForm] = useState({ start_date: "2024-06-01", end_date: "2026-11-25", split_date: "2025-12-01", ratios: "12, 13, 14, 15, 18" });
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<Result | null>(null);
 
@@ -111,7 +111,7 @@ export function CreditCompare() {
         </CardTitle>
         <CardDescription>
           The live spread rules re-run on stored option chains at each minimum credit (% of the width), with costs. The live
-          setting is 12%.
+          setting is 15% (4 Dec 2026). Take profit / stop are checked on 1H closes of the index.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

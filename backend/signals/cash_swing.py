@@ -23,7 +23,8 @@ from backend.marketdata.instruments import spot_instrument
 from backend.signals import events
 from backend.signals.regime import current_regime
 from backend.signals.selection import choose_shortlist
-from backend.signals.setups import evaluate, htf_trend, labelled_reasons, min_score, stage
+from backend.signals.setups import (drop_duplicate_levels, evaluate, htf_trend, labelled_reasons, min_score,
+                                    stage)
 from backend.system_state import is_paused
 from tradingagents.utils.market_calendar import IST, holiday_name, is_trading_day, previous_trading_day
 
@@ -56,6 +57,8 @@ def settings() -> dict:
         "selection_mode": extra.get("selection_mode"),
         # 3 Dec 2026: target never further than this many daily ATR (None = no cap)
         "max_target_atr": extra.get("max_target_atr"),
+        # 4 Dec 2026: a setup the regime does not permit (regime fit 0) is never shortlisted
+        "require_permission": bool(extra.get("shortlist_requires_permission", False)),
     }
 
 
@@ -296,7 +299,9 @@ def run_scan(now: datetime | None = None, force: bool = False,
                               is_stock=True, benchmark=nifty_bars, max_stop_pct=cfg["max_stop_pct"],
                               confirmations=confirmations, min_primary_bars=cfg["min_bars"],
                               stock_regime=current_regime(bars)["regime"],
-                              selection_mode=cfg["selection_mode"], max_target_atr=cfg["max_target_atr"])
+                              selection_mode=cfg["selection_mode"], max_target_atr=cfg["max_target_atr"],
+                              require_permission=cfg["require_permission"])
+        drop_duplicate_levels(candidates)   # 4 Dec 2026: one card per trade (pullback = breakout levels)
         for c in candidates:
             c["stages"] = [eligibility, *c.get("stages", [])]
         trackable = [c for c in candidates if c.get("trackable")]

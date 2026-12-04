@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/utils";
 import { SpreadResearch } from "@/components/spreads/SpreadResearch";
 import { CreditCompare } from "@/components/spreads/CreditCompare";
+import { WidthCompare } from "@/components/spreads/WidthCompare";
 import { TriggerBacktest } from "@/components/spreads/TriggerBacktest";
 import { ShadowSpreadsV2 } from "@/components/spreads/ShadowSpreadsV2";
 
@@ -515,8 +516,9 @@ export default function OptionSpreadsPage() {
       <ShadowSpreadsV2 />
       <TriggerBacktest />
       <CreditCompare />
+      <WidthCompare />
       <SpreadResearch
-        defaults={{ start_date: form.start_date, end_date: form.end_date, split_date: form.split_date || "2025-12-01", minSingle: minSingle || "10" }}
+        defaults={{ start_date: form.start_date, end_date: form.end_date, split_date: form.split_date || "2025-12-01", minSingle: minSingle || "15" }}
       />
     </div>
   );

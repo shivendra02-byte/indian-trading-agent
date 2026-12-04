@@ -390,6 +390,14 @@ export const compareSpreadCredit = (data: {
   split_date?: string | null;
 }) => fetchAPI(`/api/options/spreads/compare-credit`, { method: "POST", body: JSON.stringify(data) });
 
+// Condor / spread wing width comparison (4 Dec 2026)
+export const compareSpreadWidths = (data: {
+  start_date: string;
+  end_date: string;
+  split_date?: string | null;
+  widths?: Record<string, number[]>;
+}) => fetchAPI(`/api/options/spreads/compare-widths`, { method: "POST", body: JSON.stringify(data) });
+
 // Option-spread research: experiments A/B/C (asked 24 Nov 2026)
 export const startSpreadResearch = (data: {
   start_date: string;

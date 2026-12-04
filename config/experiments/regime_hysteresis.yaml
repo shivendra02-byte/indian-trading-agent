@@ -408,9 +408,17 @@ instruments:
     min_oi: 0                      # open interest of the short leg (contracts)
     min_credit_ratio: 0.15         # credit at least 15% of the width
     take_profit_pct: 50            # buy back at 50% of the credit
-    stop_multiple: 2.0             # stop when the spread costs 2x the credit (1R = one credit)
+    stop_multiple: 1.5             # 4 Dec 2026 (research run #6: better in train and test than 2x): stop when the spread costs 1.5x the credit (1R = half a credit)
     max_vix: 25.0                  # no new spread above this India VIX
-    min_credit_ratio_single: 0.12  # agreed 26 Nov 2026: bull put / bear call need >= 12% of the width (condor keeps 15%); null = min_credit_ratio
+    min_credit_ratio_single: 0.15  # 4 Dec 2026: back to 15% (12% added 46 trades, PF 0.87, −₹14,232 after costs); null = min_credit_ratio
+    blocked_strategies:            # 4 Dec 2026: NIFTY bear call in STRONG_DOWN lost in train and test (research #6: −0.45R n16, −0.25R n13)
+      - {strategy: bear_call, regimes: [STRONG_DOWN], symbols: [NIFTY]}
+    moderate_up_credit_only: false # 4 Dec 2026, built OFF: MODERATE_UP never buys a bull call (4 wins in 26, −22R); no bull put ≥ min credit = no spread
+    high_vol_rules:                # 4 Dec 2026, built OFF: HIGH_VOL split instead of standing aside (switch on only after the corrected backtest)
+      enabled: false
+      trend: {size_mult: 0.5, short_delta: [0.10, 0.15]}      # HIGH_VOL with a trend: credit spread that way, half size, further-out short leg
+      cooling: {max_vix: 13.0, atr_falling_bars: 3, atr_period: 14, range_bars: 30, size_mult: 0.5, short_delta: [0.10, 0.15]}   # ATR falling + back in range + VIX ≤ 13: wide iron condor
+      vix_rise_days: 5             # India VIX above its close 5 sessions ago (or RBI/Budget before expiry) = expanding: no trade
     mode: intraday                 # agreed 24 Nov 2026 (replaces the evening run): daily regime → 4H confirms → 1H setup → 15m trigger, live chain; exits on 1H closes. eod = the old evening rules
     intraday:                      # backend/options/spread_mtf.py
       first_signal: "09:30"        # 15-minute bar ends from which a trigger counts

@@ -87,6 +87,83 @@ def by_iv(strategy: str, iv_pct: float | None, vix: float | None, cfg: dict) -> 
     return by_vix(strategy, vix, cfg)
 
 
+def blocked_strategy(symbol: str, regime: str | None, strategy: str | None, cfg: dict) -> str | None:
+    """Why ``strategy`` may not be opened on ``symbol`` in ``regime`` (``blocked_strategies``), or None."""
+    for b in cfg.get("blocked_strategies") or []:
+        if (strategy == b.get("strategy") and regime in (b.get("regimes") or [])
+                and (not b.get("symbols") or symbol in b["symbols"])):
+            return f"{NAMES.get(strategy, strategy)} not traded on {symbol} in {regime}"
+    return None
+
+
+def moderate_up_rule(regime: str | None, strategy: str | None, cfg: dict) -> str | None:
+    """``moderate_up_credit_only`` (built off): a MODERATE_UP bull call becomes no trade."""
+    if cfg.get("moderate_up_credit_only") and regime == "MODERATE_UP" and strategy == "bull_call":
+        return None
+    return strategy
+
+
+HIGH_VOL_DEFAULTS = {
+    "enabled": False,
+    "trend": {"size_mult": 0.5, "short_delta": [0.10, 0.15]},
+    "cooling": {"max_vix": 13.0, "atr_falling_bars": 3, "atr_period": 14, "range_bars": 30,
+                "size_mult": 0.5, "short_delta": [0.10, 0.15]},
+    "vix_rise_days": 5,          # VIX above its close this many sessions ago = volatility expanding
+}
+
+
+def high_vol_cfg(cfg: dict) -> dict:
+    hv = {**HIGH_VOL_DEFAULTS, **(cfg.get("high_vol_rules") or {})}
+    hv["trend"] = {**HIGH_VOL_DEFAULTS["trend"], **(hv.get("trend") or {})}
+    hv["cooling"] = {**HIGH_VOL_DEFAULTS["cooling"], **(hv.get("cooling") or {})}
+    return hv
+
+
+def high_vol_state(trend: str | None, bars: list[dict], vix: float | None, vix_before: float | None,
+                   event: str | None, cfg: dict) -> tuple[str, str]:
+    """HIGH_VOL split (4 Dec 2026, built off): ``expanding`` (an RBI/Budget/NFP-type event before
+    expiry, or India VIX above its value ``vix_rise_days`` sessions ago) → no trade; ``trend_up`` /
+    ``trend_down`` (the regime's own trend, ``current_regime(high_vol_trend=True)``) → a credit spread
+    in that direction; ``cooling`` (ATR of ``bars`` falling for ``atr_falling_bars`` bars and the last
+    close back inside the previous ``range_bars`` range, VIX ≤ ``cooling.max_vix``) → a wide iron
+    condor; else ``none``. ``bars``: 1H bars live, daily bars in the end-of-day backtest."""
+    from backend.signals.indicators import atr
+    hv = high_vol_cfg(cfg)
+    if event:
+        return "expanding", event
+    if vix is not None and vix_before is not None and vix > vix_before:
+        return "expanding", f"India VIX rising ({vix_before:.1f} → {vix:.1f})"
+    if trend in ("up", "down"):
+        return f"trend_{trend}", f"HIGH_VOL with a {trend} trend"
+    c = hv["cooling"]
+    k, n = int(c["atr_falling_bars"]), int(c["range_bars"])
+    if len(bars) < max(n + 1, c["atr_period"] + k + 1):
+        return "none", "not enough bars for the cooling check"
+    a = [x for x in atr(bars, int(c["atr_period"]))[-(k + 1):] if x is not None]
+    falling = len(a) == k + 1 and all(a[i + 1] < a[i] for i in range(k))
+    prior = bars[-n - 1:-1]
+    inside = min(b["low"] for b in prior) < bars[-1]["close"] < max(b["high"] for b in prior)
+    if not falling:
+        return "none", f"ATR not falling for {k} bars"
+    if not inside:
+        return "none", "price outside the recent range"
+    if vix is None or vix > c["max_vix"]:
+        return "none", f"India VIX {vix if vix is not None else 'unknown'} above {c['max_vix']:g} for a condor"
+    return "cooling", f"ATR falling {k} bars, back inside the {n}-bar range, VIX {vix:.1f}"
+
+
+HIGH_VOL_EFFECTIVE = {"trend_up": "STRONG_UP", "trend_down": "STRONG_DOWN", "cooling": "SIDEWAYS"}
+
+
+def high_vol_sizing(state: str, cfg: dict) -> dict:
+    """Settings overrides for a HIGH_VOL trade: smaller size, further-out short legs."""
+    hv = high_vol_cfg(cfg)
+    part = hv["cooling"] if state == "cooling" else hv["trend"]
+    m = float(part["size_mult"])
+    return {"risk_per_trade_pct": cfg["risk_per_trade_pct"] * m, "max_loss_pct": cfg["max_loss_pct"] * m,
+            "short_delta": list(part["short_delta"])}
+
+
 def is_debit(strategy: str) -> bool:
     return strategy in DEBIT
 
@@ -125,6 +202,15 @@ def settings() -> dict:
         # RBI/Budget before expiry (25 Nov 2026): None = no spread; a number = open it at that share of the
         # normal risk (0.5 = half size) with the event named in the AI prompt and the alert. Live intraday only.
         "event_size_mult": None,
+        # 4 Dec 2026: strategies dropped per index and regime, e.g. NIFTY bear call in STRONG_DOWN
+        # (research run #6: −0.45R train, −0.25R test). [{strategy, regimes, symbols?}]
+        "blocked_strategies": [],
+        # 4 Dec 2026 (built OFF, switch on after the corrected backtest): HIGH_VOL split into
+        # trending / cooling / expanding instead of standing aside — see high_vol_state().
+        "high_vol_rules": {"enabled": False},
+        # 4 Dec 2026 (built OFF): MODERATE_UP never switches to a bull call (debit); a bull put that
+        # misses the minimum credit means no spread (bull calls in MODERATE_UP: 4 wins in 26, −22R).
+        "moderate_up_credit_only": False,
         "risk_per_trade_pct": cfg.global_.risk.risk_per_trade_pct, "capital": cfg.global_.capital,
     }
     try:
@@ -296,12 +382,58 @@ def _regime_on(symbol: str, day: str, cfg: dict, cache: dict) -> str:
     from backend.marketdata.instruments import spot_instrument
     from backend.signals.regime import current_regime
 
-    src = cfg["regime_source"].get(symbol, symbol)
+    src = regime_source(symbol, cfg, cache)
     if src not in cache:
         inst = spot_instrument(src)
         cache[src] = get_candles(inst["instrument_token"], "day", limit=5000) if inst else []
     bars = [b for b in cache[src] if b["ts"][:10] <= day]
     return current_regime(bars[-300:])["regime"] if bars else "UNSTABLE"
+
+
+def regime_source(symbol: str, cfg: dict, cache: dict) -> str:
+    """The index whose daily bars give ``symbol`` its regime: its own once enough daily bars are stored
+    (4 Dec 2026: SENSEX daily bars are now synced), else ``regime_source`` (SENSEX → NIFTY)."""
+    from backend.marketdata.candles import get_candles
+    from backend.marketdata.instruments import spot_instrument
+    from backend.signals.regime import _cfg as regime_cfg
+    fallback = cfg["regime_source"].get(symbol, symbol)
+    if fallback == symbol:
+        return symbol
+    key = f"_own:{symbol}"
+    if key not in cache:
+        inst = spot_instrument(symbol)
+        own = get_candles(inst["instrument_token"], "day", limit=5000) if inst else []
+        cache[key] = len(own) >= regime_cfg().min_daily_bars
+        if cache[key]:
+            cache[symbol] = own
+    return symbol if cache[key] else fallback
+
+
+def _regime_info_on(symbol: str, day: str, cfg: dict, cache: dict) -> dict:
+    """Like ``_regime_on`` but the full ``current_regime(high_vol_trend=True)`` answer (``trend``)."""
+    from backend.signals.regime import current_regime
+    _regime_on(symbol, day, cfg, cache)                    # fills the cache
+    src = regime_source(symbol, cfg, cache)
+    bars = [b for b in cache.get(src, []) if b["ts"][:10] <= day]
+    return current_regime(bars[-300:], high_vol_trend=True) if bars else {"regime": "UNSTABLE"}
+
+
+def _vix_sessions_before(day: date, n: int) -> float | None:
+    from backend.options import store
+    from tradingagents.utils.market_calendar import previous_trading_day
+    d = day
+    for _ in range(max(1, n)):
+        d = previous_trading_day(d)
+    return store.vix_on(d.isoformat())
+
+
+def high_vol_plan(symbol: str, day: date, cfg: dict, cache: dict, bars: list[dict],
+                  vix: float | None) -> tuple[str | None, str | None, str]:
+    """(state, effective regime, note) for a HIGH_VOL day when ``high_vol_rules`` is on."""
+    hv = high_vol_cfg(cfg)
+    trend = _regime_info_on(symbol, day.isoformat(), cfg, cache).get("trend")
+    state, note = high_vol_state(trend, bars, vix, _vix_sessions_before(day, int(hv["vix_rise_days"])), None, cfg)
+    return state, HIGH_VOL_EFFECTIVE.get(state), note
 
 
 def _blocked(day: date, expiry: str) -> str | None:
@@ -336,7 +468,12 @@ def candidate(symbol: str, day: date, cfg: dict, chain_for: Callable[[str, str],
 
 
 def _finish(base: dict, chain: list[dict], strategy: str, rule: dict, cfg: dict, expiry: str) -> dict:
-    """Build the legs from one expiry's chain and size the position."""
+    """Build the legs from one expiry's chain and size the position. Backtests (``lot_size_from_chain``)
+    take the lot size in force that day from the stored chain (4 Dec 2026; it changed over the years)."""
+    if cfg.get("lot_size_from_chain"):
+        lots_seen = [int(r["lot_size"]) for r in chain if r.get("lot_size")]
+        if lots_seen:
+            rule = {**rule, "lot_size": max(set(lots_seen), key=lots_seen.count)}
     built, why = build(chain, strategy, rule, cfg)
     if not built:
         return {**base, "ok": False, "reason": why, "expiry": expiry, "strategy": strategy}
@@ -365,11 +502,19 @@ def _stats(rows: list[dict]) -> dict:
         dd = max(dd, peak - eq)
     mean = sum(rs) / len(rs)
     sd = math.sqrt(sum((x - mean) ** 2 for x in rs) / (len(rs) - 1)) if len(rs) > 1 else 0
-    return {"trades": len(rs), "win_rate": round(100 * len(wins) / len(rs), 1), "avg_r": round(mean, 3),
-            "total_r": round(sum(rs), 2), "max_drawdown_r": round(dd, 2),
-            "profit_factor": round(sum(wins) / -sum(losses), 2) if losses and sum(losses) < 0 else None,
-            "sharpe_trade": round(mean / sd, 3) if sd else None,
-            "total_inr_per_lot": round(sum(r["pnl_points"] * r["lot_size"] for r in rows), 0)}
+    risk = [r["pnl_r_risk"] for r in rows if r.get("pnl_r_risk") is not None]
+    out = {"trades": len(rs), "win_rate": round(100 * len(wins) / len(rs), 1), "avg_r": round(mean, 3),
+           "total_r": round(sum(rs), 2), "max_drawdown_r": round(dd, 2),
+           "profit_factor": round(sum(wins) / -sum(losses), 2) if losses and sum(losses) < 0 else None,
+           "sharpe_trade": round(mean / sd, 3) if sd else None,
+           "total_inr_per_lot": round(sum(r["pnl_points"] * r["lot_size"] for r in rows), 0),
+           "total_inr": round(sum(r.get("pnl_inr") or 0 for r in rows), 0)}
+    if risk:   # 4 Dec 2026: R on the real worst case (credit spreads: width − credit; debit: the debit)
+        out["avg_r_on_risk"] = round(sum(risk) / len(risk), 3)
+    costs = [r["cost_points"] for r in rows if r.get("cost_points") is not None]
+    if costs:
+        out["avg_cost_points"] = round(sum(costs) / len(costs), 2)
+    return out
 
 
 def _skip_key(reason: str, strategy: str | None) -> str:
@@ -378,19 +523,63 @@ def _skip_key(reason: str, strategy: str | None) -> str:
     return f"{strategy.replace('_', ' ')}: {key}" if strategy else key
 
 
+def risk_points(sp: dict) -> float:
+    """The real worst case per unit: credit spreads lose at most width − credit, debit spreads the debit."""
+    return sp["credit"] if is_debit(sp.get("strategy", "")) else sp["width"] - sp["credit"]
+
+
+def stale_quote(sp: dict, chain: list[dict]) -> str | None:
+    """A short leg with no trade that day (volume 0) or no price: its close is a stale quote, so the
+    spread value can't be trusted (4 Dec 2026: a SENSEX condor 'took profit' at a value of 0)."""
+    by_key = {(r["strike"], r["opt_type"]): r for r in chain}
+    for leg in sp["legs"]:
+        row = by_key.get((leg["strike"], leg["type"]))
+        if row is None or not _price(row):
+            return f"no price on {leg['strike']:g} {leg['type']}"
+        if leg["side"] == "short" and row.get("volume") is not None and not row["volume"]:
+            return f"no trades on {leg['strike']:g} {leg['type']}"
+    return None
+
+
+def _close(sp: dict, day: str, val: float, reason: str, chain_prices: dict, cfg: dict, costs: bool,
+           stop_check: str) -> dict:
+    from backend.options.spread_research import cost_points, settings as research_settings
+    gross = pnl(sp, val, cfg)["pnl_points"]
+    cost = cost_points(sp, chain_prices or None, research_settings()["costs"]) if costs else 0.0
+    net = round(gross - cost, 2)
+    one_r = one_r_points(sp, cfg)
+    risk = risk_points(sp)
+    return {**sp, "exit_date": day, "exit_value": round(val, 2), "exit_reason": reason, "stop_check": stop_check,
+            "pnl_points_gross": gross, "cost_points": round(cost, 2), "pnl_points": net,
+            "pnl_r": round(net / one_r, 3) if one_r else 0.0,
+            "pnl_r_risk": round(net / risk, 3) if risk > 0 else None,
+            "pnl_inr": round(net * sp["lot_size"] * sp["lots"], 2)}
+
+
 def backtest(start: date, end: date, symbols: list[str] | None = None, split_date: date | None = None,
              cfg: dict | None = None, strategies: list[str] | None = None,
              condor_in_unstable: bool = False, min_credit_ratio_single: float | None = None,
-             debit_below_vix: float | None = None) -> dict:
+             debit_below_vix: float | None = None, costs: bool = True, hourly_stops: bool = True,
+             wings: dict | None = None, progress=None) -> dict:
     """Replay the rules over stored EOD chains.
 
-    Default: the live rules (``regime_strategy``), one spread per index at a time. With
+    Default: the live rules (``regime_strategy`` with ``blocked_strategies``, the VIX switch and, when
+    switched on, ``high_vol_rules`` / ``moderate_up_credit_only``), one spread per index at a time and
+    at most ``max_open`` across indices (4 Dec 2026: the live portfolio limit is enforced). With
     ``strategies`` (asked 24 Nov 2026) every listed strategy the day's regime allows
     (``REGIME_CHOICES``) is tried and each keeps its own book — one open spread per index and
-    strategy — so credit and debit spreads can be compared side by side. ``condor_in_unstable``
-    also trades iron condors in an UNSTABLE regime; ``min_credit_ratio_single`` sets the minimum
-    credit for bull put / bear call spreads."""
+    strategy — so credit and debit spreads can be compared side by side (their totals are separate
+    books, not one portfolio). ``condor_in_unstable`` also trades iron condors in an UNSTABLE regime;
+    ``min_credit_ratio_single`` sets the minimum credit for bull put / bear call spreads.
+
+    4 Dec 2026 fixes: ``costs`` (the research cost model per leg and side) are taken off every trade;
+    ``hourly_stops`` checks take profit / stop on each 1H open and close of the index with the spread
+    re-priced by Black-76 (``hourly_marks``), so a stop is no longer first seen at the day's close;
+    a close with a stale short-leg quote (no trades, no price) is not used for an exit; lot sizes come
+    from the stored chain (the lot size in force that day); ``wings`` = {symbol: points} overrides the
+    wing (condor width comparison); every trade also carries R on its real worst case (``pnl_r_risk``)."""
     from backend.options import store
+    from backend.options.hourly_marks import HourlyIndex, first_hit
     from tradingagents.utils.market_calendar import is_trading_day
 
     cfg = dict(cfg or settings())
@@ -398,85 +587,140 @@ def backtest(start: date, end: date, symbols: list[str] | None = None, split_dat
         cfg["min_credit_ratio_single"] = min_credit_ratio_single
     if debit_below_vix is not None:                      # 0 = never switch to debit spreads
         cfg["debit_below_vix"] = debit_below_vix or None
+    if wings:
+        cfg["symbols"] = {k: {**v, "wing": wings.get(k, v["wing"])} for k, v in cfg["symbols"].items()}
+    cfg["lot_size_from_chain"] = True
+    r = get_config().global_.option_data.risk_free_rate
     symbols = symbols or list(cfg["symbols"])
     compare = bool(strategies)
     chosen = [s for s in (strategies or []) if s in STRATEGIES]
+    hv_on = (not compare) and high_vol_cfg(cfg)["enabled"]
+    hourly = HourlyIndex()
+    say = progress or (lambda *_: None)
 
-    def allowed(regime: str) -> list[str]:
-        if not compare:
-            one = base_strategy(regime, cfg)
-            if one is None and condor_in_unstable and regime == "UNSTABLE":
-                one = "iron_condor"
-            return [one] if one else []           # the VIX switch is applied per day below
-        if regime == "UNSTABLE" and not condor_in_unstable:
-            return []
-        return [s for s in REGIME_CHOICES.get(regime, ()) if s in chosen]
+    def allowed(symbol: str, regime: str, day: date, vix: float | None) -> tuple[list[str], dict, str | None]:
+        """(strategies, settings overrides, HIGH_VOL state) for one index on one day."""
+        if compare:
+            if regime == "UNSTABLE" and not condor_in_unstable:
+                return [], {}, None
+            return [s for s in REGIME_CHOICES.get(regime, ()) if s in chosen], {}, None
+        eff, extra, state = regime, {}, None
+        if regime == "HIGH_VOL" and hv_on:
+            src = regime_source(symbol, cfg, cache)
+            daily = [b for b in cache.get(src, []) if b["ts"][:10] <= day.isoformat()][-300:]
+            state, eff_r, _ = high_vol_plan(symbol, day, cfg, cache, daily, vix)
+            if not eff_r:
+                return [], {}, state
+            eff, extra = eff_r, high_vol_sizing(state, cfg)
+        one = base_strategy(eff, cfg)
+        if one is None and condor_in_unstable and regime == "UNSTABLE":
+            one = "iron_condor"
+        if not one:
+            return [], extra, state
+        one = moderate_up_rule(regime, by_vix(one, vix, cfg), cfg)
+        if not one or blocked_strategy(symbol, regime, one, cfg):
+            return [], extra, state
+        return [one], extra, state
 
     cache: dict = {}
     trades, skipped = [], {}
-    funnel = {s: {"trading_days": 0, "no_option_file": 0, "entry_days": 0, "opened": 0, "book_busy": 0}
-              for s in symbols}
-    for symbol in symbols:
-        books: dict[str, dict | None] = {}
-        f = funnel[symbol]
-        d = start
-        while d <= end:
-            iso = d.isoformat()
-            if not is_trading_day(d):
-                d += timedelta(days=1)
-                continue
+    funnel = {s: {"trading_days": 0, "no_option_file": 0, "entry_days": 0, "opened": 0, "book_busy": 0,
+                  "portfolio_full": 0, "stale_quote_days": 0, "hourly_checked_days": 0} for s in symbols}
+    books: dict[str, dict[str, dict | None]] = {s: {} for s in symbols}
+    last_chain: dict[tuple[str, str], list[dict]] = {}   # (symbol, strategy) → previous day's chain
+    d = start
+    while d <= end:
+        iso = d.isoformat()
+        if not is_trading_day(d):
+            d += timedelta(days=1)
+            continue
+        if d.day == 1:
+            say(f"{iso[:7]}")
+        for symbol in symbols:
+            f = funnel[symbol]
             f["trading_days"] += 1
             exps = store.expiries(symbol, iso)
             if not exps:
                 f["no_option_file"] += 1
-                d += timedelta(days=1)
                 continue
-            for strat, sp in list(books.items()):
+            for strat, sp in list(books[symbol].items()):
                 if not sp:
                     continue
-                val = value(sp["legs"], _prices(store.chain(symbol, iso, sp["expiry"])), is_debit(strat))
-                reason = exit_check(sp, val, iso, sp["exit_by"], cfg)
-                if reason:
-                    trades.append({**sp, "exit_date": iso, "exit_value": round(val, 2), "exit_reason": reason,
-                                   **pnl(sp, val, cfg)})
-                    books[strat] = None
+                chain = store.chain(symbol, iso, sp["expiry"])
+                prices = _prices(chain)
+                prev = last_chain.get((symbol, strat))
+                closed = None
+                if hourly_stops and prev and iso > sp["signal_date"]:
+                    hit = first_hit(sp, iso, prev, hourly, r,
+                                    lambda v, sp=sp: exit_check(sp, v, iso, "9999-12-31", cfg) is not None,
+                                    debit=is_debit(strat))
+                    if hit:
+                        f["hourly_checked_days"] += 1
+                        reason = exit_check(sp, hit[1], iso, "9999-12-31", cfg)
+                        closed = _close(sp, iso, hit[1], reason, prices, cfg, costs, f"1h {hit[0][11:]}")
+                    elif hourly.bars(symbol, iso)[0]:
+                        f["hourly_checked_days"] += 1
+                if not closed:
+                    stale = stale_quote(sp, chain)
+                    if stale and iso < sp["exit_by"]:
+                        f["stale_quote_days"] += 1
+                    else:
+                        val = value(sp["legs"], prices, is_debit(strat))
+                        reason = exit_check(sp, val, iso, sp["exit_by"], cfg)
+                        if reason:
+                            closed = _close(sp, iso, val, reason, prices, cfg, costs, "close")
+                if closed:
+                    trades.append(closed)
+                    books[symbol][strat] = None
+                else:
+                    last_chain[(symbol, strat)] = chain
             if not pick_expiry(d, exps, cfg["symbols"][symbol]):
-                d += timedelta(days=1)
                 continue
             f["entry_days"] += 1
             regime = _regime_on(symbol, iso, cfg, cache)
-            options = allowed(regime)
-            if not options:
-                key = _skip_key(f"no spread in a {regime} regime", None)
-                skipped[key] = skipped.get(key, 0) + 1
             vix = store.vix_on(iso)
-            if not compare:
-                options = [by_vix(o, vix, cfg) for o in options]
+            options, extra, state = allowed(symbol, regime, d, vix)
+            if not options:
+                key = _skip_key(f"HIGH_VOL {state}" if state else f"no spread in a {regime} regime", None)
+                skipped[key] = skipped.get(key, 0) + 1
             for strat in options:
-                if books.get(strat):
+                if books[symbol].get(strat) or (not compare and any(books[symbol].values())):
                     f["book_busy"] += 1
                     continue
-                c = candidate(symbol, d, cfg, lambda day, e: store.chain(symbol, day, e), lambda day: exps,
-                              regime, vix, strategy=strat)
+                if not compare and sum(1 for s in symbols for x in books[s].values() if x) >= cfg["max_open"]:
+                    f["portfolio_full"] += 1
+                    continue
+                c = candidate(symbol, d, {**cfg, **extra}, lambda day, e: store.chain(symbol, day, e),
+                              lambda day: exps, regime, vix, strategy=strat)
                 if c["ok"]:
-                    books[strat] = {k: c[k] for k in ("symbol", "signal_date", "expiry", "strategy", "legs", "credit",
-                                                       "width", "lot_size", "lots", "regime", "vix", "exit_by")}
+                    books[symbol][strat] = {k: c[k] for k in ("symbol", "signal_date", "expiry", "strategy", "legs",
+                                                              "credit", "width", "lot_size", "lots", "regime", "vix",
+                                                              "exit_by")}
+                    if state:
+                        books[symbol][strat]["high_vol_state"] = state
+                    last_chain[(symbol, strat)] = store.chain(symbol, iso, c["expiry"])
                     f["opened"] += 1
                 else:
                     key = _skip_key(c["reason"], strat)
                     skipped[key] = skipped.get(key, 0) + 1
-            d += timedelta(days=1)
-        open_left = sum(1 for sp in books.values() if sp)
+        d += timedelta(days=1)
+    for symbol in symbols:
+        open_left = sum(1 for sp in books[symbol].values() if sp)
         if open_left:
             skipped["still open at the end"] = skipped.get("still open at the end", 0) + open_left
     shown = [s for s in STRATEGIES if s in chosen] if compare else \
-        list(CREDIT) + (list(DEBIT) if cfg.get("debit_below_vix") else [])
+        list(CREDIT) + (list(DEBIT) if cfg.get("debit_below_vix") or cfg.get("debit_below_iv_pct") else [])
     out = {"status": "ok", "trades": trades, "skipped": dict(sorted(skipped.items(), key=lambda kv: -kv[1])),
            "funnel": funnel,
+           "hourly_coverage": {s: hourly.coverage(s) for s in symbols} if hourly_stops else None,
            "options": {"strategies": chosen or None, "condor_in_unstable": condor_in_unstable,
                        "min_credit_ratio_single": cfg.get("min_credit_ratio_single"),
                        "debit_below_vix": cfg.get("debit_below_vix"),
-                       "min_credit_ratio": cfg["min_credit_ratio"]},
+                       "min_credit_ratio": cfg["min_credit_ratio"], "stop_multiple": cfg["stop_multiple"],
+                       "costs": costs, "hourly_stops": hourly_stops,
+                       "wings": {s: cfg["symbols"][s]["wing"] for s in symbols},
+                       "high_vol_rules": hv_on, "moderate_up_credit_only": bool(cfg.get("moderate_up_credit_only")),
+                       "blocked_strategies": cfg.get("blocked_strategies") or []},
            "all": _stats(trades),
            "by_symbol": {s: _stats([t for t in trades if t["symbol"] == s]) for s in symbols},
            "by_strategy": {s: _stats([t for t in trades if t["strategy"] == s]) for s in shown},
@@ -484,12 +728,20 @@ def backtest(start: date, end: date, symbols: list[str] | None = None, split_dat
                          for r in sorted({t["regime"] for t in trades})},
            "by_exit": {k: _stats([t for t in trades if t["exit_reason"] == k])
                        for k in ("take_profit", "stop", "expiry_exit")},
+           "by_stop_check": {k: _stats([t for t in trades if (t.get("stop_check") or "")[:2] == k[:2]])
+                             for k in ("1h", "close")},
            "by_year": {y: _stats([t for t in trades if t["signal_date"][:4] == y])
                        for y in sorted({t["signal_date"][:4] for t in trades})},
-           "limitations": ["Exits are checked on daily closes only: a stop can be passed during the day.",
-                           "Fills at the day's closing prices; no bid-ask spread, costs or slippage.",
-                           "SENSEX uses the NIFTY regime.",
-                           "Only days with stored option files are replayed."]}
+           "limitations": [
+               ("Take profit / stop checked on each 1H open and close of the index with the spread re-priced "
+                "(Black-76, the previous day's leg IVs); intraday IV spikes are not modelled. Days without "
+                "1H index bars are checked on the daily close.") if hourly_stops else
+               "Exits are checked on daily closes only: a stop can be passed during the day.",
+               ("Costs: the research cost model (slippage per leg, brokerage, STT, exchange, GST, stamp)."
+                if costs else "No costs or slippage."),
+               "Entries at the day's closing prices; a stale short-leg quote (no trades) is never used for an exit.",
+               "SENSEX: regime from NIFTY unless SENSEX daily bars are stored; 1H moves follow NIFTY.",
+               "Only days with stored option files are replayed."]}
     if compare:
         out["limitations"].append("Comparing strategies: each strategy keeps its own book, so on one index a "
                                   "bull put and a bull call can be open together; add them up only as separate books.")
@@ -1031,7 +1283,14 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
             bars[src] = trend_bars(src, now)
         regime = _regime_on(symbol, iso, cfg, cache)
         b = bars[src]
-        ev = evaluate(regime, b["h1"], b["h4"], b["m15"], now, cfg["intraday"])
+        hv_state = hv_regime = None
+        if regime == "HIGH_VOL" and high_vol_cfg(cfg)["enabled"]:     # 4 Dec 2026 rules (off by default)
+            hv_state, hv_regime, hv_note = high_vol_plan(symbol, day, cfg, cache, b["h1"], store.vix_on(iso))
+            if not hv_regime:
+                results[symbol] = f"HIGH_VOL {hv_state}: {hv_note}"
+                signals[symbol] = {"regime": regime, "reason": results[symbol]}
+                continue
+        ev = evaluate(hv_regime or regime, b["h1"], b["h4"], b["m15"], now, cfg["intraday"])
         signals[symbol] = ev
         if symbol in held:
             results[symbol] = "spread already open"
@@ -1056,6 +1315,9 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
             continue
         blocked = _blocked(day, expiry)
         event_note, size_cfg = None, cfg
+        if hv_state and blocked:      # HIGH_VOL + an event before expiry = volatility expanding: no trade
+            results[symbol] = f"HIGH_VOL expanding: {blocked}"
+            continue
         if blocked and blocked.startswith("event before expiry") and cfg.get("event_size_mult"):
             mult = float(cfg["event_size_mult"])
             event_note = f"{blocked[len('event before expiry: '):]} before expiry — {mult:g}× size"
@@ -1064,6 +1326,10 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
         elif blocked:
             results[symbol] = blocked
             continue
+        if hv_state:
+            size_cfg = {**size_cfg, **high_vol_sizing(hv_state, cfg)}
+            event_note = f"HIGH_VOL {hv_state.replace('_', ' ')} — {high_vol_cfg(cfg)['trend' if hv_state != 'cooling' else 'cooling']['size_mult']:g}× size" + \
+                (f"; {event_note}" if event_note else "")
         if client is None:
             try:
                 from backend.brokers.kite import get_authenticated_client
@@ -1083,9 +1349,13 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
             continue
         vix = vix_live or store.vix_on(iso)
         iv_pct = iv_percentile(symbol, day, atm_iv(chain), cfg)
-        strategy = _strategy_for(sig, regime, iv_pct, vix, cfg)
+        strategy = moderate_up_rule(regime, _strategy_for(sig, hv_regime or regime, iv_pct, vix, cfg), cfg)
         if not strategy:
             results[symbol] = f"no spread in a {regime} regime"
+            continue
+        why_blocked = blocked_strategy(symbol, regime, strategy, cfg)
+        if why_blocked:
+            results[symbol] = why_blocked
             continue
         if vix is not None and vix > cfg["max_vix"]:
             results[symbol] = f"India VIX {vix:.1f} > {cfg['max_vix']:g}"

@@ -93,6 +93,16 @@ def build_sync_plan(today: date | None = None) -> list[dict]:
                 add(f"{name} 15m", spot_instrument(name), "15minute", NSE, 20)
     except Exception:  # never let it break the main sync plan
         pass
+    try:  # option spreads (4 Dec 2026): SENSEX daily bars so SENSEX gets its own regime (was NIFTY's)
+        from backend.options.spreads import settings as spread_settings
+        if spread_settings()["enabled"]:
+            have = {(p["token"], p["interval"]) for p in plan}
+            for name in spread_settings()["symbols"]:
+                inst = spot_instrument(name)
+                if inst and (inst["instrument_token"], "day") not in have:
+                    add(name, inst, "day", NSE, 400)
+    except Exception:  # never let it break the main sync plan
+        pass
     try:  # shadow v2 spreads (4 Dec 2026): 15-minute bars, plus 5-minute for the 1H-regime variant
         from backend.options import spread_v2
         if spread_v2.enabled():
