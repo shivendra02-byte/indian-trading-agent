@@ -194,6 +194,12 @@ def _pullback(bars, ctx, s) -> tuple[bool, str, int, dict]:
         return False, "no pullback to the fast EMA", 0, {}
     if not _rejection(bars[-1], s):
         return False, "no rejection candle", 0, {}
+    # 3 Dec 2026: a dip that has already fully recovered is a chase, not a pullback
+    # (MAHABANK / RADICO cash swing, both rejected by the AI for entering at the high).
+    max_dist = _extra(st, "max_close_from_ema_atr", None)
+    if max_dist is not None and a and s * (c - e20) > max_dist * a:
+        return False, (f"close {s * (c - e20) / a:.1f} ATR beyond the fast EMA "
+                       f"(> {max_dist}): dip already recovered"), 0, {}
     # 3 Dec 2026: a signal bar closing beyond the prior ``lookback``-bar extreme is a breakout,
     # not a dip entry (RADICO 30 Nov: same bar passed as pullback and breakout with identical levels).
     if _extra(st, "reject_new_extreme", False):
