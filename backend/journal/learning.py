@@ -7,6 +7,7 @@ changes go through backtest + out-of-sample paper validation and your approval.
 
 from __future__ import annotations
 
+import statistics
 from collections import defaultdict
 from typing import Iterable
 
@@ -35,6 +36,9 @@ def stats(rows: Iterable[dict]) -> dict:
         "avg_mfe_r": round(sum(r.get("mfe_r") or 0 for r in rows) / n, 2),
         "avg_mae_r": round(sum(r.get("mae_r") or 0 for r in rows) / n, 2),
         "pnl_rupees": round(sum(r.get("pnl_rupees") or 0 for r in rows), 0),
+        # spread of R per trade (5 Dec 2026): lets the post-mortem say whether live results sit
+        # inside the range a backtest predicts for a sample of that size
+        "sd_r": round(statistics.stdev(r["pnl_r"] for r in rows), 3) if n > 1 else None,
         **risk_metrics((r.get("exit_ts"), r["pnl_r"]) for r in rows),
     }
 

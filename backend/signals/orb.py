@@ -322,12 +322,14 @@ def run_orb_scan(now: datetime | None = None, client=None, force: bool = False) 
     ranked = sorted((r for r in rows if r.get("valid") and r.get("trackable") and r["score"] >= min_score()),
                     key=lambda r: r["score"], reverse=True)
     ranked = choose_shortlist(ranked, None, lambda r: "stock_futures")
+    from backend.signals.market_context import nifty_regime_on
+    nifty_regime = nifty_regime_on(today)   # context only (5 Dec 2026): ORB doesn't use it to decide
     for r in rows:
         if r.get("trackable"):
             r["shortlisted"] = r in ranked
             r["stages"] += [stage("ai_panel", "pending" if r["shortlisted"] else "not_sent"),
                             stage("final_approval", "pending" if r["shortlisted"] else "not_applicable")]
-            r["regime"] = None
+            r["regime"] = nifty_regime
     _save(run_id, today.isoformat(), rows, segment=SCAN_SEGMENT)
     fill_until = min(signal_end + timedelta(minutes=cfg["entry_valid_bars"] * cfg["bar_minutes"]), cutoff)
     records = []

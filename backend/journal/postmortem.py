@@ -38,8 +38,18 @@ PAPER_DECISIONS = ("shortlisted", "approved")
 STOP_EXITS = ("stop", "gap_stop")
 AFTER_EXIT_BARS = 5
 
+# 5 Dec 2026 (first week of shadow-only results): a group is evidence only with enough trades
+# *and* enough separate days. Twelve ORB shorts on one morning are one bet on the market, not twelve.
+MIN_DAYS = 15
+ROLLING_WEEKS = 8                       # the stats behind the verdicts; the week itself is highlighted
+RATIO_KEYS = ("sharpe_trade", "sortino_trade", "sharpe_annual", "sortino_annual", "calmar")
+LIVE_VS_BACKTEST_MIN = 10               # fewer live trades: no inside/outside verdict
+NSE_SEGMENTS = ("stock_futures", "index_futures", "nifty_options", "cash_swing", "cup_handle", "wolfe",
+                "cash_reversal", "vcp")
+
 TAGS = {
     "bad_entry": "Stopped out without ever reaching +0.5R",
+    "no_follow_through": "Small loss on a time or session exit, never reached +0.5R",
     "gave_back_profit": "Reached +1R or more, then closed at or below 0R",
     "gap_loss": "Exit on a gap through the stop",
     "stop_too_tight": f"Stopped out, then the original target was hit within {AFTER_EXIT_BARS} bars",
@@ -181,7 +191,8 @@ def tag_trade(rec: dict, bars_after: list[dict] | None = None, event_names: list
     pnl, mfe = rec.get("pnl_r") or 0.0, rec.get("mfe_r") or 0.0
     tags = []
     if pnl < 0 and mfe < 0.5:
-        tags.append("bad_entry")
+        # 5 Dec 2026: a time/session exit at -0.1R is not a bad entry; only a stop-out is
+        tags.append("bad_entry" if rec.get("exit_reason") in STOP_EXITS else "no_follow_through")
     if mfe >= 1.0 and pnl <= 0:
         tags.append("gave_back_profit")
     if rec.get("exit_reason") == "gap_stop":
@@ -222,11 +233,68 @@ def _book(rec: dict) -> str:
     return "paper" if rec["decision"] in PAPER_DECISIONS else "shadow"
 
 
+def _stats(rows: list[dict]) -> dict:
+    """``learning.stats`` plus independence: ``days`` = separate signal days, ``evidence`` = at least
+    MIN_SAMPLE trades on at least MIN_DAYS days. Sharpe/Sortino/Calmar are left out (None,
+    ``ratios_hidden``) until a group is evidence: from a week or a few clustered days they are noise
+    (a Sortino of 38,493 on 5 Dec 2026)."""
+    rows = [r for r in rows if r.get("pnl_r") is not None]
+    out = stats(rows)
+    days = len({(r.get("signal_date") or r.get("signal_ts") or "")[:10] for r in rows})
+    out["days"] = days
+    out["evidence"] = bool(out["n"] >= MIN_SAMPLE and days >= MIN_DAYS)
+    if out["n"] and not out["evidence"]:
+        for k in RATIO_KEYS:
+            if k in out:
+                out[k] = None
+        out["ratios_hidden"] = True
+    return out
+
+
 def _grouped(rows: list[dict], key: Callable[[dict], str]) -> dict:
     groups = defaultdict(list)
     for r in rows:
         groups[key(r)].append(r)
-    return {k: stats(v) for k, v in sorted(groups.items())}
+    return {k: _stats(v) for k, v in sorted(groups.items())}
+
+
+def _regime(rec: dict) -> str:
+    """The record's regime; NSE records without one (ORB and NIFTY options before 5 Dec 2026)
+    get NIFTY's daily regime of their signal day, known at the open."""
+    if rec.get("regime"):
+        return rec["regime"]
+    if rec.get("segment") in NSE_SEGMENTS and rec.get("signal_date"):
+        from backend.signals.market_context import nifty_regime_on
+        label = nifty_regime_on(rec["signal_date"])
+        if label:
+            return label
+    return "n/a"
+
+
+# Where a live (non-shadow-strategy) candidate ended up. Comparing these answers "does the AI
+# panel add value?": AI-approved vs AI-rejected vs never sent (limit, budget, lower score).
+STAGES = {
+    "ai_approved": "AI approved",
+    "ai_rejected": "AI rejected",
+    "not_sent": "Shortlisted, not sent to the AI (limit, budget or a higher score in the same scan)",
+    "ai_error": "Shortlisted, AI review failed",
+    "shortlisted": "Shortlisted, no AI decision",
+    "not_selected": "Passed the rules, not shortlisted (open trade, duplicate, shortlist size)",
+    "below_score": "Passed the rules, score below the minimum",
+    "soft_rejected": "Failed only a soft check",
+}
+
+
+def _stage(rec: dict) -> str:
+    d = rec.get("decision")
+    if d == "approved":
+        return "ai_approved"
+    if d == "rejected_panel":
+        return "ai_rejected"
+    if d == "shortlisted":
+        pd = (rec.get("panel_decision") or "").lower()
+        return "not_sent" if pd == "not_sent" else "ai_error" if pd == "error" else "shortlisted"
+    return d if d in STAGES else "soft_rejected"
 
 
 def _setup_key(r: dict) -> str:
@@ -258,6 +326,43 @@ def _backtest_expectation(segments: set[str]) -> dict:
                             "by_setup": summary.get("by_setup")}
     except Exception as exc:   # no backtest table yet
         log.debug("backtest expectation unavailable: %s", exc)
+    return out
+
+
+def live_vs_backtest(rows: list[dict], expectation: dict) -> dict:
+    """Per segment: is the live paper book (shortlisted/approved, live setups) inside the range the
+    latest backtest of the same segment predicts for a sample this size? With few live trades this
+    is the question that can be answered ("is this rule good?" needs hundreds). Range = backtest
+    value ± 2 standard errors for ``n`` live trades: win rate from the binomial spread, average R
+    from the backtest's spread of R (``sd_r``; older backtests without it get no R range)."""
+    out = {}
+    for seg, bt in sorted(expectation.items()):
+        exp = bt.get("shortlisted") or {}
+        live = _stats([r for r in rows if r["segment"] == seg and _book(r) == "paper"])
+        item = {"backtest_run": bt.get("run_id"), "same_rules_as_live": bt.get("same_rules_as_live"),
+                "backtest": {k: exp.get(k) for k in ("n", "win_rate", "avg_r", "sd_r")},
+                "live": {k: live.get(k) for k in ("n", "days", "win_rate", "avg_r")}}
+        n = live["n"]
+        if not exp.get("n"):
+            item["verdict"] = "no_backtest"
+        elif n < LIVE_VS_BACKTEST_MIN:
+            item["verdict"] = "too_few"
+        else:
+            p = exp["win_rate"] / 100
+            half = 200 * (p * (1 - p) / n) ** 0.5
+            item["win_rate_range"] = [round(max(0.0, exp["win_rate"] - half), 1), round(min(100.0, exp["win_rate"] + half), 1)]
+            checks = [(live["win_rate"], item["win_rate_range"])]
+            if exp.get("sd_r"):
+                half_r = 2 * exp["sd_r"] / n ** 0.5
+                item["avg_r_range"] = [round(exp["avg_r"] - half_r, 3), round(exp["avg_r"] + half_r, 3)]
+                checks.append((live["avg_r"], item["avg_r_range"]))
+            if any(v < lo for v, (lo, _) in checks):
+                item["verdict"] = "below"
+            elif any(v > hi for v, (_, hi) in checks):
+                item["verdict"] = "above"
+            else:
+                item["verdict"] = "inside"
+        out[seg] = item
     return out
 
 
@@ -346,13 +451,38 @@ def _trade_row(r: dict, tags: list[str]) -> dict:
     keep = ("id", "segment", "symbol", "setup", "direction", "regime", "score", "decision", "signal_ts",
             "fill_ts", "exit_ts", "exit_reason", "entry", "stop", "target", "pnl_r", "mfe_r", "mae_r",
             "pnl_rupees", "user_action", "user_fill_price", "user_exit_price", "user_note")
-    return {**{k: r.get(k) for k in keep}, "book": _book(r), "tags": tags,
+    return {**{k: r.get(k) for k in keep}, "regime": _regime(r), "stage": _stage(r), "book": _book(r), "tags": tags,
             "reject_reason": r.get("reject_reason"), **user_result(r)}
+
+
+def _rolling(start: date, end: date) -> tuple[dict, list[dict]]:
+    """The last ROLLING_WEEKS weeks up to ``end``: what the verdicts rest on (5 Dec 2026)."""
+    first = end - timedelta(days=7 * ROLLING_WEEKS - 1)
+    rows = _closed_between(first, end)
+    live = [r for r in rows if not _is_shadow_strategy(r)]
+    shadow_strats = [r for r in rows if _book(r) == "shadow_strategy"]
+    by_stage = _grouped(live, _stage)
+    approved, others = by_stage.get("ai_approved") or {"n": 0}, \
+        _stats([r for r in live if _stage(r) in ("ai_rejected", "not_sent")])
+    return {
+        "weeks": ROLLING_WEEKS, "from": first.isoformat(), "to": end.isoformat(), "closed": len(rows),
+        "books": {"paper": _stats([r for r in rows if _book(r) == "paper"]),
+                  "shadow": _stats([r for r in rows if _book(r) == "shadow"]),
+                  "shadow_strategies": _stats(shadow_strats),
+                  "taken": _stats([r for r in rows if r.get("user_action") == "taken"]), "all": _stats(rows)},
+        "by_setup_all": _grouped(rows, _setup_key),
+        "by_segment": _grouped(rows, lambda r: r["segment"]),
+        "by_regime": _grouped(rows, _regime),
+        "by_stage": by_stage,
+        "ai_value": {"approved": approved, "rejected_or_not_sent": others,
+                     "evidence": bool(approved.get("evidence") and others.get("evidence"))},
+    }, rows
 
 
 def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = tag_trade) -> tuple[dict, list[dict]]:
     closed = _closed_between(start, end)
     trades = [_trade_row(r, tagger(r)) for r in closed]
+    rolling, rolling_rows = _rolling(start, end)
     paper = [r for r in closed if _book(r) == "paper"]
     shadow = [r for r in closed if _book(r) == "shadow"]
     shadow_strats = [r for r in closed if _book(r) == "shadow_strategy"]
@@ -363,19 +493,24 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
                 if not _is_shadow_strategy(r)]
     tag_counts = Counter(t for row in trades for t in row["tags"])
     paper_tags = Counter(t for row in trades if row["book"] == "paper" for t in row["tags"])
+    expectation = _backtest_expectation({r["segment"] for r in rolling_rows})
 
     summary = {
         "week_start": start.isoformat(), "week_end": end.isoformat(),
         "rule_version": get_config().rule_version, "min_sample": MIN_SAMPLE,
         "closed": len(closed),
-        "books": {"paper": stats(paper), "shadow": stats(shadow), "shadow_strategies": stats(shadow_strats),
-                  "taken": stats(taken), "all": stats(closed)},
+        "min_days": MIN_DAYS,
+        "books": {"paper": _stats(paper), "shadow": _stats(shadow), "shadow_strategies": _stats(shadow_strats),
+                  "taken": _stats(taken), "all": _stats(closed)},
         "shadow_strategies_by_setup": _grouped(shadow_strats, _setup_key),
-        "previous_4_weeks": {"paper": stats(prev_paper), "all": stats(prev),
+        "previous_4_weeks": {"paper": _stats(prev_paper), "all": _stats(prev),
                              "paper_by_setup": _grouped(prev_paper, _setup_key)},
         "by_setup": _grouped(paper or closed, _setup_key),
+        "by_setup_basis": "paper" if paper else "all",     # 5 Dec 2026: the page labelled shadow trades "shortlisted"
         "by_setup_all": _grouped(closed, _setup_key),
-        "by_regime": _grouped(closed, lambda r: r.get("regime") or "n/a"),
+        "by_regime": _grouped(closed, _regime),
+        "by_stage": _grouped([r for r in closed if not _is_shadow_strategy(r)], _stage),
+        "stage_labels": STAGES,
         "by_segment": _grouped(closed, lambda r: r["segment"]),
         "by_exit": _grouped(closed, lambda r: r.get("exit_reason") or "?"),
         "tags": {k: tag_counts.get(k, 0) for k in TAGS},
@@ -387,7 +522,9 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
         "open_at_week_end": [{"symbol": r["symbol"], "segment": r["segment"], "setup": r["setup"],
                               "direction": r["direction"], "mfe_r": r.get("mfe_r"), "mae_r": r.get("mae_r")}
                              for r in open_now],
-        "backtest_expectation": _backtest_expectation({r["segment"] for r in closed}),
+        "backtest_expectation": expectation,
+        "live_vs_backtest": live_vs_backtest(rolling_rows, expectation),
+        "rolling": rolling,
         "adherence": _adherence(start, end),
         "ideas": _ideas_summary(start, end),
     }
@@ -416,6 +553,10 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
     closed = sorted((t for t in trades if t.get("pnl_r") is not None), key=lambda t: t["pnl_r"])
     paper = [t for t in closed if t["book"] == "paper"] or closed
     sample = {"worst": paper[:5], "best": paper[-5:][::-1]}
+    first = ("rolling", "live_vs_backtest", "by_stage", "books", "closed")   # never cut off by the size cap
+    drop = ("tag_labels", "stage_labels")
+    ordered = {**{k: summary[k] for k in first if k in summary},
+               **{k: v for k, v in summary.items() if k not in first and k not in drop}}
     return (
         "You are reviewing one week of an Indian F&O/cash swing paper-trading journal for its owner, who executes "
         "trades manually. Results are in R (1R = the planned risk). 'paper' = trades the system shortlisted; "
@@ -424,19 +565,27 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "'adherence' counts AI-approved trades only, the same as the live limits; 'taken' = trades the owner marked as actually taken. "
         "'your_execution' compares the owner's own fills and exits with the rules' version of the same trades "
         "(deviation_r > 0 = the owner did better than the rules); skip_notes are the owner's reasons for skipping. "
+        f"'rolling' = the last {ROLLING_WEEKS} weeks: base every verdict on it, and use the week only to say what "
+        "happened. 'days' = separate signal days; trades on one day move together, so a group is evidence only "
+        f"when 'evidence' is true (at least {MIN_SAMPLE} trades on at least {MIN_DAYS} days); otherwise say 'too few "
+        "trades or days'. Sharpe/Sortino/Calmar are null until a group is evidence: don't mention them then. "
+        "'by_stage' / 'rolling.ai_value' compare AI-approved trades with ones the AI rejected or never saw "
+        "(not_sent = limit, budget or lower score): that is how to judge whether the AI panel adds value. "
+        "'live_vs_backtest' says per segment whether the live paper book is inside the range the latest backtest "
+        "predicts for that many trades (inside / below / above / too_few). "
         "'ideas' are trade ideas the owner logged from other sources (posts, chats) with their record by source "
         "and pattern; say which sources or patterns are working only for groups with enough trades.\n\n"
         "Write a short review in markdown with exactly these headings:\n"
         "## What went right\n## What went wrong\n## Patterns\n## Proposed experiments\n\n"
         "Rules:\n"
-        f"- Any group with fewer than {MIN_SAMPLE} trades: say 'too few trades' and do not draw a conclusion from it.\n"
+        f"- Any group with fewer than {MIN_SAMPLE} trades or {MIN_DAYS} days: say so and do not draw a conclusion from it.\n"
         "- One week is never enough to change a rule. Prefer patterns that also show in the previous 4 weeks or "
         "the backtest.\n"
         "- At most 3 proposed experiments. Each names the exact YAML key from the config excerpt, the new value, "
         "and the backtest to run (segment + compare against the current rule set). If nothing qualifies, say so.\n"
         "- Never recommend skipping the stop, averaging down, or live order execution.\n"
         "- Plain words, numbers with units, under 400 words.\n\n"
-        f"WEEK SUMMARY (JSON):\n{json.dumps(summary, default=str)[:20000]}\n\n"
+        f"WEEK SUMMARY (JSON):\n{json.dumps(ordered, default=str)[:30000]}\n\n"
         f"BEST AND WORST TRADES (JSON):\n{json.dumps(sample, default=str)[:8000]}\n\n"
         f"CONFIG EXCERPT (JSON):\n{json.dumps(_config_excerpt(), default=str)[:8000]}\n"
     )

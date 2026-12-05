@@ -22,6 +22,30 @@ type Stats = {
   pnl_rupees?: number;
   sharpe_annual?: number | null;
   sortino_annual?: number | null;
+  // 5 Dec 2026: separate signal days; evidence = enough trades on enough days (older reports lack these)
+  days?: number;
+  evidence?: boolean;
+  ratios_hidden?: boolean;
+};
+type LiveVsBacktest = {
+  backtest_run: number | null;
+  same_rules_as_live: boolean | null;
+  backtest: { n: number | null; win_rate: number | null; avg_r: number | null };
+  live: { n: number; days: number | null; win_rate: number | null; avg_r: number | null };
+  win_rate_range?: [number, number];
+  avg_r_range?: [number, number];
+  verdict: "inside" | "below" | "above" | "too_few" | "no_backtest";
+};
+type Rolling = {
+  weeks: number;
+  from: string;
+  to: string;
+  closed: number;
+  books: Record<"paper" | "shadow" | "shadow_strategies" | "taken" | "all", Stats>;
+  by_setup_all: Record<string, Stats>;
+  by_segment: Record<string, Stats>;
+  by_stage: Record<string, Stats>;
+  ai_value: { approved: Stats; rejected_or_not_sent: Stats; evidence: boolean };
 };
 type WeekRow = { week_start: string; week_end: string; created_at: string; ai_status: string | null; headline: Stats | null };
 type Expectation = {
@@ -36,10 +60,16 @@ type Summary = {
   week_start: string;
   week_end: string;
   min_sample: number;
+  min_days?: number;
   closed: number;
   books: Record<"paper" | "shadow" | "taken" | "all", Stats> & { shadow_strategies?: Stats };
   previous_4_weeks: { paper: Stats; all: Stats };
   by_setup: Record<string, Stats>;
+  by_setup_basis?: "paper" | "all";
+  by_stage?: Record<string, Stats>;
+  stage_labels?: Record<string, string>;
+  rolling?: Rolling;
+  live_vs_backtest?: Record<string, LiveVsBacktest>;
   by_setup_all: Record<string, Stats>;
   by_regime: Record<string, Stats>;
   by_segment: Record<string, Stats>;
@@ -106,13 +136,24 @@ const BOOK_LABEL: Record<string, string> = {
   all: "All closed records",
 };
 
+const VERDICT: Record<LiveVsBacktest["verdict"], { label: string; cls: string }> = {
+  inside: { label: "inside the backtest range", cls: "text-emerald-600" },
+  below: { label: "below the backtest range", cls: "text-red-600" },
+  above: { label: "above the backtest range", cls: "text-emerald-600" },
+  too_few: { label: "too few live trades to tell", cls: "text-muted-foreground" },
+  no_backtest: { label: "no backtest of this segment", cls: "text-muted-foreground" },
+};
+
+// Enough trades on enough separate days to read as evidence (older reports: trades only).
+const isEvidence = (s: Stats) => s.evidence ?? s.sufficient;
+
 function StatsRows({ rows }: { rows: [string, Stats | null | undefined][] }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-xs">
         <thead className="text-muted-foreground">
           <tr>
-            {["Group", "Trades", "Win", "Avg R", "PF", "₹", "Sharpe", "Sortino"].map((h) => (
+            {["Group", "Trades", "Days", "Win", "Avg R", "PF", "₹", "Sharpe", "Sortino"].map((h) => (
               <th key={h} className={`px-2 py-1 font-medium ${h === "Group" ? "text-left" : "text-right"}`}>{h}</th>
             ))}
           </tr>
@@ -122,19 +163,23 @@ function StatsRows({ rows }: { rows: [string, Stats | null | undefined][] }) {
             <tr key={label} className="border-t">
               <td className="px-2 py-1">{label}</td>
               {!s || s.n === 0 ? (
-                <td colSpan={7} className="px-2 py-1 text-right text-muted-foreground">no closed trades</td>
+                <td colSpan={8} className="px-2 py-1 text-right text-muted-foreground">no closed trades</td>
               ) : (
                 <>
                   <td className="px-2 py-1 text-right">
                     {s.n}
-                    {!s.sufficient && <span className="text-amber-600" title="Too few trades to conclude anything"> *</span>}
+                    {!isEvidence(s) && (
+                      <span className="text-amber-600" title="Too few trades or too few separate days to conclude anything"> *</span>
+                    )}
                   </td>
+                  <td className="px-2 py-1 text-right">{s.days ?? "—"}</td>
                   <td className="px-2 py-1 text-right">{s.win_rate}%</td>
                   <td className={`px-2 py-1 text-right ${(s.avg_r ?? 0) < 0 ? "text-red-600" : "text-emerald-600"}`}>{s.avg_r}R</td>
                   <td className="px-2 py-1 text-right">{s.profit_factor ?? "—"}</td>
                   <td className="px-2 py-1 text-right">{s.pnl_rupees?.toLocaleString("en-IN") ?? "—"}</td>
-                  <td className="px-2 py-1 text-right">{s.sharpe_annual ?? "—"}</td>
-                  <td className="px-2 py-1 text-right">{s.sortino_annual ?? "—"}</td>
+                  {/* 5 Dec 2026: ratios from a week or a few clustered days are noise (a Sortino of 38,493) */}
+                  <td className="px-2 py-1 text-right">{isEvidence(s) ? (s.sharpe_annual ?? "—") : "—"}</td>
+                  <td className="px-2 py-1 text-right">{isEvidence(s) ? (s.sortino_annual ?? "—") : "—"}</td>
                 </>
               )}
             </tr>
@@ -143,6 +188,12 @@ function StatsRows({ rows }: { rows: [string, Stats | null | undefined][] }) {
       </table>
     </div>
   );
+}
+
+// "orb short" -> "orb ↓" with the display name ("breakout short" -> "breakdown").
+function setupLabel(key: string): string {
+  const [setup, direction] = key.split(" ");
+  return `${setupName(setup, direction)} ${direction === "short" ? "↓" : direction === "long" ? "↑" : direction ?? ""}`;
 }
 
 // Monday..Sunday of the current week, local date (asked 24 Nov 2026: check a week mid-way).
@@ -230,7 +281,9 @@ export default function PostmortemPage() {
         <h1 className="text-2xl font-semibold">Weekly post-mortem</h1>
         <p className="text-sm text-muted-foreground">
           Runs every Saturday at 08:00 on the week&apos;s closed trades. It explains and proposes; it never changes a rule.
-          Groups marked * have fewer than 30 trades: read them as anecdotes, not evidence.
+          Verdicts rest on the last 8 weeks. Groups marked * have fewer than 30 trades or fewer than 15 separate days
+          (trades on one day move together): read them as anecdotes, not evidence. Sharpe and Sortino show only for groups
+          that are evidence.
         </p>
       </div>
 
@@ -290,6 +343,55 @@ export default function PostmortemPage() {
               </p>
             </CardContent>
           </Card>
+
+          {s.rolling && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">
+                  Last {s.rolling.weeks} weeks · {s.rolling.closed} closed records
+                  <span className="font-normal text-muted-foreground"> · {s.rolling.from} → {s.rolling.to} · what the verdicts rest on</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <StatsRows rows={(Object.keys(BOOK_LABEL) as (keyof Rolling["books"])[]).map(
+                  (k) => [BOOK_LABEL[k], s.rolling?.books[k]] as [string, Stats | undefined],
+                )} />
+                <div className="space-y-1">
+                  <p className="text-xs font-medium">Does the AI panel add value? Live setups by where they ended up</p>
+                  <StatsRows rows={Object.entries(s.rolling.by_stage).map(
+                    ([k, v]) => [s.stage_labels?.[k] ?? k.replaceAll("_", " "), v] as [string, Stats],
+                  )} />
+                  <p className="text-xs text-muted-foreground">
+                    {s.rolling.ai_value.evidence
+                      ? `AI approved ${s.rolling.ai_value.approved.avg_r}R per trade vs ${s.rolling.ai_value.rejected_or_not_sent.avg_r}R for the ones it rejected or never saw.`
+                      : `Not enough yet: AI-approved ${s.rolling.ai_value.approved.n ?? 0} trades, rejected or not sent ${s.rolling.ai_value.rejected_or_not_sent.n} (each needs ${s.min_sample} trades on ${s.min_days ?? 15} days).`}
+                  </p>
+                </div>
+                {s.live_vs_backtest && Object.keys(s.live_vs_backtest).length > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium">Live paper book vs its backtest</p>
+                    <ul className="space-y-1 text-xs">
+                      {Object.entries(s.live_vs_backtest).map(([seg, v]) => (
+                        <li key={seg}>
+                          <span className="font-medium">{seg}</span>: live {v.live.n} trades
+                          {v.live.n ? ` (${v.live.days} days), ${v.live.win_rate}% win, ${v.live.avg_r}R` : ""} · backtest
+                          #{v.backtest_run}{v.same_rules_as_live ? "" : " (older rules)"} {v.backtest.win_rate ?? "—"}% win,{" "}
+                          {v.backtest.avg_r ?? "—"}R
+                          {v.win_rate_range ? ` · expected win ${v.win_rate_range[0]}–${v.win_rate_range[1]}%` : ""}
+                          {v.avg_r_range ? `, ${v.avg_r_range[0]}R to ${v.avg_r_range[1]}R` : ""}
+                          {" · "}<span className={VERDICT[v.verdict].cls}>{VERDICT[v.verdict].label}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <p className="text-xs font-medium">By setup (all)</p>
+                <StatsRows rows={Object.entries(s.rolling.by_setup_all).map(
+                  ([k, v]) => [setupLabel(k), v] as [string, Stats],
+                )} />
+              </CardContent>
+            </Card>
+          )}
 
           {s.your_execution && s.your_execution.taken_with_fill > 0 && (
             <Card>
@@ -367,7 +469,9 @@ export default function PostmortemPage() {
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-sm">Breakdown</CardTitle></CardHeader>
             <CardContent className="space-y-3">
-              <p className="text-xs font-medium">By setup (shortlisted)</p>
+              <p className="text-xs font-medium">
+                By setup ({s.by_setup_basis === "all" ? "all closed: nothing shortlisted closed this week" : "shortlisted"})
+              </p>
               <StatsRows rows={Object.entries(s.by_setup)} />
               <p className="text-xs font-medium">By regime (all)</p>
               <StatsRows rows={Object.entries(s.by_regime)} />
