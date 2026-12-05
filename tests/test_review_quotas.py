@@ -23,6 +23,13 @@ class QuotaTests(IsolatedStateTestCase, unittest.TestCase):
         p2 = mock.patch("backend.journal.panel.limit_block", return_value=None)
         p2.start()
         self.addCleanup(p2.stop)
+        # cash swing is shadow since 4 Dec 2026; these tests keep checking the cash book's live quota
+        from backend.decision.config import GlobalCfg
+        real = GlobalCfg.is_shadow
+        p3 = mock.patch.object(GlobalCfg, "is_shadow",
+                               lambda self, seg, setup=None: seg != "cash_swing" and real(self, seg, setup))
+        p3.start()
+        self.addCleanup(p3.stop)
 
     def add(self, symbol, ts, score=70, segment="stock_futures", setup="pullback"):
         from backend.journal.store import add_records
@@ -46,8 +53,8 @@ class QuotaTests(IsolatedStateTestCase, unittest.TestCase):
                          ("13:15", 1))
         self.assertEqual(g.limits.max_ai_evaluations_day, 9)
         self.assertEqual(sorted(g.shadow_strategies),
-                         ["cash_reversal", "cup_handle", "momentum", "nifty_options", "nr7", "orb", "reversal",
-                          "trend_pullback", "vcp", "wolfe"])
+                         ["cash_reversal", "cash_swing", "cup_handle", "momentum", "nifty_options", "nr7", "orb",
+                          "reversal", "trend_pullback", "vcp", "wolfe"])
 
     def test_only_top_score_of_a_scan_is_reviewed(self):
         from backend.journal.panel import review_pending

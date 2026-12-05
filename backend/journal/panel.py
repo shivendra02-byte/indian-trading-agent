@@ -600,6 +600,94 @@ def review_pending(now: datetime | None = None, llm_call: Callable[[str], tuple[
                 rec, stage("ai_panel", "fail", reason, confidence=verdict["confidence"]),
                 stage("final_approval", "fail", "AI rejected"))})
             out["rejected"].append(rec["symbol"])
+    shadow = shadow_reviews(now, llm_call)
+    if shadow.get("reviewed"):
+        out["shadow_reviews"] = shadow["reviewed"]
+    return out
+
+
+def shadow_reviews_today(today: date) -> int:
+    return _count("substr(json_extract(panel, '$.shadow.evaluated_at'), 1, 10) = ?", (today.isoformat(),))
+
+
+def shadow_reviews(now: datetime, llm_call: Callable[[str], tuple[str, str]] | None = None) -> dict:
+    """Ask the AI about today's shortlisted trades the live panel skipped (``not_sent``: AI budget,
+    lower in the same scan, a portfolio limit), up to ``ai_panel.shadow_review.max_per_day``.
+    The verdict goes into ``panel.shadow`` only: no alert, the decision and the trade are
+    unchanged, and it is not counted in the live AI budget. Best score first; one call each."""
+    cfg = get_config().global_
+    sr = cfg.ai_panel.shadow_review
+    if not sr or not sr.enabled or sr.max_per_day <= 0:
+        return {"status": "skipped", "reason": "shadow review off"}
+    left = sr.max_per_day - shadow_reviews_today(now.date())
+    if left <= 0:
+        return {"status": "skipped", "reason": "shadow review limit reached"}
+    rows = list_records("decision = 'shortlisted' AND panel_decision = 'not_sent' AND signal_date = ? "
+                        "AND json_extract(panel, '$.shadow.evaluated_at') IS NULL",
+                        (now.date().isoformat(),), limit=200)
+    rows = [r for r in rows if sr.include_shadow_strategies or not cfg.is_shadow(r["segment"], r.get("setup"))]
+    rows.sort(key=lambda r: -(r.get("score") or 0))
+    out = {"status": "ok", "reviewed": []}
+    for rec in rows[:left]:
+        panel = dict(rec.get("panel") or {})
+        try:
+            text, model = (llm_call or _default_llm_call)(build_prompt(rec))
+            verdict = parse_reply(text)
+        except Exception as exc:   # a failed shadow call is just not recorded
+            log.warning("shadow AI review failed for %s: %s", rec["symbol"], type(exc).__name__)
+            continue
+        approve = verdict["decision"] == "approve" and verdict["confidence"] >= cfg.ai_panel.min_confidence
+        panel["shadow"] = {**verdict, "evaluated_at": now.isoformat(timespec="seconds"), "model": model,
+                           "approved": approve}
+        update_record(rec["id"], {"panel": panel})
+        out["reviewed"].append({"symbol": rec["symbol"], "approved": approve})
+    return out
+
+
+def ai_comparison(date_from: str | None = None, date_to: str | None = None) -> dict:
+    """Is the AI worth it? Closed trades of live books grouped by what the AI said — live
+    verdicts (approved / rejected) and shadow verdicts on trades the live panel skipped —
+    against trades no AI looked at. Rejected and skipped trades are tracked like approved ones,
+    so the comparison is like for like. Same trade counted once (``dedupe_same_trade``)."""
+    from backend.journal.dedupe import dedupe_same_trade
+    from backend.journal.learning import stats
+    cfg = get_config().global_
+    where = "track_status = 'closed' AND pnl_r IS NOT NULL AND decision IN ('approved', 'rejected_panel', 'shortlisted')"
+    params: list = []
+    if date_from:
+        where += " AND signal_date >= ?"
+        params.append(date_from)
+    if date_to:
+        where += " AND signal_date <= ?"
+        params.append(date_to)
+    rows = [r for r in dedupe_same_trade(list_records(where, tuple(params), limit=5000))
+            if not cfg.is_shadow(r["segment"], r.get("setup"))]
+    groups: dict[str, list[dict]] = {"ai_approved": [], "ai_rejected": [], "shadow_approved": [],
+                                     "shadow_rejected": [], "not_reviewed": []}
+    for r in rows:
+        panel = r.get("panel") or {}
+        if r.get("panel_decision") == "approve":
+            groups["ai_approved"].append(r)
+        elif r.get("panel_decision") == "reject":
+            groups["ai_rejected"].append(r)
+        elif (panel.get("shadow") or {}).get("decision"):
+            groups["shadow_approved" if panel["shadow"].get("approved") else "shadow_rejected"].append(r)
+        else:
+            groups["not_reviewed"].append(r)
+    yes = groups["ai_approved"] + groups["shadow_approved"]
+    no = groups["ai_rejected"] + groups["shadow_rejected"]
+    out = {k: stats(v) for k, v in groups.items()}
+    out["ai_says_yes"] = stats(yes)
+    out["ai_says_no"] = stats(no)
+    n_yes, n_no = len(yes), len(no)
+    if n_yes < 30 or n_no < 30:
+        verdict = f"too early: {n_yes} 'yes' and {n_no} 'no' closed trades (need 30 each)"
+    else:
+        gap = out["ai_says_yes"].get("avg_r", 0) - out["ai_says_no"].get("avg_r", 0)
+        verdict = ("the AI adds value" if gap > 0.15 else "the AI makes no clear difference" if gap > -0.15
+                   else "the AI's rejections did better than its approvals")
+        verdict += f" (avg R gap {gap:+.2f})"
+    out["verdict"] = verdict
     return out
 
 

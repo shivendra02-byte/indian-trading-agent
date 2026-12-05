@@ -207,7 +207,9 @@ class ShadowBookTests(IsolatedStateTestCase, unittest.TestCase):
     def test_config(self):
         cfg = v2.settings()
         self.assertTrue(cfg["enabled"])
-        self.assertEqual((cfg["variants"], cfg["symbols"]), (["2h", "1h", "2h_daily", "v3"], ["NIFTY", "SENSEX"]))
+        # 4 Dec 2026 trim: the 1h book is off, bull calls fall back to the bull put
+        self.assertEqual((cfg["variants"], cfg["symbols"]), (["2h", "2h_daily", "v3"], ["NIFTY", "SENSEX"]))
+        self.assertEqual(cfg["no_debit"], ["bull_call"])
         self.assertEqual((cfg["min_dte"], cfg["max_dte"], cfg["ai_reviews_per_day"]), (2, 13, 2))
         self.assertEqual(cfg["confirm_bars"], {"2h": 1, "1h": 2})
 
@@ -227,7 +229,7 @@ class ShadowBookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("SHADOW", self.prompts[0])
         again = v2.scan(self.NOW + timedelta(minutes=15), client=object(), llm_call=self.llm)
         self.assertEqual(again["results"]["v2_2h"]["NIFTY"], "spread already open")
-        self.assertEqual(again["results"]["v2_1h"]["NIFTY"], "no spread in a TRANSITION regime")
+        self.assertNotIn("v2_1h", again["results"])                         # 1h book off since 4 Dec 2026
 
     def test_own_ai_budget_of_two(self):
         v2.scan(self.NOW, client=object(), llm_call=self.llm)
@@ -243,10 +245,22 @@ class ShadowBookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertTrue(any(r.get("reason", "").startswith("v2 AI budget used") for r in res["reviews"]), res)
 
     def test_low_iv_buys_the_nearest_debit_spread(self):
-        with mock.patch.object(spreads, "iv_percentile", return_value=10.0):
+        real = v2.settings
+        with mock.patch.object(spreads, "iv_percentile", return_value=10.0), \
+                mock.patch.object(v2, "settings", lambda: {**real(), "no_debit": []}):
             v2.scan(self.NOW, client=object(), llm_call=self.llm)
         nifty = [r for r in v2.spreads("open") if r["symbol"] == "NIFTY"][0]
         self.assertEqual((nifty["strategy"], nifty["expiry"], nifty["dte"]), ("bull_call", "2026-12-08", 2))
+
+    def test_no_bull_call_keeps_the_bull_put(self):
+        """4 Dec 2026 trim: bull calls lost in every v2 book; cheap IV now keeps the credit spread."""
+        with mock.patch.object(spreads, "iv_percentile", return_value=10.0):
+            v2.scan(self.NOW, client=object(), llm_call=self.llm)
+        nifty = [r for r in v2.spreads("open") if r["symbol"] == "NIFTY"][0]
+        self.assertEqual((nifty["strategy"], nifty["expiry"]), ("bull_put", "2026-12-22"))
+        cfg = {**v2.settings(), "debit_below_iv_pct": 30}
+        self.assertEqual(v2.choose_strategy("up", 10.0, None, cfg), "bull_put")
+        self.assertEqual(v2.choose_strategy("down", 10.0, None, cfg), "bear_put")
 
     def follow(self, close, label, at):
         h1 = [{"ts": "2026-12-04T11:15:00", "open": 25990, "high": 26000, "low": 25940, "close": close}]
@@ -307,7 +321,7 @@ class BacktestTests(IsolatedStateTestCase, unittest.TestCase):
     def test_runs_on_empty_history(self):
         empty = {"NIFTY": {"h1": [], "m15": [], "m5": [], "daily": []}}
         out = v2.backtest(date(2026, 1, 1), date(2026, 2, 1), data=empty)
-        self.assertEqual([r["variant"] for r in out["variants"]], ["2h", "1h", "2h_daily", "v3"])
+        self.assertEqual([r["variant"] for r in out["variants"]], ["2h", "2h_daily", "v3"])
         self.assertEqual(out["variants"][0]["all"], {"trades": 0})
         self.assertIn("NIFTY: no 15m history", out["variants"][0]["skipped"])
 
@@ -391,7 +405,8 @@ class SyntheticBacktestTests(IsolatedStateTestCase, unittest.TestCase):
                 mock.patch.object(store, "vix_on", lambda d: 14.0), \
                 mock.patch.object(spreads, "iv_percentile", lambda *a, **k: 50.0), \
                 mock.patch.object(spreads, "_blocked", lambda *a: None):
-            out = v2.backtest(days[0], days[-1], data={"NIFTY": hist}, symbols=["NIFTY"], split_date=days[30])
+            out = v2.backtest(days[0], days[-1], data={"NIFTY": hist}, symbols=["NIFTY"], split_date=days[30],
+                              variants=["2h", "1h"])      # the 1h book is off live; still backtestable
         by = {r["variant"]: r for r in out["variants"]}
         self.assertGreater(by["2h"]["all"]["trades"], 0, by["2h"])
         self.assertGreater(by["1h"]["all"]["trades"], 0, by["1h"])

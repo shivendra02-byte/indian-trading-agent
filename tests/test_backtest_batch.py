@@ -148,6 +148,11 @@ class Nr7ShadowTests(IsolatedStateTestCase, unittest.TestCase):
     def test_nr7_is_shadow_and_its_watchlist_is_not_sent(self):
         from backend.decision.config import get_config
         from backend.signals import nr7
+        from unittest import mock as _mock
+        _real = nr7.settings
+        _p = _mock.patch.object(nr7, "settings", lambda: {**_real(), "enabled": True})   # retired live 4 Dec 2026
+        _p.start()
+        self.addCleanup(_p.stop)
         self.assertTrue(get_config().global_.is_shadow("stock_futures", "nr7"))
         from backend.marketdata import ensure_marketdata_tables
         from backend.marketdata.candles import save_candles

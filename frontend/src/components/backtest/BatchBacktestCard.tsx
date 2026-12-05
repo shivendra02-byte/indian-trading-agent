@@ -18,6 +18,7 @@ type BatchStats = {
   total_r?: number;
   profit_factor?: number | null;
   max_drawdown_r?: number;
+  avg_r_before_costs?: number | null;
 };
 
 type Job = {
@@ -29,6 +30,8 @@ type Job = {
   headline?: BatchStats;
   period?: { train: BatchStats; test: BatchStats } | null;
   run_id?: number;
+  costs_included?: boolean;
+  books?: Record<string, BatchStats>;
 };
 
 type Batch = {
@@ -72,7 +75,6 @@ export function BatchBacktestCard() {
   const [end, setEnd] = useState(isoDaysAgo(1));
   const [split, setSplit] = useState("");
   const [batches, setBatches] = useState<Batch[]>([]);
-  const [jobList, setJobList] = useState<{ key: string; label: string }[]>([]);
   const [busy, setBusy] = useState(false);
 
   const fetchData = useCallback(() => {
@@ -80,7 +82,6 @@ export function BatchBacktestCard() {
       .then((res) => {
         const r = res as BatchesResponse;
         setBatches(r.batches);
-        setJobList(r.jobs);
       })
       .catch(() => undefined);
   }, []);
@@ -115,9 +116,10 @@ export function BatchBacktestCard() {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">Backtest every setup</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Runs all {jobList.length || 12} trading setups on the same dates, one after another, with the live rules — cash swing,
-          VCP, reversal, stock and index futures, ORB, NR7, NIFTY options, MCX, option spreads (live and shadow v2/v3) and the
-          momentum book — then makes one Excel file with a summary, train vs test, by year/regime/exit and every trade.
+          Runs every active trading setup on the same dates, one after another, with the live rules — cash swing, stock and
+          index futures, ORB, NIFTY options, MCX, option spreads (live and shadow v2/v3) and the momentum book; retired setups
+          (VCP, reversal, NR7) are left out — then makes one Excel file with a summary, train vs test, by year/regime/exit and
+          every trade. Avg R is after costs (each book&apos;s cost model; NIFTY option buying is index R).
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -170,6 +172,7 @@ export function BatchBacktestCard() {
                     <th className="py-1 pr-2 text-right">Trades</th>
                     <th className="py-1 pr-2 text-right">Win %</th>
                     <th className="py-1 pr-2 text-right">Avg R</th>
+                    <th className="py-1 pr-2 text-right">Before costs</th>
                     <th className="py-1 pr-2 text-right">Total R</th>
                     <th className="py-1 pr-2 text-right">PF</th>
                     <th className="py-1 pr-2 text-right">Max DD R</th>
@@ -180,7 +183,7 @@ export function BatchBacktestCard() {
                   {(latest.jobs ?? []).map((j) => {
                     const h = j.headline;
                     const test = j.period?.test;
-                    return (
+                    return [
                       <tr key={j.key} className="border-b last:border-0">
                         <td className="py-1 pr-2"><JobIcon status={j.status} /></td>
                         <td className="py-1 pr-2">
@@ -193,6 +196,9 @@ export function BatchBacktestCard() {
                         <td className="py-1 pr-2 text-right">{h ? h.trades : ""}</td>
                         <td className="py-1 pr-2 text-right">{h?.trades ? fmt(h.win_rate, 0) : ""}</td>
                         <td className={`py-1 pr-2 text-right ${rColor(h?.avg_r)}`}>{h?.trades ? fmt(h.avg_r, 3) : ""}</td>
+                        <td className="py-1 pr-2 text-right text-muted-foreground">
+                          {h?.trades ? (j.costs_included ? fmt(h.avg_r_before_costs, 3) : "no costs") : ""}
+                        </td>
                         <td className={`py-1 pr-2 text-right ${rColor(h?.total_r)}`}>{h?.trades ? fmt(h.total_r, 1) : ""}</td>
                         <td className="py-1 pr-2 text-right">{h?.trades ? fmt(h.profit_factor) : ""}</td>
                         <td className="py-1 pr-2 text-right">{h?.trades ? fmt(h.max_drawdown_r, 1) : ""}</td>
@@ -201,8 +207,22 @@ export function BatchBacktestCard() {
                             {test?.trades ? `${fmt(test.avg_r, 3)} (${test.trades})` : ""}
                           </td>
                         )}
-                      </tr>
-                    );
+                      </tr>,
+                      ...Object.entries(j.books ?? {}).map(([book, b]) => (
+                        <tr key={`${j.key}-${book}`} className="border-b text-xs text-muted-foreground last:border-0">
+                          <td />
+                          <td className="py-1 pl-4 pr-2">{book}</td>
+                          <td className="py-1 pr-2 text-right">{b.trades}</td>
+                          <td className="py-1 pr-2 text-right">{b.trades ? fmt(b.win_rate, 0) : ""}</td>
+                          <td className={`py-1 pr-2 text-right ${rColor(b.avg_r)}`}>{b.trades ? fmt(b.avg_r, 3) : ""}</td>
+                          <td className="py-1 pr-2 text-right">{b.trades ? fmt(b.avg_r_before_costs, 3) : ""}</td>
+                          <td className={`py-1 pr-2 text-right ${rColor(b.total_r)}`}>{b.trades ? fmt(b.total_r, 1) : ""}</td>
+                          <td className="py-1 pr-2 text-right">{b.trades ? fmt(b.profit_factor) : ""}</td>
+                          <td className="py-1 pr-2 text-right">{b.trades ? fmt(b.max_drawdown_r, 1) : ""}</td>
+                          {latest.split_date && <td />}
+                        </tr>
+                      )),
+                    ];
                   })}
                 </tbody>
               </table>
