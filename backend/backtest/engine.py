@@ -1001,13 +1001,36 @@ def run_nifty_options(start: date, end: date, symbols: list[dict], nifty: list[d
                 outcome = _simulate(c, path, fill_until, d, "nifty_options")
                 # one position per setup at a time: each setup is its own "instrument" for the position book
                 rec = _record(c, f"{oc['underlying']} {c['setup']}", bars[i]["ts"], "passed", outcome)
-                rec.update(data="5minute", untested=None)
+                rec.update(data="5minute", untested=None, fill_ts=outcome.get("fill_ts"))
                 trades.append(rec)
         if n % 20 == 0:
             progress(f"{n}/{len(days)} days")
     for t in trades:
         t["shortlisted"] = True     # every signal is a trade (one ATM option each)
+    _add_premium_results(trades, oc, funnel)
     return trades
+
+
+def _add_premium_results(trades: list[dict], oc: dict, funnel: Funnel | None = None) -> None:
+    """Where real option premiums were recorded (``options.premium_recorder``), price each
+    closed trade on the ATM option it would have bought: premium at the fill bar and at the exit
+    bar, ``premium_r`` = premium change ÷ (assumed delta × index risk), the same 1R the live book
+    uses for ₹. Trades without recorded premiums keep only their index R."""
+    from backend.options import premium_recorder
+    try:
+        if not premium_recorder.has_recordings():
+            return
+    except Exception:   # no database / tables (e.g. a pure test run): index R only
+        return
+    for t in trades:
+        if t.get("status") != "closed" or not t.get("fill_ts") or not t.get("exit_ts"):
+            continue
+        res = premium_recorder.premium_result(oc["underlying"], t["direction"], t["entry"], t["stop"],
+                                              t["fill_ts"], t["exit_ts"], oc)
+        if res:
+            t.update(res)
+            if funnel:
+                funnel.add("trades_with_real_premiums")
 
 
 def mark_shortlist(trades: list[dict], per_scan: int) -> None:
@@ -1091,6 +1114,11 @@ def apply_position_books(trades: list[dict], per_scan: int, scan_key: str = "ts"
 
 
 # --- summary -----------------------------------------------------------------------------
+
+def _nifty_option_setups() -> list[str]:
+    from backend.signals import nifty_options
+    return list(nifty_options.settings()["setups"])
+
 
 def _nr7_settings() -> dict:
     from backend.signals import nr7
@@ -1284,7 +1312,32 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         "limitations": LIMITATIONS.get(segment, _COMMON),
         **({"by_period": _by_period(closed, split_date)} if split_date else {}),
         "stacked_signals": sum(1 for t in trades_all if t.get("stacked_all")),
+        **({"premium": premium_summary(closed)} if segment == "nifty_options_proxy" else {}),
     }
+
+
+def premium_summary(closed: list[dict]) -> dict:
+    """NIFTY option buying: index R next to the real option premium result on the same
+    trades (only trades whose ATM option was recorded). Premium R counts decay, IV and the
+    real move of the option; ₹ per lot is before costs."""
+    priced = [t for t in closed if t.get("premium_r") is not None]
+
+    def side(rows: list[dict]) -> dict:
+        if not rows:
+            return {"trades": 0}
+        n = len(rows)
+        return {"trades": n,
+                "index_avg_r": round(sum(t["pnl_r"] or 0 for t in rows) / n, 3),
+                "premium_avg_r": round(sum(t["premium_r"] for t in rows) / n, 3),
+                "premium_win_rate": round(100 * sum(1 for t in rows if t["premium_r"] > 0) / n, 1),
+                "premium_inr_per_lot": round(sum(t.get("premium_inr_per_lot") or 0 for t in rows)),
+                "avg_premium_move_pct": round(sum(t.get("premium_move_pct") or 0 for t in rows) / n, 1)}
+    setups: dict[str, list[dict]] = {}
+    for t in priced:
+        setups.setdefault(f"{t['setup']} {t['direction']}", []).append(t)
+    return {"closed_trades": len(closed), "with_premiums": len(priced),
+            "all": side(priced), "by_setup": {k: side(v) for k, v in sorted(setups.items())},
+            "note": "Only days whose options were recorded (Premium recording, from 4 Dec 2026) can be priced."}
 
 
 def _by_period(closed: list[dict], split_date: str) -> dict:
@@ -1391,6 +1444,9 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                 block_name, scan_key = _SHORTLIST[segment]
                 per_scan = (cup_handle_settings()["shortlist"] if segment == "cup_handle"
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
+                            # every NIFTY option signal is a trade (one book per setup); the option
+                            # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
+                            else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"
                             else instrument_or_live(block_name).shortlist_per_scan)
                 stacking = apply_position_books(trades, per_scan, scan_key)
             summary = summarize(trades, segment, split_date.isoformat() if split_date else None)

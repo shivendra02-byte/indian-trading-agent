@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/utils";
+import { PremiumRecordingCard } from "@/components/options/PremiumRecordingCard";
 
 // GET /api/scans/nifty-options (backend/routers/marketdata.py nifty_options_latest)
 type Rec = {
@@ -105,6 +106,8 @@ export default function NiftyOptionsPage() {
           </Button>
         </div>
       </div>
+
+      <PremiumRecordingCard />
 
       <Card>
         <CardHeader>

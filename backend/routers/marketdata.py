@@ -158,6 +158,20 @@ def nifty_options_run():
     return run_scan(force=True)
 
 
+@router.get("/api/options/premiums")
+def option_premiums_status():
+    """Real option premium recording: days recorded, contracts and bars, recent days."""
+    from backend.options.premium_recorder import status
+    return status()
+
+
+@router.post("/api/options/premiums/run")
+def option_premiums_run():
+    """Record today's (after the close) and any missed recent days' option premiums now."""
+    from backend.options.premium_recorder import run
+    return run(force=True)
+
+
 @router.get("/api/scans/orb")
 def orb_latest():
     from backend.signals.cash_swing import latest_run

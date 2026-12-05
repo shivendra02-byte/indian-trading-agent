@@ -224,6 +224,7 @@ class MarketDataScheduler:
         self.waiting_for: str | None = None
         self.scans_done: dict[str, date | datetime] = {}
         self.options_attempt: datetime | None = None
+        self.premium_attempt: datetime | None = None
         self.started_at: datetime | None = None
         self.scan_ok_at: dict[str, datetime] = {}      # exchange -> last hourly scan that completed
         self.stall_alerted: dict[str, datetime] = {}   # exchange -> stall already warned about
@@ -295,6 +296,7 @@ class MarketDataScheduler:
             ran.append("postmortem:weekly")
         ran += self._research_postmortem(now)
         ran += self._option_data(now)
+        ran += self._premium_recording(now)
         ran += self._weekly_backup(now)
         state = self._state(now)
         self.waiting_for = self._waiting_reason(now, state)
@@ -549,6 +551,37 @@ class MarketDataScheduler:
             ran.append("options:spreads")
         self.last_results["options:eod"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
         return ran
+
+    def _premium_recording(self, now: datetime) -> list[str]:
+        """Real 5-minute option premiums, once a day after the close (data only: runs while
+        paused; needs today's Kite login; retries every ``retry_minutes``)."""
+        if self.scans_done.get("premiums") == now.date():
+            return []
+        try:
+            from backend.options.premium_recorder import due_days, run, settings as rec_settings
+            cfg = rec_settings()
+            if not cfg["enabled"]:
+                return []
+            if self.premium_attempt and now - self.premium_attempt < timedelta(minutes=int(cfg["retry_minutes"])):
+                return []
+            from backend.options.premium_recorder import _hm
+            from tradingagents.utils.market_calendar import is_trading_day
+            if is_trading_day(now.date()) and now.time() < _hm(cfg["after"]):
+                return []   # trading days: only after the close (never alongside the morning refresh or scans)
+            from backend.brokers.kite import get_kite_status
+            if not get_kite_status()["connected_today"] or not due_days(now, cfg):
+                return []
+        except Exception:   # never let it stop the scheduler
+            return []
+        self.premium_attempt = now
+        try:
+            result = run(now=now)
+        except Exception as exc:   # never let it stop the scheduler
+            result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+        if result.get("complete"):
+            self.scans_done["premiums"] = now.date()
+        self.last_results["options:premiums"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
+        return ["options:premiums"]
 
     def _postmortem_week(self, now: datetime) -> date | None:
         from backend.journal.postmortem import exists, postmortem_due
