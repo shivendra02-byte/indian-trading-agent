@@ -322,6 +322,8 @@ def run_scan(now: datetime | None = None, force: bool = False) -> dict:
     taken: dict[str, int] = {}
     for r in list_records("segment = ? AND signal_date = ?", (SEGMENT, today.isoformat()), limit=100):
         taken[r["setup"]] = taken.get(r["setup"], 0) + 1
+    from backend.signals.market_context import nifty_regime_on
+    nifty_regime = nifty_regime_on(today)   # context only (5 Dec 2026): the setups don't use it
     rows, records = [], []
     for c in candidates(bars, cfg):
         row = {"symbol": cfg["underlying"], "segment": SEGMENT, "token": spot["instrument_token"], **c}
@@ -346,7 +348,7 @@ def run_scan(now: datetime | None = None, force: bool = False) -> dict:
             records.append({
                 "segment": SEGMENT, "symbol": cfg["underlying"], "instrument_token": spot["instrument_token"],
                 "exchange": "NFO", "signal_date": today.isoformat(), "signal_ts": c["signal_ts"],
-                "setup": c["setup"], "direction": c["direction"], "regime": None, "score": c["score"],
+                "setup": c["setup"], "direction": c["direction"], "regime": nifty_regime, "score": c["score"],
                 "factors": c["factors"], "soft_checks": None, "decision": "shortlisted", "reject_reason": None,
                 "entry": c["entry"], "stop": c["stop"], "target": c["target"], "rr": c["rr"], "atr": c["atr"],
                 "entry_date": today.isoformat(), "fill_until": fill_until.isoformat(timespec="seconds"),
