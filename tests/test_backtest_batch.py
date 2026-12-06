@@ -75,7 +75,7 @@ class BatchRunTests(IsolatedStateTestCase, unittest.TestCase):
 
         with mock.patch.object(batch, "_run_rule", rule), mock.patch.object(batch, "_run_mcx", other), \
                 mock.patch.object(batch, "_run_spreads", other), mock.patch.object(batch, "_run_spreads_v2", other), \
-                mock.patch.object(batch, "_run_momentum", other), \
+                mock.patch.object(batch, "_run_momentum", other), mock.patch.object(batch, "_run_rsi_fade_mcx", other), \
                 mock.patch.dict("os.environ", {"TRADINGAGENTS_EXPORT_DIR": self.home.name}):
             batch.ensure_table()
             with self.db.get_db() as conn:
