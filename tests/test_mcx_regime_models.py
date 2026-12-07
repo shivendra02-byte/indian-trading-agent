@@ -15,6 +15,9 @@ def bar(ts, c, v=1000):
     return {"ts": ts, "open": c, "high": c + 1, "low": c - 1, "close": c, "volume": v, "oi": 5}
 
 
+from tests.test_mcx_trend import DailyModel
+
+
 class JoinTests(unittest.TestCase):
     def test_older_bars_shifted_to_the_newer_contract(self):
         from backend.marketdata.stitch import join
@@ -54,7 +57,7 @@ def store_rolled_silverm(db, h, daily_end, keep_new=80, keep_old=None, premium=5
     save_candles(701, "day", [{**b, "date": b["ts"]} for b in daily if b["ts"][:10] <= daily_end])
 
 
-class RollStitchLiveTests(IsolatedStateTestCase, unittest.TestCase):
+class RollStitchLiveTests(DailyModel, IsolatedStateTestCase, unittest.TestCase):
     def test_trend_short_found_right_after_a_roll(self):
         """1 Dec 2026: GOLDM was rejected with "only 45 4H bars" after its roll. With the previous
         contract stitched in front, the freshly rolled contract signals like a long-listed one."""
@@ -162,9 +165,13 @@ class RuleSetTests(IsolatedStateTestCase, unittest.TestCase):
         from backend.decision.config import available_rule_sets, get_config, use_config
         live = get_config()
         self.assertTrue(live.instrument("mcx").time_stop)                     # live since 2 Dec 2026
-        self.assertNotIn("regime_timeframe", live.instrument("mcx").model_extra or {})
+        m = live.instrument("mcx")                                            # 4H regime live since 7 Dec 2026
+        self.assertEqual((m.model_extra or {}).get("regime_timeframe"), "4h")
+        self.assertTrue((m.model_extra or {})["daily_context"]["enabled"])
+        self.assertEqual(m.context_must_not_oppose, [])
         sets = available_rule_sets()
-        for name, tf, daily_ctx in (("mcx_daily_3d", None, None), ("mcx_4h", "4h", None), ("mcx_4h_daily", "4h", True)):
+        for name, tf, daily_ctx in (("mcx_daily_3d", None, None), ("mcx_daily_regime", None, None),
+                                    ("mcx_4h", "4h", None), ("mcx_4h_daily", "4h", True)):
             with use_config(sets[name]):
                 cfg = get_config()
                 m = cfg.instrument("mcx")
@@ -184,8 +191,10 @@ class RuleSetTests(IsolatedStateTestCase, unittest.TestCase):
         from tradingagents.utils.market_calendar import MCX
         store_silverm(self.db, hourly(falling_legs()), "2026-11-24")
         sets = ("new", "mcx_daily_3d", "mcx_4h", "mcx_4h_daily")
-        res = replay(date(2026, 10, 20), ["SILVERM"], today=date(2026, 11, 24), rule_sets=sets)
-        summ = summary(res)
+        from backend.decision.config import available_rule_sets, use_config
+        with use_config(available_rule_sets()["mcx_daily_regime"]):   # "new" = the daily model this test was built on
+            res = replay(date(2026, 10, 20), ["SILVERM"], today=date(2026, 11, 24), rule_sets=sets)
+            summ = summary(res)
         self.assertEqual(set(summ), set(sets))
         self.assertTrue([r for r in res["signals"] if r["rule_set"] == "new"])
         for r in res["signals"]:
