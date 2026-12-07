@@ -153,7 +153,7 @@ export default function Nr7Page() {
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">NR7 breakouts</h1>
+          <h1 className="text-2xl font-semibold">NR7 breakouts (retired 4 Dec 2026)</h1>
           <p className="text-sm text-muted-foreground">
             After the close: F&amp;O stocks whose day had the narrowest range of the last {s?.lookback ?? 7} days, ranked;
             the best {s?.shortlist_size ?? 10} are watched for {s?.watch_sessions ?? 2} sessions. Each 1H bar: a close above

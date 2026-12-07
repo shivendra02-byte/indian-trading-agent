@@ -219,7 +219,7 @@ class AiPanelCfg(_Strict):
 
 SHADOW_NAMES = ("cup_handle", "wolfe", "orb", "momentum", "cash_swing", "stock_futures",
                 "index_futures", "mcx", "option_spreads", "cash_reversal", "vcp", "reversal", "nr7",
-                "rsi14_fade", "rsi2_fade")
+                "rsi14_fade", "rsi2_fade", "trendline_bounce", "trendline_break", "triangle_breakout")
 
 
 class StopAlertsCfg(_Strict):
@@ -326,6 +326,19 @@ class StageCfg(_Strict):
         return self
 
 
+class ChartPatternTradesCfg(_Strict):
+    """Chart patterns as trades (asked 7 Dec 2026): every new pattern signal is also a journal
+    record in each book below — cash (segment ``cash_swing``), stock futures and MCX — with the
+    pattern name as the setup. The setups are in ``global.shadow_strategies`` until the history
+    study and the live record support them: tracked, never sent to the AI, never alerted."""
+    enabled: bool = True
+    books: list[Literal["cash", "stock_futures", "mcx"]] = ["cash", "stock_futures", "mcx"]
+    cash_directions: list[Literal["long", "short"]] = ["long"]      # delivery: long only
+    entry_sessions: int = Field(default=1, ge=1, le=3)             # limit at the signal close, valid this many sessions
+    max_hold_trading_days: int = Field(default=30, ge=3, le=120)   # futures/MCX also exit before expiry
+    score: float = Field(default=70, ge=0, le=100)                 # patterns are not ranked; one fixed score
+
+
 class ChartPatternsCfg(_Strict):
     """Trendline, channel and triangle patterns on daily bars, from the chart ideas
     shared on 22 Nov 2026. Information-only alerts like RSI divergence: tracked and
@@ -358,6 +371,7 @@ class ChartPatternsCfg(_Strict):
     include_mcx: bool = True
     notify_telegram: bool = True
     max_alerts_per_message: int = Field(default=25, ge=1, le=100)
+    trades: ChartPatternTradesCfg = ChartPatternTradesCfg()
 
 
 class SelectionCfg(_Strict):
@@ -409,7 +423,8 @@ class GlobalCfg(_Strict):
     shadow_strategies: list[Literal["cup_handle", "wolfe", "orb", "momentum", "cash_swing", "stock_futures",
                                     "index_futures", "mcx", "option_spreads", "nifty_options", "trend_pullback",
                                     "cash_reversal", "vcp", "reversal", "nr7", "rsi14_fade",
-                                    "rsi2_fade"]] = []
+                                    "rsi2_fade", "trendline_bounce", "trendline_break",
+                                    "triangle_breakout"]] = []
 
     def is_shadow(self, segment: str, setup: str | None = None) -> bool:
         names = set(self.shadow_strategies)

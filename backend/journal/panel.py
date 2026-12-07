@@ -55,7 +55,10 @@ SETUP_LABEL = {"mcx_trend": "trend pullback (4H trend, 2H pullback, 1H trigger)"
                "reversal": "trend reversal (stretch, exhaustion, structure break)", "vcp": "VCP breakout",
                "nr7": "NR7 breakout (daily narrowest range, 1H close beyond it)",
                "rsi14_fade": "RSI 14 fade (daily RSI 30/70 extreme, 1H reversal)",
-               "rsi2_fade": "RSI 2 fade (daily RSI 10/90 extreme, 1H reversal)"}   # alert wording (25 Nov 2026)
+               "rsi2_fade": "RSI 2 fade (daily RSI 10/90 extreme, 1H reversal)",
+               "trendline_bounce": "trendline bounce (daily chart pattern)",
+               "trendline_break": "trendline break (daily chart pattern)",
+               "triangle_breakout": "triangle breakout (daily chart pattern)"}   # alert wording (25 Nov 2026)
 SEGMENT_LABEL = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
                  "cash_swing": "Cash swing", "cup_handle": "Cup & handle", "wolfe": "Wolfe Wave",
                  "cash_reversal": "Cash reversal", "vcp": "VCP"}

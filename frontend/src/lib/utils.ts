@@ -19,6 +19,9 @@ export function setupName(setup: string | null | undefined, direction?: string |
   if (setup === "nr7") return "NR7 breakout";
   if (setup === "rsi14_fade") return "RSI 14 fade";
   if (setup === "rsi2_fade") return "RSI 2 fade";
+  if (setup === "trendline_bounce") return "trendline bounce";
+  if (setup === "trendline_break") return direction === "short" ? "trendline breakdown" : "trendline break";
+  if (setup === "triangle_breakout") return "triangle breakout";
   if (setup === "reversal") return direction === "short" ? "top reversal" : "bottom reversal";
   return setup.replace(/_/g, " ");
 }
