@@ -41,10 +41,12 @@ RULE_JOBS = [
     ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY)"),
     ("orb_proxy", "Stock ORB (10-min, shadow)"),
     ("nr7_proxy", "NR7 breakout (daily NR7, 1H trigger, shadow)"),
+    ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme, 1H entry, shadow)"),
     ("nifty_options_proxy", "NIFTY option buying (5-min, shadow)"),
 ]
 OTHER_JOBS = [
     ("mcx", "MCX futures (replay, live rules)"),
+    ("rsi_fade_mcx", "RSI fade, MCX (replay, shadow)"),
     ("option_spreads", "Option spreads (live rules)"),
     ("spreads_v2", "Shadow option spreads v2 / v3"),
     ("momentum", "Momentum book (stock futures)"),
@@ -57,6 +59,7 @@ RETIRED = {"vcp", "cash_reversal", "nr7_proxy"}
 # (the spread books already include their own cost model; NIFTY option buying is index R only).
 COST_KIND = {"cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",
              "orb_proxy": "stock_futures", "nr7_proxy": "stock_futures", "momentum": "stock_futures",
+             "rsi_fade_proxy": "stock_futures", "rsi_fade_mcx": "mcx",
              "index_futures_proxy": "index_futures", "mcx": "mcx"}
 
 _lock = threading.Lock()
@@ -236,12 +239,15 @@ def _run_rule(key: str, start: date, end: date, split: date | None, progress) ->
                   "headline": "shortlisted trades (top N per scan, one open trade per symbol)"}
 
 
-def _run_mcx(start: date, end: date, split, progress) -> tuple[list[dict], dict]:
+def _run_mcx(start: date, end: date, split, progress, shadow: bool = False) -> tuple[list[dict], dict]:
+    """The live MCX book, or (``shadow``) the MCX shadow setups replayed alongside it (RSI fade)."""
     from backend.mcx_replay import replay
     res = replay(start, rule_sets=("new",))
     rows = []
     for s in res["signals"]:
         if s.get("rule_set") != "new" or not s.get("taken") or s.get("pnl_r") is None:
+            continue
+        if bool(s.get("shadow")) != shadow:
             continue
         if str(s.get("signal_ts"))[:10] > end.isoformat():
             continue
@@ -254,7 +260,13 @@ def _run_mcx(start: date, end: date, split, progress) -> tuple[list[dict], dict]
                                   "(about 90 days of 1H bars), so the start date is limited by the data.",
                                   "Bid-ask spread and the AI review are not tested.", "R is before costs."],
                   "notes": [n for n in res.get("notes") or [] if n],
-                  "headline": "signals the live MCX rules would take (sizing, one trade per symbol)"}
+                  "headline": ("MCX shadow setups (one open trade per symbol per setup)" if shadow else
+                               "signals the live MCX rules would take (sizing, one trade per symbol)")}
+
+
+def _run_rsi_fade_mcx(start: date, end: date, split, progress) -> tuple[list[dict], dict]:
+    """The RSI fade's MCX half (shadow, 6 Dec 2026): replayed with the MCX rules, own book per setup."""
+    return _run_mcx(start, end, split, progress, shadow=True)
 
 
 def _run_spreads(start: date, end: date, split, progress) -> tuple[list[dict], dict]:
@@ -370,7 +382,8 @@ def run_batch(batch_id: int, start: date, end: date, split: date | None, keys: l
                     rows, extra = _run_rule(key, start, end, split, progress)
                 else:
                     rows, extra = {"mcx": _run_mcx, "option_spreads": _run_spreads, "spreads_v2": _run_spreads_v2,
-                                   "momentum": _run_momentum}[key](start, end, split, progress)
+                                   "momentum": _run_momentum,
+                                   "rsi_fade_mcx": _run_rsi_fade_mcx}[key](start, end, split, progress)
                 cost_note = apply_costs(key, rows)
                 if cost_note:
                     extra.setdefault("notes", []).append(cost_note)
@@ -378,7 +391,7 @@ def run_batch(batch_id: int, start: date, end: date, split: date | None, keys: l
                 job.update(status="done", headline=stats(taken), all_signals=stats(rows),
                            period=_period(taken, split.isoformat() if split else None),
                            costs_included=key in COST_KIND or key in ("option_spreads", "spreads_v2"))
-                if key == "spreads_v2":   # one line per shadow book (they are separate books)
+                if key in ("spreads_v2", "rsi_fade_proxy", "rsi_fade_mcx"):   # one line per book (separate books)
                     books: dict[str, list[dict]] = {}
                     for r in taken:
                         books.setdefault(str(r.get("setup") or "?").split(":")[0], []).append(r)

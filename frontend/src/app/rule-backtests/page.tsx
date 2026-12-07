@@ -126,6 +126,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   vcp: "VCP breakout (daily, cash)",
   nifty_options_proxy: "NIFTY option buying (5-min, R on the index)",
   nr7_proxy: "NR7 breakout (daily NR7, 1H trigger, spot proxy)",
+  rsi_fade_proxy: "RSI fade (daily RSI extreme, 1H entry, spot proxy)",
 };
 
 function formatEta(seconds: number | null | undefined): string {

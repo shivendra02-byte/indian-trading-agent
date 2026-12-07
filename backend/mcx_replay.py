@@ -45,7 +45,7 @@ from backend.marketdata.candles import get_candles, resample_hours
 from backend.marketdata.instruments import active_future
 from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.store import MCX_UNDERLYINGS
-from backend.signals import events, mcx_engine, mcx_trend
+from backend.signals import events, mcx_engine, mcx_trend, rsi_extreme
 from backend.signals.fno import (
     breakdown_shorts, exchange_days_after, hourly_quality, last_session_before, mcx_value_per_point, oi_signal,
     risk_per_trade,
@@ -112,6 +112,10 @@ def candidates_at(rule_set: str, name: str, hourly: list[dict], h2: list[dict], 
                                       directions=tuple(inst.directions), oi=oi, cfg=trend_cfg,
                                       min_primary_bars=inst.min_primary_bars)
     mcx_engine.apply_daily_context(cands, st, regime, daily)
+    rsi_cfg = rsi_extreme.config_for(extra)
+    if rsi_cfg:   # RSI fade (shadow, 6 Dec 2026): after the daily context, which is for the trend setups only
+        cands += rsi_extreme.candidates(hourly, daily, rsi_cfg, directions=tuple(inst.directions),
+                                        regime=regime["regime"])
     return cands, regime
 
 
@@ -187,16 +191,24 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                             if c.get("direction") and c.get("reject_reason"):
                                 rejects[rs][f"{c['direction']} {c['setup']}: {_strip(c['reject_reason'])}"] += 1
                             continue
-                        if c["score"] < threshold:
+                        if c["score"] < threshold and not get_config().global_.is_shadow("mcx", c["setup"]):
                             rejects[rs][f"{c['direction']} {c['setup']}: score {c['score']} < {threshold}"] += 1
                             continue
                         reg = regime["regime"] + (f"/{regime['trend']}" if regime.get("trend") else "")
+                        # shadow setups (RSI fade) keep their own book per setup, like live, where they
+                        # never block or are blocked by the live MCX setups (6 Dec 2026)
+                        shadow = get_config().global_.is_shadow("mcx", c["setup"])
+                        key = f"{rs}:shadow:{c['setup']}" if shadow else rs
+                        c_exit = exit_by
+                        if c.get("max_hold_trading_days"):
+                            c_exit = min(exit_by, exchange_days_after(MCX, date.fromisoformat(day) - timedelta(days=1),
+                                                                      int(c["max_hold_trading_days"]))[-1])
                         row = {"rule_set": rs, "symbol": name, "signal_ts": bar["ts"][:16], "setup": c["setup"],
                                "direction": c["direction"], "regime": reg, "session": session_of(signal_end),
                                "regime_timeframe": regime.get("timeframe", "day"), "entry": c["entry"],
                                "stop": c["stop"], "target": c["target"], "rr": c["rr"], "stop_atr": c.get("stop_atr"),
                                "score": c["score"], "stop_type": c.get("stop_type"),
-                               "daily_context": c.get("daily_context")}
+                               "daily_context": c.get("daily_context"), "shadow": shadow}
                         lot_risk = c["risk_per_unit"] * vpp[name]
                         row["lot_risk"] = round(lot_risk)
                         cap_note = None
@@ -212,20 +224,20 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                         elif lots < 1:
                             why = f"1 lot risks ₹{lot_risk:,.0f} ({100 * lot_risk / capital:.1f}%)" + \
                                   (" with half risk (daily trend against)" if c.get("context_risk_mult") else "")
-                        elif bar["ts"] < busy_until[rs]:
+                        elif bar["ts"] < busy_until.get(key, ""):
                             why = "open trade on this symbol"
                         else:
                             why = None
-                        book = rs if why is None else f"{rs}:blocked"
+                        book = key if why is None else f"{key}:blocked"
                         if why and bar["ts"] < busy_until.get(book, ""):
                             row["result"] = f"{why} · (blocked book already in a trade)"
                             signals.append(row)
                             continue
                         fill_until = (signal_end + timedelta(hours=entry_bars)).isoformat(timespec="seconds")
-                        path = [b for b in hourly_all[j + 1:] if b["ts"][:10] <= exit_by.isoformat()]
+                        path = [b for b in hourly_all[j + 1:] if b["ts"][:10] <= c_exit.isoformat()]
                         out = simulate(direction=c["direction"], entry=c["entry"], stop=c["stop"], target=c["target"],
                                        atr=c.get("atr"), bars=mark_eod(path), fill_until=fill_until,
-                                       time_stop_date=exit_by.isoformat(), exit_rule=exit_rule)
+                                       time_stop_date=c_exit.isoformat(), exit_rule=exit_rule)
                         status = out.get("status")
                         if status == "closed":
                             outcome = f"{out.get('exit_reason')} {out.get('pnl_r'):+.2f}R at {str(out.get('exit_ts'))[:16]}"
@@ -258,8 +270,13 @@ def summary(res: dict) -> dict:
     """Per rule set: closed traded signals overall and by symbol / session / regime / exit, plus hold hours."""
     out = {}
     for rs in res.get("rule_sets") or RULE_SETS:
-        rows = [r for r in res["signals"] if r["rule_set"] == rs]
+        all_rows = [r for r in res["signals"] if r["rule_set"] == rs]
+        rows = [r for r in all_rows if not r.get("shadow")]   # the live MCX book; shadow setups listed below
         closed = [r for r in rows if r.get("taken") and r.get("pnl_r") is not None]
+        shadow: dict[str, list[float]] = defaultdict(list)
+        for r in all_rows:
+            if r.get("shadow") and r.get("taken") and r.get("pnl_r") is not None:
+                shadow[r["setup"]].append(r["pnl_r"])
         groups: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
         for r in closed:
             for key in ("symbol", "session", "regime", "exit_reason"):
@@ -271,6 +288,7 @@ def summary(res: dict) -> dict:
                    "closed": stats([r["pnl_r"] for r in closed]),
                    "avg_hold_hours": round(sum(holds) / len(holds), 1) if holds else None,
                    "blocked": stats(blocked),
+                   "shadow_by_setup": {k: stats(v) for k, v in sorted(shadow.items())},
                    **{f"by_{k}": {g: stats(v) for g, v in sorted(groups[k].items())} for k in
                       ("symbol", "session", "regime", "exit_reason")}}
     return out

@@ -29,7 +29,7 @@ from backend.marketdata.candles import bars_for_timeframe, get_candles, resample
 from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.instruments import active_future, ban_status, fno_universe, spot_instrument
 from backend.marketdata.store import MCX_UNDERLYINGS, SCANNED_INDICES
-from backend.signals import events, mcx_engine, mcx_trend, reversal
+from backend.signals import events, mcx_engine, mcx_trend, reversal, rsi_extreme
 from backend.signals.cash_swing import (
     _finish_run, _save, _start_run, data_quality, ensure_scan_tables, expected_last_daily_bar,
 )
@@ -389,6 +389,10 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         if rev_cfg:   # stretch → exhaustion → 1H structure break, daily-stage filtered (shadow, 25 Nov 2026)
             own = regime["regime"] if regime else None
             candidates += reversal.candidates(hourly, daily, rev_cfg, directions=tuple(icfg.directions), regime=own)
+        rsi_cfg = rsi_extreme.config_for(icfg.model_extra)
+        if rsi_cfg:   # daily RSI extreme → 1H reversal, faded both ways (shadow, 6 Dec 2026)
+            candidates += rsi_extreme.candidates(hourly, daily, rsi_cfg, directions=tuple(icfg.directions),
+                                                 regime=regime["regime"] if regime else None)
         if seg == "mcx":   # 4H regime: the daily chart as background (block strongly against / half risk)
             mcx_engine.apply_daily_context(candidates, mcx_st, regime, daily)
         note = "; ".join(n for n in ((market_note if exchange == NSE else None), results_note) if n)
@@ -487,7 +491,11 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             exit_by = days[-1]
         else:   # no time stop: target / stop / trailing stop, at the latest the session before expiry
             exit_by = last_session_before(exchange, expiry, now.date())
-        journal_rows.append(_journal_row(r, now.date(), bar_start, fill_until, exit_by, exchange))
+        own_exit = exit_by
+        if r.get("max_hold_trading_days"):   # a setup's own hold limit (RSI fade: 3–5 sessions), never past exit_by
+            own_exit = min(exit_by, exchange_days_after(exchange, now.date() - timedelta(days=1),
+                                                        int(r["max_hold_trading_days"]))[-1])
+        journal_rows.append(_journal_row(r, now.date(), bar_start, fill_until, own_exit, exchange))
     journal_add(journal_rows)
     from backend.journal.panel import review_after_scan
     panel = review_after_scan(now)    # AI review + Telegram alerts for the new shortlist

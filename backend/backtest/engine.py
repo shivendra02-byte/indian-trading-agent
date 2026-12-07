@@ -38,7 +38,7 @@ from backend.signals.setups import _relative_strength_points, apply_blocked_setu
 from tradingagents.utils.market_calendar import NSE, is_trading_day
 
 SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "stock_futures_proxy", "orb_proxy",
-            "index_futures_proxy", "nifty_options_proxy", "nr7_proxy")
+            "index_futures_proxy", "nifty_options_proxy", "nr7_proxy", "rsi_fade_proxy")
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -101,6 +101,14 @@ LIMITATIONS = {
         "The shortlist is the day's top-ranked NR7 stocks among those found; hourly history covers about 12 months, "
         "so NR7 days before it are skipped.",
         "R is before costs.",
+        *_COMMON],
+    "rsi_fade_proxy": [
+        _SURVIVORSHIP,
+        "Stock futures are approximated by the spot stock (daily RSI, 1H trigger and exit on spot bars), because "
+        "expired contracts cannot be downloaded; no F&O ban list, bid-ask spreads, lot sizing or results dates.",
+        "Hourly history covers about 12 months, so earlier extremes are skipped. MCX is replayed separately "
+        "(MCX replay), on its stored 1H bars.",
+        "Each variant (RSI 14 / RSI 2) is its own book: one open trade per stock per variant.",
         *_COMMON],
     "nifty_options_proxy": [
         "Results are in R on the NIFTY index (5-minute bars): the option's premium can't be replayed, because "
@@ -378,7 +386,7 @@ class Funnel:
 # backtest segment -> the live instrument whose rules (and exit) it replays
 SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_proxy": "index_futures",
                       "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options",
-                      "nr7_proxy": "stock_futures"}
+                      "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures"}
 
 
 def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segment: str | None = None) -> dict:
@@ -1054,6 +1062,7 @@ _SHORTLIST = {
     "cash_reversal": ("cash_reversal", "ts"), "vcp": ("vcp", "ts"),
     "nifty_options_proxy": ("nifty_options", "ts"),
     "nr7_proxy": ("stock_futures", "ts"),
+    "rsi_fade_proxy": ("stock_futures", "ts"),
 }
 OPEN_FOREVER = "9999-12-31"
 
@@ -1068,8 +1077,14 @@ def _busy_until(t: dict) -> str | None:
     return None
 
 
+def _book_id(t: dict) -> str:
+    """The position book a trade counts in: its symbol, or ``book`` when a setup keeps its own
+    (RSI fade: one book per variant, 6 Dec 2026)."""
+    return t.get("book") or t["symbol"]
+
+
 def _is_busy(book: dict, t: dict) -> bool:
-    until = book.get(t["symbol"])
+    until = book.get(_book_id(t))
     return until is not None and until > t["signal_ts"]
 
 
@@ -1084,11 +1099,11 @@ def apply_position_books(trades: list[dict], per_scan: int, scan_key: str = "ts"
     for t in trades:
         t["stacked_all"] = _is_busy(books["all"], t)
         if not t["stacked_all"] and (until := _busy_until(t)):
-            books["all"][t["symbol"]] = until
+            books["all"][_book_id(t)] = until
         if t["decision"] == "passed":
             t["stacked_passed"] = _is_busy(books["passed"], t)
             if not t["stacked_passed"] and (until := _busy_until(t)):
-                books["passed"][t["symbol"]] = until
+                books["passed"][_book_id(t)] = until
     shortlist_book: dict = {}
     scans: dict[str, list[dict]] = {}
     for t in trades:
@@ -1101,13 +1116,13 @@ def apply_position_books(trades: list[dict], per_scan: int, scan_key: str = "ts"
         for t in sorted(scans[key], key=lambda x: x["score"], reverse=True):
             if len(picked) >= per_scan:
                 break
-            if t["symbol"] in picked or _is_busy(shortlist_book, t):
+            if _book_id(t) in picked or _is_busy(shortlist_book, t):
                 skipped_short += 1
                 continue
             t["shortlisted"] = True
-            picked.add(t["symbol"])
+            picked.add(_book_id(t))
             if until := _busy_until(t):
-                shortlist_book[t["symbol"]] = until
+                shortlist_book[_book_id(t)] = until
     return {"all_trackable": sum(1 for t in trades if t["stacked_all"]),
             "passed_all_rules": sum(1 for t in trades if t.get("stacked_passed")),
             "shortlist_skips": skipped_short}
@@ -1230,6 +1245,94 @@ def run_nr7(start: date, end: date, symbols: list[dict], nifty: list[dict],
             trades.append(rec)
         if i % 20 == 0:
             progress(f"NR7 triggers {i}/{len(days)} days")
+    return trades
+
+
+RSI_FADE_PER_SCAN = 1000
+
+
+def _rsi_fade_settings() -> dict | None:
+    from backend.signals import rsi_extreme
+    return rsi_extreme.config_for(instrument_or_live("stock_futures").model_extra)
+
+
+def run_rsi_fade(start: date, end: date, symbols: list[dict], nifty: list[dict],
+                 progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
+                 funnel: Funnel | None = None) -> list[dict]:
+    """RSI overbought / oversold fade (6 Dec 2026) on **spot** bars: for every 1H bar in
+    [start, end] whose last ``watch_sessions`` completed daily bars hold an RSI extreme, the
+    live ``rsi_extreme.build()`` is run on the bars up to it (point in time); a trigger is
+    entered at its close (limit for ``entry_valid_bars`` bars) and followed on spot 1H bars with
+    the stock-futures exit, up to the variant's ``max_hold_trading_days``. Each variant is its
+    own book. Signal bars ending in the last 30 minutes are skipped, like the live scan."""
+    from backend.signals import rsi_extreme
+    from backend.signals.indicators import rsi as rsi_series
+
+    p = _rsi_fade_settings()
+    if not p:
+        raise RuntimeError("instruments.stock_futures.rsi_extreme is not enabled in this rule set")
+    funnel = funnel or Funnel()
+    entry_bars = int((instrument_or_live("stock_futures").model_extra or {}).get("entry_valid_bars", 2))
+    nifty_index = [b["ts"][:10] for b in nifty]
+    trades = []
+    for n, stock in enumerate(symbols, 1):
+        daily = get_candles(stock["spot_token"], "day", limit=5000)
+        hourly = get_candles(stock["spot_token"], "60minute", limit=20000)
+        if len(daily) < p["min_daily_bars"] + 5 or not hourly:
+            funnel.add("skipped: not enough history")
+            continue
+        d_index = [b["ts"][:10] for b in daily]
+        closes = [b["close"] for b in daily]
+        # day index → which (setup, direction) had an extreme on that daily bar
+        extreme: dict[int, set] = {}
+        for setup, v in p["variants"].items():
+            values = rsi_series(closes, v["rsi_period"])
+            for k, r in enumerate(values):
+                if r is None:
+                    continue
+                if r <= v["oversold"]:
+                    extreme.setdefault(k, set()).add((setup, "long"))
+                elif r >= v["overbought"]:
+                    extreme.setdefault(k, set()).add((setup, "short"))
+        for j, bar in enumerate(hourly):
+            day = bar["ts"][:10]
+            if day < start.isoformat() or day > end.isoformat():
+                continue
+            if bar["ts"][11:16] >= "14:15":          # entry would start in the last 30 minutes
+                continue
+            k = bisect.bisect_left(d_index, day)     # completed daily bars are [0, k)
+            pairs = set().union(*(extreme.get(x, set()) for x in range(max(0, k - p["watch_sessions"]), k)))
+            if not pairs:
+                continue
+            h_window = hourly[max(0, j - 399):j + 1]
+            d_window = daily[max(0, k - 300):k]
+            q = bisect.bisect_left(nifty_index, day)
+            regime = current_regime(nifty[max(0, q - 300):q])["regime"] if q >= 250 else None
+            for setup, direction in sorted(pairs):
+                c = rsi_extreme.build(h_window, d_window, setup, direction, p, regime)
+                if not c.get("trackable"):
+                    reason = c.get("reject_reason") or "rejected"
+                    if not reason.startswith(("waiting for", "already triggered")):
+                        funnel.add(f"{setup} rejected: " + _reason_key(reason))
+                    continue
+                funnel.add(f"{setup} triggered")
+                trigger_day = date.fromisoformat(day)
+                hold = [trigger_day] + _next_days(trigger_day, c["max_hold_trading_days"] - 1)
+                path = mark_eod([x for x in hourly[j + 1:] if x["ts"][:10] <= hold[-1].isoformat()])
+                if not path:
+                    funnel.add("skipped: no bars after the trigger")
+                    continue
+                fill_until = datetime.fromisoformat(bar["ts"]) + timedelta(hours=1 + entry_bars)
+                outcome = _simulate(c, path, fill_until.isoformat(timespec="seconds"), hold[-1], "stock_futures")
+                # shadow: every trigger is tracked live whatever its score, so every valid one counts here too
+                rec = _record(c, stock["symbol"], bar["ts"], _decision(c, 0), outcome)
+                pat = c.get("pattern") or {}
+                rec.update(data="hourly", untested=None, book=f"{setup}:{stock['symbol']}",
+                           rsi=pat.get("rsi"), rsi_day=pat.get("signal_day"), stop_type="move extreme",
+                           target_type=f"daily {p['variants'][setup]['target_ema']} EMA")
+                trades.append(rec)
+        if n % 10 == 0:
+            progress(f"RSI fade {n}/{len(symbols)} stocks")
     return trades
 
 
@@ -1434,7 +1537,8 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
             runner = {"cash_swing": run_cash_swing, "cup_handle": run_cup_handle, "wolfe": run_wolfe, "orb_proxy": run_orb,
                       "cash_reversal": run_cash_reversal, "vcp": run_vcp,
                       "stock_futures_proxy": run_futures_proxy, "index_futures_proxy": run_index_futures,
-                      "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7}[segment]
+                      "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7,
+                      "rsi_fade_proxy": run_rsi_fade}[segment]
             funnel = Funnel()
             trades = runner(start, end, symbols, nifty, lambda msg: _update(run_id, progress=msg),
                             daily_only=daily_only, funnel=funnel)
@@ -1444,6 +1548,8 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                 block_name, scan_key = _SHORTLIST[segment]
                 per_scan = (cup_handle_settings()["shortlist"] if segment == "cup_handle"
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
+                            # shadow RSI fade: every trigger counts (one open trade per stock per variant)
+                            else RSI_FADE_PER_SCAN if segment == "rsi_fade_proxy"
                             # every NIFTY option signal is a trade (one book per setup); the option
                             # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
                             else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"

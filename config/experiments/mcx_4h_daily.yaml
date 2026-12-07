@@ -122,6 +122,8 @@ global:
     - cash_reversal                # the cash reversal book (replaces Wolfe Wave)
     - vcp                          # Minervini VCP breakouts (cash), shadow until backtested
     - nr7                          # NR7 breakouts (stock futures), shadow until its backtest shows an edge (4 Dec 2026)
+    - rsi14_fade                   # daily RSI 14 at 30/70 → 1H reversal, faded both ways (6 Dec 2026), shadow until backtested
+    - rsi2_fade                    # the same with RSI 2 at 10/90 (Connors-style), side by side
     - cash_swing                   # 4 Dec 2026 trim: flat before costs (batch #1: 45 trades, 0.00R) → shadow until a trimmed version proves itself
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
     interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
@@ -294,6 +296,21 @@ instruments:
       long_stages: [1, 2]          # daily stage: no longs in Stage 3/4 (no falling knives) ...
       short_stages: [3, 4]         # ... no shorts in Stage 1/2
       require_stage: true
+    rsi_extreme: &rsi_extreme      # RSI overbought/oversold fade, SHADOW (asked 6 Dec 2026; backend/signals/rsi_extreme.py)
+      enabled: true                # daily RSI picks the extreme, a 1H reversal times the entry; both sides, no trend filter
+      variants:                    # each its own setup, compared side by side
+        - {setup: rsi14_fade, rsi_period: 14, oversold: 30, overbought: 70, target_ema: 20, trigger_ema: 20, max_hold_trading_days: 5}
+        - {setup: rsi2_fade, rsi_period: 2, oversold: 10, overbought: 90, target_ema: 5, trigger_ema: 9, max_hold_trading_days: 3}
+      watch_sessions: 2            # the extreme on one of the last 2 completed daily bars
+      trigger_lookback: 3          # 1H trigger: first close beyond the last 3 bars' high (low for shorts) ...
+                                   # ... and beyond the variant's 1H trigger_ema (20 / 9); only the first trigger per extreme
+      atr_period: 14
+      stop_buffer_atr: 0.25        # stop beyond the move's extreme + 0.25 1H ATR (at least 1 1H ATR)
+      min_stop_atr: 1.0
+      max_stop_daily_atr: 1.5      # wider than 1.5 daily ATR → rejected
+      min_rr: 1.0                  # target = the daily mean (target_ema); rejected when it is under 1R away
+      max_rr: 3.0
+      min_daily_bars: 60
   index_futures:
     shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
@@ -371,6 +388,7 @@ instruments:
       short_regimes: [STRONG_DOWN, MODERATE_DOWN, HIGH_VOL]   # HIGH_VOL only with the daily trend down
       long_regimes: [STRONG_UP, MODERATE_UP, HIGH_VOL]        # moderate uptrend allowed since 27 Nov 2026
     reversal: *reversal_intraday     # each commodity's own daily stage (continuous daily bars)
+    rsi_extreme: *rsi_extreme        # RSI fade on each commodity's continuous daily + stitched 1H (shadow, 6 Dec 2026)
   index_options:                   # NIFTY / BANKNIFTY — built in a later step
     enabled: false
     primary_tf: 10minute
