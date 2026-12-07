@@ -189,7 +189,19 @@ def store_silverm(db, h, daily_end, scale=1.0):
     save_candles(701, "day", [{**b, "date": b["ts"]} for b in daily if b["ts"][:10] <= daily_end])
 
 
-class LiveScanTests(IsolatedStateTestCase, unittest.TestCase):
+
+class DailyModel:
+    """7 Dec 2026: live MCX moved to the 4H regime; these tests cover the daily-regime model,
+    so they run under its baseline rule set (``mcx_daily_regime``)."""
+    def setUp(self):
+        super().setUp()
+        from backend.decision.config import available_rule_sets, use_config
+        cm = use_config(available_rule_sets()["mcx_daily_regime"])
+        cm.__enter__()
+        self.addCleanup(cm.__exit__, None, None, None)
+
+
+class LiveScanTests(DailyModel, IsolatedStateTestCase, unittest.TestCase):
     def test_hourly_mcx_scan_journals_the_trend_short(self):
         from datetime import datetime
         from backend.journal.store import ensure_journal_table
@@ -208,7 +220,7 @@ class LiveScanTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual((rows[0]["direction"], rows[0]["decision"]), ("short", "shortlisted"))
 
 
-class ReplayTests(IsolatedStateTestCase, unittest.TestCase):
+class ReplayTests(DailyModel, IsolatedStateTestCase, unittest.TestCase):
     def test_replay_finds_the_trend_shorts_only_with_the_new_rules(self):
         from backend.mcx_replay import replay
         store_silverm(self.db, hourly(falling_legs()), "2026-11-24")

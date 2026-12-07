@@ -359,12 +359,16 @@ instruments:
     primary_tf: 60minute
     confirmation_tfs: [2h, 4h]
     context_tfs: [day]
-    context_must_not_oppose: [day]
+    context_must_not_oppose: []    # 7 Dec 2026: the daily chart is no longer a hard veto (4H regime + daily_context below)
     directions: [long, short]
     shortlist_per_scan: 5
     entry_valid_bars: 2
     hold_trading_days: 3           # RBI/Budget/results checked for these days after entry (no time exit, see time_stop)
     time_stop: true                # 2 Dec 2026: MCX trades held at most 3 trading days (replay: no change in R, matches the few-hours-to-3-days plan)
+    regime_timeframe: 4h           # 7 Dec 2026 (live, asked: gold/silver/gas sat in daily-down / 4H-up conflicts for days): regime from completed 4H bars
+    regime_4h: {min_daily_bars: 100, ema_slope_bars: 6, instability_window: 12, instability_changes: 4, confirm_days: 2}
+                                   # 4H bars: 100 ≈ 25 sessions; a new label must hold 2 completed 4H bars
+    daily_context: {enabled: true, strong_adx: 30, against_risk_mult: 0.5}   # strong daily trend against (ADX ≥ 30) = no trade; other daily trend against = half risk
     exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 1.5}   # 30 Nov 2026: trail 2.0 → 1.5 ATR (NSE + MCX futures)
                                    # stop to breakeven after 1R, then 2 ATR behind the best close; futures exit by the session before expiry
     no_entry_first_minutes: 15
