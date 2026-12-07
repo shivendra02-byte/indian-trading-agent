@@ -376,8 +376,7 @@ instruments:
     value_per_point: {GOLDM: 10, SILVERM: 5, CRUDEOILM: 10, NATGASMINI: 250,
                       COPPER: 2500, ZINC: 5000, ZINCMINI: 1000}   # ₹ per ₹1/kg; ZINCMINI scanned from 3 Dec 2026, COPPER/ZINC only for My futures trades
     one_lot_max_risk_pct: 3.5      # agreed 25 Nov 2026: sizing stays 1%, but when even 1 lot risks more, take 1 lot
-    max_lot_risk_rupees:           # agreed 26 Nov 2026: skip the trade when one lot's stop risks more than this (checked after the 3 ATR cap)
-      SILVERM: 25000            # 2 Dec 2026: was 15,000 (replay: the cap blocked most silver signals); 2.5% of capital
+    max_lot_risk_rupees: {}        # 7 Dec 2026: SILVERM ₹25,000 cap removed (replay: it blocked 3 silver signals, +2.2R); the 3.5% one-lot rule still applies
                                    # if it risks ≤ 3.5% (₹35,000) — lets gold/silver trade with wide stops; crude isn't sized up
     breakdown_shorts:              # agreed 25 Nov 2026: short breakdowns below the 20-bar low (gold, silver, crude, gas)
       enabled: true

@@ -18,8 +18,20 @@ class LotsWithinRiskTests(unittest.TestCase):
         self.assertEqual(lots_within_risk("mcx", 35_001), (0, None))
         self.assertEqual(lots_within_risk("stock_futures", 21_144), (0, None))  # NSE unchanged
 
+    def test_silverm_cap_removed_live(self):
+        # 7 Dec 2026: the ₹25,000 SILVERM cap is gone; only the 3.5% one-lot rule (₹35,000) remains
+        from backend.decision.config import lot_risk_cap, lots_within_risk
+        self.assertIsNone(lot_risk_cap("mcx", "SILVERM"))
+        self.assertEqual(lots_within_risk("mcx", 28_148, "SILVERM")[0], 1)
+        self.assertEqual(lots_within_risk("mcx", 35_001, "SILVERM"), (0, None))
+
     def test_silverm_rupee_cap(self):
-        # agreed 26 Nov 2026 at ₹15,000, raised to ₹25,000 on 2 Dec: a SILVERM lot risking more is skipped
+        # agreed 26 Nov 2026 at ₹15,000, raised to ₹25,000 on 2 Dec, removed live 7 Dec (baseline rule set)
+        from backend.decision.config import available_rule_sets, use_config
+        with use_config(available_rule_sets()["mcx_silver_cap_25k"]):
+            self._silverm_rupee_cap()
+
+    def _silverm_rupee_cap(self):
         from backend.decision.config import lot_risk_cap, lots_within_risk
         self.assertEqual(lot_risk_cap("mcx", "SILVERM"), 25000)
         self.assertIsNone(lot_risk_cap("mcx", "GOLDM"))
