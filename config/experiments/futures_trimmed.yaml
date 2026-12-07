@@ -112,6 +112,10 @@ global:
       enabled: true
       max_per_day: 10              # its own budget, outside max_ai_evaluations_day
       include_shadow_strategies: false
+    shadow_ideas:                  # 7 Dec 2026: shadow-strategy trades sent as labelled ideas (rules only, unproven; no limits, no stop-move messages)
+      enabled: true
+      max_per_day: 4
+      max_per_scan: 1
   shadow_strategies:               # agreed 23 Nov 2026: scanned + journal-tracked, no AI review, no Telegram
     - cup_handle
     - wolfe

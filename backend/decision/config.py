@@ -176,6 +176,15 @@ class ShadowReviewCfg(_Strict):
     include_shadow_strategies: bool = False   # also review records of setups in global.shadow_strategies
 
 
+class ShadowIdeasCfg(_Strict):
+    """7 Dec 2026: send shadow-strategy trades as labelled ideas (rules only, unproven).
+    The trade, its book and its tracking are unchanged; no AI review, no limits, no stop-move messages."""
+    enabled: bool = False
+    max_per_day: int = Field(default=4, ge=0, le=50)
+    max_per_scan: int = Field(default=1, ge=1, le=10)
+    setups: list[str] = []          # empty = every setup / segment in global.shadow_strategies
+
+
 class AiPanelCfg(_Strict):
     """AI review of shortlisted trades (one Claude call per trade, at most
     ``limits.max_ai_evaluations_day`` a day). Only reviews: it approves or rejects,
@@ -200,6 +209,7 @@ class AiPanelCfg(_Strict):
     # scan, portfolio limit). The verdict is only stored (panel.shadow) to measure whether the AI's
     # approvals beat its rejections; it never alerts or changes a trade and is outside the live budget.
     shadow_review: ShadowReviewCfg | None = None
+    shadow_ideas: ShadowIdeasCfg | None = None
 
     @field_validator("reviews_per_day")
     @classmethod
