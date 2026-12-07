@@ -702,7 +702,75 @@ def review_after_scan(now: datetime | None = None) -> dict:
     if os.getenv("TRADINGAGENTS_AI_PANEL", "on").strip().lower() in {"off", "0", "false", "no"}:
         return {"status": "skipped", "reason": "TRADINGAGENTS_AI_PANEL=off"}
     try:
-        return review_pending(now)
+        out = review_pending(now)
     except Exception as exc:
         log.exception("AI panel failed")
-        return {"status": "error", "reason": f"{type(exc).__name__}"}
+        out = {"status": "error", "reason": f"{type(exc).__name__}"}
+    try:   # 7 Dec 2026: shadow trades as labelled ideas; never fails a scan
+        ideas = shadow_idea_alerts(now)
+        if isinstance(out, dict) and ideas.get("sent"):
+            out["shadow_ideas"] = ideas
+    except Exception:
+        log.exception("shadow idea alerts failed")
+    return out
+
+
+def build_shadow_idea(rec: dict) -> str:
+    e = html.escape
+    extra = rec.get("extra") or {}
+    arrow = "BUY" if rec["direction"] == "long" else "SELL"
+    name = extra.get("tradingsymbol") or extra.get("option_symbol") or rec["symbol"]
+    until = (rec.get("fill_until") or "").replace("T", " ")[:16]
+    lines = [
+        "<b>🧪 Shadow idea — on trial, not proven (rules only, not AI-reviewed)</b>",
+        f"<b>{arrow} {e(name)}</b> · {e(SEGMENT_LABEL.get(rec['segment'], rec['segment']))} · {e(_setup_label(rec))}",
+        f"Entry (limit): {rec['entry']} · valid until {e(until)}",
+        f"Stop: {rec['stop']} · Target: {rec['target']} · R:R {rec.get('rr')}",
+        f"Size: {e(_size_text(rec))} · Score {round(rec.get('score') or 0)} · Regime {e(str(rec.get('regime') or '-'))}",
+        _exit_line(rec),
+    ]
+    if extra.get("event_note"):
+        lines.append(f"⚠️ {e(extra['event_note'])}")
+    lines.append("This book has no proven edge yet. No stop-move messages follow. "
+                 "Mark it Taken in the Trade Journal if you trade it; reviewed every Saturday.")
+    return "\n".join(lines)
+
+
+def shadow_idea_alerts(now: datetime | None = None) -> dict:
+    """Send the best new shortlisted shadow-strategy trade(s) of each scan as a labelled idea,
+    up to ``ai_panel.shadow_ideas.max_per_day``. Stored as ``panel.shadow_idea``; the record's
+    decision, tracking and the live limits are untouched."""
+    from backend.system_state import is_paused
+    cfg_all = get_config()
+    cfg = cfg_all.global_.ai_panel.shadow_ideas
+    if cfg is None or not cfg.enabled or is_paused():
+        return {"sent": []}
+    now = now or datetime.now()
+    today = now.date().isoformat()
+    rows = list_records("decision = ? AND signal_date = ?", ("shortlisted", today), limit=2000)
+    def wanted(r):
+        if not cfg_all.global_.is_shadow(r["segment"], r.get("setup")):
+            return False
+        return not cfg.setups or r.get("setup") in cfg.setups or r["segment"] in cfg.setups
+    rows = [r for r in rows if wanted(r)]
+    sent_today = sum(1 for r in rows if (r.get("panel") or {}).get("shadow_idea") == "sent")
+    left = cfg.max_per_day - sent_today
+    now_iso = now.isoformat(timespec="seconds")
+    fresh = [r for r in rows if not (r.get("panel") or {}).get("shadow_idea")
+             and (r.get("fill_until") or "") > now_iso]
+    done = {r.get("signal_ts") for r in rows if (r.get("panel") or {}).get("shadow_idea")}   # a scan is sent once
+    by_scan: dict[str, list[dict]] = {}
+    for r in fresh:
+        if r.get("signal_ts") not in done:
+            by_scan.setdefault(r.get("signal_ts") or "", []).append(r)
+    sent = []
+    for ts in sorted(by_scan):
+        for r in sorted(by_scan[ts], key=lambda x: x.get("score") or 0, reverse=True)[:cfg.max_per_scan]:
+            if left <= 0:
+                return {"sent": sent, "skipped": "daily shadow-idea limit reached"}
+            status = _send(build_shadow_idea(r))
+            update_record(r["id"], {"panel": {**(r.get("panel") or {}), "shadow_idea": status}})
+            if status == "sent":
+                sent.append(r["symbol"])
+                left -= 1
+    return {"sent": sent}
