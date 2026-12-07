@@ -31,6 +31,8 @@ from backend.research.data import daily_bars, point_value
 
 LIMITS_STOCKS = [
     "Universe = today's F&O stocks (survivorship); stocks that left F&O or were delisted are missing.",
+    "Stored closes are not adjusted for splits / bonuses; one-day moves matching a usual split or bonus "
+    "ratio are adjusted here (listed in the results), other big jumps are flagged on the trade.",
     "Spot closes stand in for futures; the futures basis and roll are covered only by the cost model.",
     "Fills at the next day's close; lot sizes are today's; borrowing is via futures (no short-sale limits).",
     "Median/IQR of the spread are fixed at each monthly formation (the paper re-fits daily).",
@@ -40,6 +42,54 @@ LIMITS_METALS = [
     "Trades the GOLDM/SILVERM spread even when the cointegration test fails (recorded per month).",
     "Fills at the next day's close; ₹ per point per lot from the YAML (GOLDM 10, SILVERM 5).",
 ]
+
+
+# --- data quality (7 Dec 2026) ---------------------------------------------------------------------
+# The stored daily candles are never re-adjusted after a split or bonus, so one leg can halve
+# overnight. On a log spread whose IQR is ~0.05 that is a ~14R "win" or "loss" no future would
+# have made (exchanges adjust futures for corporate actions). The stock-pairs backtest showed
+# +5R a trade, +59R of +65R in one quarter — the signature of such a jump.
+
+# price ratios (new / old) of the usual splits (face value 10→5, 10→2, 10→1, …) and bonuses
+# (1:1 → 1/2, 1:2 → 2/3, 2:1 → 1/3, 3:1 → 1/4, 1:3 → 3/4, 3:2 → 2/5), plus consolidations
+SPLIT_RATIOS = (1 / 2, 1 / 3, 2 / 3, 1 / 4, 3 / 4, 1 / 5, 2 / 5, 1 / 10, 1 / 20, 2.0, 5.0, 10.0)
+SPLIT_TOLERANCE = 0.02         # the day's ratio within 2% of one of them
+SPLIT_MIN_MOVE = 0.25          # and a move of at least |ln r| 0.25 (smaller ratios look like normal days)
+JUMP_FLAG = 0.20               # any other one-day |ln move| ≥ 0.20 inside a trade is flagged
+
+
+def adjust_splits(closes: dict[str, float]) -> tuple[dict[str, float], list[dict]]:
+    """Back-adjust a daily close series for one-day moves that match a usual split / bonus ratio:
+    every close before the move is multiplied by the ratio (as data vendors do). Returns the
+    adjusted series and the adjustments made."""
+    days = sorted(closes)
+    events: list[tuple[int, float]] = []
+    for k in range(1, len(days)):
+        r = closes[days[k]] / closes[days[k - 1]]
+        if abs(math.log(r)) < SPLIT_MIN_MOVE:
+            continue
+        match = next((m for m in SPLIT_RATIOS if abs(r / m - 1) <= SPLIT_TOLERANCE), None)
+        if match:
+            events.append((k, match))
+    if not events:
+        return dict(closes), []
+    factor = [1.0] * len(days)
+    for k, m in events:
+        for j in range(k):
+            factor[j] *= m
+    adjusted = {d: closes[d] * factor[j] for j, d in enumerate(days)}
+    return adjusted, [{"date": days[k], "ratio": round(m, 4)} for k, m in events]
+
+
+def _max_jump(series: dict[str, float], start: str, end: str) -> float:
+    """Largest one-day |ln move| of a close series between two dates (inclusive)."""
+    days = [d for d in sorted(series) if start <= d <= end]
+    worst, prev = 0.0, None
+    for d in days:
+        if prev is not None and prev > 0 and series[d] > 0:
+            worst = max(worst, abs(math.log(series[d] / prev)))
+        prev = series[d]
+    return worst
 
 
 # --- statistics -------------------------------------------------------------------------------
@@ -120,10 +170,15 @@ def _form(day_idx: int, dates: list[str], series: dict[str, dict[str, float]], p
     window = dates[max(0, day_idx - fd):day_idx]
     if len(window) < fd * 0.9:
         return {"pairs": [], "tested": 0, "passed": 0, "reason": "not enough history"}
-    names = [s for s, c in series.items() if eligible(s, dates[day_idx]) and all(d in c for d in window)]
+    # 7 Dec 2026: a series needs closes on ``min_coverage`` of the window, not on every date. Demanding
+    # every date of a 500-day window let one missing bar (a late MCX daily sync, a special session in
+    # another series) block a whole month: GOLDM/SILVERM never formed in ~9 years.
+    need = float(p.get("min_coverage", 0.97)) * len(window)
+    names = [s for s, c in series.items() if eligible(s, dates[day_idx]) and sum(d in c for d in window) >= need]
     if len(names) < 2:
-        return {"pairs": [], "tested": 0, "passed": 0, "reason": "fewer than 2 stocks with full history"}
-    logp = np.log(np.array([[series[s][d] for s in names] for d in window]))
+        return {"pairs": [], "tested": 0, "passed": 0,
+                "reason": f"fewer than 2 series with closes on {p.get('min_coverage', 0.97):.0%} of the window"}
+    logp = np.log(np.array(_filled(window, [series[s] for s in names])))
     if force_pairs:
         idx = {s: k for k, s in enumerate(names)}
         cands = []
@@ -152,6 +207,21 @@ def _form(day_idx: int, dates: list[str], series: dict[str, dict[str, float]], p
         q1, med, q3 = np.percentile(e, [25, 50, 75])
         c["median"], c["iqr"] = float(med), float(q3 - q1)
     return {"pairs": [c for c in chosen if c["iqr"] > 0], "tested": tested, "passed": len(passing)}
+
+
+def _filled(window: list[str], cols: list[dict[str, float]]) -> list[list[float]]:
+    """Rows = window dates, columns = series; a missing close takes the last close before it (or,
+    at the start of the window, the first close inside it). Point in time: only window data."""
+    out = []
+    last = [next((c[d] for d in window if d in c), None) for c in cols]
+    for d in window:
+        row = []
+        for j, c in enumerate(cols):
+            if d in c:
+                last[j] = c[d]
+            row.append(last[j])
+        out.append(row)
+    return out
 
 
 def _lots(pair: dict, px: float, py: float, risk_e: float, p: dict, unit: Callable[[str], float | None]) -> dict:
@@ -200,7 +270,9 @@ def simulate(series: dict[str, dict[str, float]], p: dict, start: str | None = N
     cost = rcfg.cost_bps(cost_kind) / 1e4
     trades: list[dict] = []
     funnel = {"formations": 0, "pairs_tested": 0, "pairs_passed": 0, "pairs_chosen": 0, "signals": 0,
-              "skipped_lots": 0, "skipped_beyond_stop": 0, "skipped_beyond_max_entry": 0}
+              "skipped_lots": 0, "skipped_beyond_stop": 0, "skipped_beyond_max_entry": 0,
+              "formations_without_pairs": 0, "trades_with_price_jump": 0}
+    no_pairs: dict[str, int] = {}
     formations: list[dict] = []
     active: list[dict] = []
     open_pos: dict[tuple[str, str], dict] = {}
@@ -236,7 +308,7 @@ def simulate(series: dict[str, dict[str, float]], p: dict, start: str | None = N
                                  "px0": px, "py0": py, "lots": lots, "days": 0, "best": 0.0, "worst": 0.0}
             elif action == "exit" and key in open_pos:
                 pos = open_pos.pop(key)
-                trades.append(_close(pos, d, e, q, px, py, info["reason"], cost))
+                trades.append(_close(pos, d, e, q, px, py, info["reason"], cost, series))
         # 2. monthly formation
         if month != d[:7] and (not start or d >= start or open_pos) and (not end or d <= end):
             month = d[:7]
@@ -245,6 +317,10 @@ def simulate(series: dict[str, dict[str, float]], p: dict, start: str | None = N
             funnel["pairs_tested"] += form["tested"]
             funnel["pairs_passed"] += form["passed"]
             funnel["pairs_chosen"] += len(form["pairs"])
+            if not form["pairs"]:
+                funnel["formations_without_pairs"] += 1
+                why = form.get("reason") or ("no pair passed the tests" if not form["passed"] else "none kept")
+                no_pairs[why] = no_pairs.get(why, 0) + 1
             formations.append({"month": month, "pairs": [f"{c['y']}/{c['x']}" for c in form["pairs"]],
                                "tested": form["tested"], "passed": form["passed"], "reason": form.get("reason")})
             keys = {(c["y"], c["x"]) for c in form["pairs"]}
@@ -284,15 +360,19 @@ def simulate(series: dict[str, dict[str, float]], p: dict, start: str | None = N
         py, px = series[pair["y"]][last_y], series[pair["x"]][last_x]
         e = math.log(py) - pair["a"] - pair["b"] * math.log(px)
         q_now = (e - pair["median"]) / pair["iqr"]
-        t = _close(pos, min(last_x, last_y), e, q_now, px, py, None, cost)
+        t = _close(pos, min(last_x, last_y), e, q_now, px, py, None, cost, series)
         t.update(status="open", exit_date=None, exit_price=None, exit_reason=None)
         t["extra"].update(last_date=min(last_x, last_y), q_now=round(q_now, 2))
         trades.append(t)
-    return trades, {"funnel": funnel, "formations": formations[-24:]}
+    funnel["trades_with_price_jump"] = sum(1 for t in trades if t["extra"].get("price_jump"))
+    return trades, {"funnel": funnel, "formations": formations[-24:], "no_pairs_reasons": no_pairs}
 
 
-def _close(pos: dict, d: str, e: float, q: float, px: float, py: float, reason: str | None, cost: float) -> dict:
+def _close(pos: dict, d: str, e: float, q: float, px: float, py: float, reason: str | None, cost: float,
+           series: dict[str, dict[str, float]] | None = None) -> dict:
     pair = pos["pair"]
+    jump = max(_max_jump(series[pair["y"]], pos["entry_date"], d), _max_jump(series[pair["x"]], pos["entry_date"], d)) \
+        if series else 0.0
     gross = pos["side"] * (e - pos["e0"]) / pos["risk_e"]
     cost_r = 2 * cost * (1 + pair["b"]) / pos["risk_e"]
     pnl_r = gross - cost_r
@@ -317,6 +397,7 @@ def _close(pos: dict, d: str, e: float, q: float, px: float, py: float, reason: 
                   "days": pos["days"], "mfe_r": round(pos["best"], 2), "mae_r": round(pos["worst"], 2),
                   "cost_r": round(cost_r, 3), "imbalance_pct": lots.get("imbalance_pct"),
                   "risk_rupees": lots.get("risk_rupees"), "risk_vs_1r": lots.get("risk_vs_1r"),
+                  "max_leg_jump": round(jump, 3), "price_jump": jump >= JUMP_FLAG,
                   "note": "entry/exit 'price' columns show the q-score"},
     }
 
@@ -329,13 +410,16 @@ def _stock_series(p: dict) -> tuple[dict[str, dict[str, float]], Callable[[str, 
     from backend.research.data import ensure_tables
     ensure_tables()
     series, turnover, units = {}, {}, {}
+    adjustments: dict[str, list[dict]] = {}
     for s in fno_universe():
         if not s["spot_token"]:
             continue
         bars = get_candles(s["spot_token"], "day", limit=int(p["formation_days"]) + 1200)
         if len(bars) < int(p["formation_days"]) * 0.9:
             continue
-        series[s["symbol"]] = _closes(bars)
+        series[s["symbol"]], events = adjust_splits(_closes(bars))
+        if events:
+            adjustments[s["symbol"]] = events
         units[s["symbol"]] = float(s["lot_size"]) if s.get("lot_size") else None
         turnover[s["symbol"]] = {b["ts"][:10]: b["close"] * (b.get("volume") or 0) for b in bars}
     floor = float(p.get("min_turnover_cr", 100)) * 1e7
@@ -351,7 +435,7 @@ def _stock_series(p: dict) -> tuple[dict[str, dict[str, float]], Callable[[str, 
                     avg[name] = sum(vals) / len(vals)
             cache[d] = set(sorted((n for n, v in avg.items() if v >= floor), key=lambda n: -avg[n])[:limit])
         return sym in cache[d]
-    return series, eligible, units
+    return series, eligible, units, adjustments
 
 
 def _run(key: str, p: dict, start: str | None, end: str | None) -> tuple[list[dict], dict]:
@@ -361,11 +445,14 @@ def _run(key: str, p: dict, start: str | None, end: str | None) -> tuple[list[di
         units = {name: point_value(name)[0] for name in legs}
         return simulate(series, p, start, end, force_pairs=[(legs[0], legs[1])],
                         unit=lambda s: units.get(s), cost_kind="mcx")
-    series, eligible, units = _stock_series(p)
+    series, eligible, units, adjustments = _stock_series(p)
     if p.get("same_sector_only"):
         from backend.concentration import get_sector_for_ticker
-        return simulate_by_sector(series, p, start, end, eligible, units, get_sector_for_ticker)
-    return simulate(series, p, start, end, eligible=eligible, unit=lambda s: units.get(s))
+        trades, extra = simulate_by_sector(series, p, start, end, eligible, units, get_sector_for_ticker)
+    else:
+        trades, extra = simulate(series, p, start, end, eligible=eligible, unit=lambda s: units.get(s))
+    extra["split_adjustments"] = adjustments
+    return trades, extra
 
 
 def simulate_by_sector(series, p, start, end, eligible, units, sector_of):

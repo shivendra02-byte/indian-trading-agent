@@ -14,6 +14,7 @@ from typing import Callable, Iterable
 from backend.metrics import risk_metrics
 
 MIN_SAMPLE = 30
+RATIO_KEYS = ("sharpe_trade", "sortino_trade", "sharpe_annual", "sortino_annual", "calmar")
 BEAR_SHARE = 0.16          # the worst 16% of quarters (one sigma), as in Sepp & Lucic
 
 
@@ -47,6 +48,9 @@ def stats(trades: Iterable[dict], min_sample: int = MIN_SAMPLE) -> dict:
     days = [(date.fromisoformat(str(t["exit_date"])[:10]) - date.fromisoformat(str(t["entry_date"])[:10])).days
             for t in closed if t.get("exit_date") and t.get("entry_date")]
     worst_q = min(quarters.items(), key=lambda kv: kv[1]) if quarters else None
+    ratios = risk_metrics((t.get("exit_date"), float(t["pnl_r"])) for t in closed)
+    if n < min_sample:   # 7 Dec 2026: ratios from a handful of trades are noise (Sharpe -10.5 on 9 trades)
+        ratios = {**ratios, **{k: None for k in RATIO_KEYS}, "ratios_hidden": True}
     return {
         "n": n,
         "sufficient": n >= min_sample,
@@ -63,7 +67,7 @@ def stats(trades: Iterable[dict], min_sample: int = MIN_SAMPLE) -> dict:
         if quarters else None,
         "avg_days": round(sum(days) / len(days), 1) if days else None,
         "pnl_rupees": round(sum(float(t.get("pnl_rupees") or 0) for t in closed), 0),
-        **risk_metrics((t.get("exit_date"), float(t["pnl_r"])) for t in closed),
+        **ratios,
     }
 
 
