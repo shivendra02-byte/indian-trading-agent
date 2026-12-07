@@ -6,7 +6,7 @@ import unittest
 from datetime import date, timedelta
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import BeforeDec8, IsolatedStateTestCase
 
 
 def _row(pnl, day, **kw):
@@ -67,7 +67,7 @@ class StageAndTagTests(unittest.TestCase):
         self.assertEqual(tag_trade({**rec, "pnl_r": -1.0, "exit_reason": "stop"}, [], []), ["bad_entry"])
 
 
-class LiveVsBacktestTests(IsolatedStateTestCase, unittest.TestCase):
+class LiveVsBacktestTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def expectation(self, **kw):
         return {"stock_futures": {"run_id": 47, "same_rules_as_live": True,
                                   "shortlisted": {"n": 148, "win_rate": 45.0, "avg_r": 0.0, "sd_r": 1.2, **kw}}}

@@ -33,7 +33,7 @@ from backend.journal.dedupe import dedupe_same_trade
 log = logging.getLogger(__name__)
 
 RUN_AT = time(8, 0)                      # Saturday, after Friday's MCX close
-CASH_SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp")
+CASH_SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52")
 PAPER_DECISIONS = ("shortlisted", "approved")
 STOP_EXITS = ("stop", "gap_stop")
 AFTER_EXIT_BARS = 5
@@ -45,7 +45,7 @@ ROLLING_WEEKS = 8                       # the stats behind the verdicts; the wee
 RATIO_KEYS = ("sharpe_trade", "sortino_trade", "sharpe_annual", "sortino_annual", "calmar")
 LIVE_VS_BACKTEST_MIN = 10               # fewer live trades: no inside/outside verdict
 NSE_SEGMENTS = ("stock_futures", "index_futures", "nifty_options", "cash_swing", "cup_handle", "wolfe",
-                "cash_reversal", "vcp")
+                "cash_reversal", "vcp", "high52")
 
 TAGS = {
     "bad_entry": "Stopped out without ever reaching +0.5R",
@@ -64,7 +64,7 @@ USER_DEVIATION_R = 0.25                 # your result vs the rules' result: smal
 
 # Journal segment (+ ORB setup) -> backtest segment used for the expectation.
 BACKTEST_SEGMENT = {"cash_swing": "cash_swing", "cup_handle": "cup_handle", "wolfe": "wolfe",
-                    "cash_reversal": "cash_reversal", "vcp": "vcp",
+                    "cash_reversal": "cash_reversal", "vcp": "vcp", "high52": "high52",
                     "stock_futures": "stock_futures_proxy", "index_futures": "index_futures_proxy"}
 
 

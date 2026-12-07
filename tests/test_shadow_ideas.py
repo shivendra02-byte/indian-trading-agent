@@ -12,7 +12,7 @@ def rec(**kw):
     base = dict(instrument_token=1, exchange="NFO", signal_date="2026-12-07", signal_ts="2026-12-07T10:15:00",
                 direction="short", regime="STRONG_UP", score=70, entry=100.0, stop=101.0, target=98.0,
                 entry_date="2026-12-07", fill_until="2026-12-07T11:00:00", time_stop_date="2026-12-07",
-                segment="stock_futures", symbol="RELIANCE", setup="orb", decision="shortlisted")
+                segment="stock_futures", symbol="RELIANCE", setup="trend_pullback", decision="shortlisted")
     return {**base, **kw}
 
 

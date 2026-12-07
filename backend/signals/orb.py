@@ -1,5 +1,13 @@
 """Opening range breakout (ORB) — an intraday strategy for stock futures.
 
+7 Dec 2026 (live, asked after the evidence review): the universe is the day's **stocks in play** —
+Zarattini, Barbon & Aziz (2024) found ORB profitable only on stocks with unusual opening volume.
+``strategies.orb.ranking: relative_volume``: of the ``candidate_pool`` most liquid F&O stocks, the
+opening range's volume (spot, first ``range_minutes``) is compared with the same window's average
+over the previous ``rv_days`` sessions; the top ``in_play_size`` with at least ``min_rel_volume``
+are traded, only in the direction the opening range moved (``direction_from_open``). The ranking is
+made once a day (table ``orb_in_play``); ``ranking: turnover`` restores the old top-25 universe.
+
 Agreed 21 Nov 2026: one of the stock-futures strategies (journal segment
 ``stock_futures``, setup ``orb``), sharing the F&O book limits; universe = the
 most liquid F&O stocks (``instruments.stock_futures.orb_universe_size``).
@@ -51,7 +59,42 @@ def settings() -> dict:
         "weights": x.get("score_weights", {"volume": 30, "nifty_alignment": 25, "relative_strength": 15,
                                            "range_quality": 15, "close_strength": 15}),
         "mode": cfg.global_.selection.mode,
+        "ranking": x.get("ranking", "turnover"), "in_play_size": int(x.get("in_play_size", 20)),
+        "candidate_pool": int(x.get("candidate_pool", 120)), "rv_days": int(x.get("rv_days", 14)),
+        "min_rel_volume": float(x.get("min_rel_volume", 1.0)),
+        "direction_from_open": bool(x.get("direction_from_open", False)),
+        "results_check": bool(x.get("results_check", True)),
+        "volume_required": bool(x.get("volume_required", True)),
     }
+
+
+def opening_volume(day_bars: Sequence[dict], n_or: int) -> float | None:
+    """Volume of the opening range (first ``n_or`` bars from 09:15), or None when incomplete."""
+    if len(day_bars) < n_or or day_bars[0]["ts"][11:16] != "09:15":
+        return None
+    return float(sum(b.get("volume") or 0 for b in day_bars[:n_or]))
+
+
+def relative_volume(by_day: dict[str, list[dict]], day: str, n_or: int, rv_days: int) -> float | None:
+    """Opening-range volume on ``day`` ÷ its average over the previous ``rv_days`` sessions (the
+    paper's "Relative Volume"). None when today's range or at least 5 earlier ranges are missing."""
+    today = opening_volume(by_day.get(day, []), n_or)
+    if not today:
+        return None
+    earlier = [v for d in sorted(k for k in by_day if k < day)[-rv_days:]
+               if (v := opening_volume(by_day[d], n_or))]
+    if len(earlier) < 5:
+        return None
+    avg = sum(earlier) / len(earlier)
+    return today / avg if avg > 0 else None
+
+
+def open_direction(day_bars: Sequence[dict], n_or: int) -> str | None:
+    """Which way the opening range moved: its last close vs the first open."""
+    if len(day_bars) < n_or:
+        return None
+    move = day_bars[n_or - 1]["close"] - day_bars[0]["open"]
+    return "long" if move > 0 else "short" if move < 0 else None
 
 
 def _slot_volume_ratio(signal: dict, prev_bars: Sequence[dict], days: int) -> float:
@@ -95,6 +138,10 @@ def evaluate_orb(day_bars: Sequence[dict], daily: Sequence[dict], *, prev_bars: 
         return reject("no close outside the opening range")
     if any(s * (b["close"] - (hi if s > 0 else lo)) > 0 for b in after[:-1]):
         return reject("not the first breakout of the day", direction=direction)
+    if cfg.get("direction_from_open"):
+        od = open_direction(day_bars, n_or)
+        if od != direction:
+            return reject(f"{direction} breakout against the opening range ({od or 'flat'})", direction=direction)
     a = atr(list(daily), cfg["atr_period"])[-1] if len(daily) > cfg["atr_period"] else None
     if not a:
         return reject("daily ATR not available", direction=direction)
@@ -137,7 +184,7 @@ def evaluate_orb(day_bars: Sequence[dict], daily: Sequence[dict], *, prev_bars: 
     soft = {"volume": None if vol_ratio is None else vol_ratio >= cfg["volume_multiplier"],
             "nifty_alignment": aligned}
     failed = []
-    if cfg["mode"] == "strict" and soft["volume"] is False:
+    if cfg["mode"] == "strict" and soft["volume"] is False and cfg.get("volume_required", True):
         failed.append(f"volume {vol_ratio:.1f}x < {cfg['volume_multiplier']}x")
     min_score = get_config().global_.scoring.min_shortlist_score
     return {
@@ -174,12 +221,22 @@ def mark_exit(bars: list[dict], exit_time: str, bar_minutes: int) -> list[dict]:
 # --- live scan ---------------------------------------------------------------------------
 
 def orb_universe(today: date, size: int | None = None) -> list[dict]:
+    """Stocks the ORB scan trades today: the stocks in play once today's ranking exists
+    (``ranking: relative_volume``), else the most liquid by turnover."""
+    cfg = settings()
+    if cfg["ranking"] == "relative_volume" and size is None:
+        ranked = in_play_rows(today)
+        if ranked:
+            return ranked
+    return liquid_universe(today, size or cfg["universe_size"])
+
+
+def liquid_universe(today: date, size: int) -> list[dict]:
     """The most liquid F&O stocks by 20-day spot turnover, with their active future."""
     from backend.marketdata.candles import get_candles
     from backend.marketdata.instruments import active_future, fno_universe
     from backend.signals.cash_swing import avg_turnover
 
-    size = size or settings()["universe_size"]
     ranked = []
     for stock in fno_universe(today):
         if not stock["spot_token"]:
@@ -194,6 +251,76 @@ def orb_universe(today: date, size: int | None = None) -> list[dict]:
         if fut:
             out.append({**stock, "contract": fut})
     return out
+
+
+def _ensure_in_play_table() -> None:
+    from backend.db import get_db
+    with get_db() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS orb_in_play (
+            day TEXT NOT NULL, symbol TEXT NOT NULL, rel_volume REAL, rank INTEGER, open_direction TEXT,
+            measured_at TEXT, PRIMARY KEY (day, symbol))""")
+
+
+def in_play_rows(today: date) -> list[dict]:
+    """Today's stocks in play (with their active future), best first; [] before the ranking."""
+    from backend.db import get_db
+    from backend.marketdata.instruments import active_future, fno_universe
+    _ensure_in_play_table()
+    with get_db() as conn:
+        rows = conn.execute("SELECT symbol, rel_volume, rank, open_direction FROM orb_in_play WHERE day = ? "
+                            "ORDER BY rank", (today.isoformat(),)).fetchall()
+    if not rows:
+        return []
+    stocks = {s["symbol"]: s for s in fno_universe(today)}
+    out = []
+    for r in rows:
+        stock = stocks.get(r["symbol"])
+        fut = active_future(r["symbol"], today=today) if stock else None
+        if fut:
+            out.append({**stock, "contract": fut, "rel_volume": r["rel_volume"], "in_play_rank": r["rank"],
+                        "open_direction": r["open_direction"]})
+    return out
+
+
+def rank_in_play(today: date, now: datetime, client, cfg: dict | None = None) -> list[dict]:
+    """Once a day after the opening range: sync 10-minute spot bars of the ``candidate_pool`` most
+    liquid F&O stocks, rank them by relative opening volume, store the top ``in_play_size`` (with
+    at least ``min_rel_volume``) and sync their futures' 10-minute bars. Returns ``in_play_rows``."""
+    from backend.db import get_db
+    from backend.marketdata.candles import get_candles, sync_candles
+    from tradingagents.utils.market_calendar import NSE
+    cfg = cfg or settings()
+    existing = in_play_rows(today)
+    if existing:
+        return existing
+    n_or = max(1, cfg["range_minutes"] // cfg["bar_minutes"])
+    scored = []
+    for stock in liquid_universe(today, cfg["candidate_pool"]):
+        try:
+            sync_candles(client, stock["spot_token"], "10minute", NSE, cfg["rv_days"] * 2 + 5, now=now)
+        except Exception:
+            continue
+        bars = get_candles(stock["spot_token"], "10minute", limit=60 * (cfg["rv_days"] + 6))
+        by_day: dict[str, list[dict]] = {}
+        for b in bars:
+            by_day.setdefault(b["ts"][:10], []).append(b)
+        rv = relative_volume(by_day, today.isoformat(), n_or, cfg["rv_days"])
+        if rv is not None and rv >= cfg["min_rel_volume"]:
+            scored.append((rv, stock, open_direction(by_day[today.isoformat()], n_or)))
+    scored.sort(key=lambda x: -x[0])
+    chosen = scored[:cfg["in_play_size"]]
+    _ensure_in_play_table()
+    with get_db() as conn:
+        conn.executemany("INSERT OR REPLACE INTO orb_in_play (day, symbol, rel_volume, rank, open_direction, measured_at) "
+                         "VALUES (?, ?, ?, ?, ?, ?)",
+                         [(today.isoformat(), st["symbol"], round(rv, 3), i, od, now.isoformat(timespec="seconds"))
+                          for i, (rv, st, od) in enumerate(chosen, 1)])
+    for _, st, _ in chosen:   # the sync plan picks them up from the next 10-minute sync on
+        try:
+            sync_candles(client, st["contract"]["instrument_token"], "10minute", NSE, 35, now=now, oi=True)
+        except Exception:
+            pass
+    return in_play_rows(today)
 
 
 def latest_bar_start(now: datetime, bar_minutes: int) -> datetime | None:
@@ -251,7 +378,20 @@ def run_orb_scan(now: datetime | None = None, client=None, force: bool = False) 
     already = {r["symbol"] for r in list_records("setup = ? AND signal_date = ?", (SETUP, today.isoformat()))}
     expected_daily = previous_trading_day(today)
     rows = []
-    for stock in orb_universe(today, cfg["universe_size"]):
+    if cfg["ranking"] == "relative_volume":
+        try:
+            if client is None:
+                from backend.brokers.kite import get_authenticated_client
+                client = get_authenticated_client()
+            universe = rank_in_play(today, now, client, cfg)
+        except Exception as exc:
+            return _finish_run(run_id, "error", {"reason": f"stocks-in-play ranking failed: {type(exc).__name__}"})
+        if not universe:
+            return _finish_run(run_id, "ok", {"reason": "no stock with unusual opening volume today",
+                                              "instruments": 0, "shortlisted": []})
+    else:
+        universe = orb_universe(today, cfg["universe_size"])
+    for stock in universe:
         sym, contract = stock["symbol"], stock["contract"]
         base = {"symbol": sym, "segment": "stock_futures", "token": contract["instrument_token"],
                 "tradingsymbol": contract["tradingsymbol"], "expiry": contract["expiry"]}
@@ -269,10 +409,11 @@ def run_orb_scan(now: datetime | None = None, client=None, force: bool = False) 
         if sym in banned:
             reject("in F&O ban")
             continue
-        ok, why = events.results_clear(sym, today, today, today)
-        if not ok:
-            reject(why)
-            continue
+        if cfg["results_check"]:   # 7 Dec 2026: off — news days are where stocks come into play
+            ok, why = events.results_clear(sym, today, today, today)
+            if not ok:
+                reject(why)
+                continue
         if date.fromisoformat(contract["expiry"]) <= today:
             reject("contract expires today")
             continue
@@ -294,6 +435,9 @@ def run_orb_scan(now: datetime | None = None, client=None, force: bool = False) 
             continue
         c = evaluate_orb(day_bars, daily, prev_bars=prev_bars, nifty_day_bars=nifty_bars, cfg=cfg)
         c["stages"] = [stage("eligibility", "pass"), *c["stages"]]
+        if stock.get("rel_volume") is not None:
+            c["rel_volume"] = stock["rel_volume"]
+            c["in_play_rank"] = stock.get("in_play_rank")
         if c.get("trackable"):
             lots = int(risk_per_trade() // (c["risk_per_unit"] * contract["lot_size"])) if c["risk_per_unit"] else 0
             if lots < 1:
@@ -338,7 +482,8 @@ def run_orb_scan(now: datetime | None = None, client=None, force: bool = False) 
             rec = _journal_row(r, today, bar_start, fill_until, today, NSE)
             rec["extra"].update({"bar_interval": "10minute", "bar_minutes": cfg["bar_minutes"],
                                  "exit_time": cfg["exit_time"], "or_high": r["or_high"], "or_low": r["or_low"],
-                                 "stop_type": r["stop_type"]})
+                                 "stop_type": r["stop_type"], "rel_volume": r.get("rel_volume"),
+                                 "in_play_rank": r.get("in_play_rank")})
             records.append(rec)
     journal_add(records)
     from backend.journal.panel import review_after_scan

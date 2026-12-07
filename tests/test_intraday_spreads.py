@@ -12,7 +12,7 @@ from unittest import mock
 from backend.options import spread_mtf as mtf
 from backend.options import spreads
 from backend.signals import regime as rg
-from tests._support import IsolatedStateTestCase
+from tests._support import BeforeDec8, IsolatedStateTestCase
 
 CFG = dict(mtf.DEFAULTS)
 
@@ -160,7 +160,7 @@ class FakeKite:
                 for k in keys if k in self.prices}
 
 
-class LiveBookTests(IsolatedStateTestCase, unittest.TestCase):
+class LiveBookTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     NOW = datetime(2026, 11, 25, 11, 0)
 
     def setUp(self):

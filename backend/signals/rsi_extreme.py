@@ -25,7 +25,7 @@ from typing import Sequence
 
 from backend.decision.config import get_config
 from backend.signals.indicators import atr as atr_series
-from backend.signals.indicators import ema
+from backend.signals.indicators import ema, sma
 from backend.signals.indicators import rsi as rsi_series
 from backend.signals.setups import stage
 
@@ -40,6 +40,7 @@ DEFAULTS = {
     "watch_sessions": 2, "trigger_lookback": 3, "atr_period": 14,
     "stop_buffer_atr": 0.25, "min_stop_atr": 1.0, "max_stop_daily_atr": 1.5,
     "min_rr": 1.0, "max_rr": 3.0, "min_daily_bars": 60,
+    "trend_sma": None,     # 7 Dec 2026: e.g. 200 — fade only with the long trend (Connors): longs above, shorts below
 }
 SETUPS = tuple(VARIANT_DEFAULTS)
 
@@ -122,7 +123,17 @@ def build(hourly: Sequence[dict], daily: Sequence[dict], setup: str, direction: 
         side = f"≤ {v['oversold']:g}" if s > 0 else f"≥ {v['overbought']:g}"
         row["quiet"] = True     # no extreme: the normal case, left out of the scan's reject list
         return fail("setup", f"daily RSI {v['rsi_period']} not {side} in the last {p['watch_sessions']} sessions")
-    row["stages"].append(stage("regime", "not_applicable", "fade both sides, no trend filter"))
+    n = p.get("trend_sma")
+    if n:
+        avg = sma([b["close"] for b in daily], int(n))[-1]
+        if avg is None:
+            return fail("regime", f"{n}-day average not ready")
+        if s * (daily[-1]["close"] - avg) <= 0:
+            return fail("regime", f"{direction} fade {'below' if s > 0 else 'above'} the {n}-day average "
+                                  f"(trend filter: buy dips only above it, sell rallies only below)")
+        row["stages"].append(stage("regime", "pass", f"close {'above' if s > 0 else 'below'} the {n}-day average"))
+    else:
+        row["stages"].append(stage("regime", "not_applicable", "fade both sides, no trend filter"))
     row["stages"].append(stage("setup", "pass", f"daily RSI {v['rsi_period']} = {sig['rsi']} on {sig['day']}",
                                rsi=sig["rsi"], signal_day=sig["day"]))
 

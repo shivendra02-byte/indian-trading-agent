@@ -211,6 +211,8 @@ def settings() -> dict:
         # 4 Dec 2026 (built OFF): MODERATE_UP never switches to a bull call (debit); a bull put that
         # misses the minimum credit means no spread (bull calls in MODERATE_UP: 4 wins in 26, −22R).
         "moderate_up_credit_only": False,
+        # 7 Dec 2026: no invalidation exit on the entry day (sellers earn the premium overnight)
+        "hold_entry_day": False,
         "risk_per_trade_pct": cfg.global_.risk.risk_per_trade_pct, "capital": cfg.global_.capital,
     }
     try:
@@ -1490,7 +1492,11 @@ def follow_intraday(now: datetime | None = None, client=None) -> dict:
             closes[src] = h1[-1]["close"] if h1 and h1[-1]["ts"][:10] == iso else None
         last_day = sp["exit_by"] if now.time() >= exit_time else "9999-12-31"
         reason = exit_check(sp, val, iso, last_day, cfg)
-        if not reason and sp.get("mode") == "intraday" and invalidated(sp.get("invalid"), sp.get("direction"), closes[src]):
+        # 7 Dec 2026: option sellers earn the premium overnight (Bhat, Pandey & Rao 2024 on NIFTY options), so a
+        # spread is never closed on its entry day by the invalidation rule — only by its take-profit or stop.
+        hold_first_day = cfg.get("hold_entry_day", True) and sp.get("signal_date") == iso
+        if (not reason and not hold_first_day and sp.get("mode") == "intraday"
+                and invalidated(sp.get("invalid"), sp.get("direction"), closes[src])):
             reason = "invalidated"
         with get_db() as conn:
             if reason:

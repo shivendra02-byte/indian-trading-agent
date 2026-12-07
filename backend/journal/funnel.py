@@ -28,15 +28,18 @@ SCANS = {   # scan segment → (label, shadow)
     "fno_1h": ("NSE futures (hourly)", False),
     "mcx_1h": ("MCX (hourly)", False),
     "cash_swing": ("Cash swing", False),
-    "fno_orb": ("Stock ORB", True),
-    "nifty_opt_5m": ("NIFTY option buying (5m)", True),
+    "fno_orb": ("Stock ORB (stocks in play)", False),
+    "fhm_nse": ("First-half-hour momentum (NSE)", False),
+    "fhm_mcx": ("First-half-hour momentum (MCX)", False),
+    "high52": ("52-week high (cash)", False),
+    "nifty_opt_5m": ("NIFTY option buying (5m, retired)", True),
     "cash_reversal": ("Cash reversal", True),
     "vcp": ("VCP", True),
     "cup_handle": ("Cup & handle", True),
     "wolfe": ("Wolfe Wave", True),
 }
 BOOKS = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
-         "cash_swing": "Cash swing"}
+         "cash_swing": "Cash swing", "high52": "52-week high"}
 TOP = 8
 
 

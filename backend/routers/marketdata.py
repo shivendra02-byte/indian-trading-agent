@@ -112,6 +112,40 @@ def vcp_run():
     return run_scan(force=True)
 
 
+@router.get("/api/scans/high52")
+def high52_latest():
+    """Latest 52-week-high cash breakout scan (daily, live, 7 Dec 2026)."""
+    from backend.signals.cash_swing import latest_run
+    from backend.signals.high52 import SEGMENT
+    return latest_run(segment=SEGMENT) or {"status": "none", "candidates": []}
+
+
+@router.post("/api/scans/high52/run")
+def high52_run():
+    """Run the 52-week-high scan now on the latest completed daily bars."""
+    from backend.signals.high52 import run_scan
+    return run_scan(force=True)
+
+
+@router.get("/api/scans/fhm/{group}")
+def fhm_latest(group: str):
+    """Latest first-half-hour momentum scan (``nse`` or ``mcx``, 7 Dec 2026)."""
+    from backend.signals.cash_swing import latest_run
+    from backend.signals.fhm import SCAN_SEGMENTS
+    if group not in SCAN_SEGMENTS:
+        raise HTTPException(404, "group must be nse or mcx")
+    return latest_run(segment=SCAN_SEGMENTS[group]) or {"status": "none", "candidates": []}
+
+
+@router.post("/api/scans/fhm/{group}/run")
+def fhm_run(group: str):
+    """Run the first-half-hour momentum scan now (uses today's entry bar if it is synced)."""
+    from backend.signals.fhm import SCAN_SEGMENTS, run_scan
+    if group not in SCAN_SEGMENTS:
+        raise HTTPException(404, "group must be nse or mcx")
+    return run_scan(group)
+
+
 @router.get("/api/stage")
 def stage_of(token: int):
     """Weinstein / Minervini stage and trend template of an instrument's stored daily bars."""

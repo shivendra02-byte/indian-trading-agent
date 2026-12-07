@@ -106,7 +106,8 @@ def candidates_at(rule_set: str, name: str, hourly: list[dict], h2: list[dict], 
     context = {tf: daily for tf in inst.context_must_not_oppose if tf == "day"}
     cands = evaluate(hourly, h4, regime["regime"], directions=tuple(inst.directions), is_stock=False, oi=oi,
                      confirmations={"2h": h2}, context=context, min_primary_bars=inst.min_primary_bars,
-                     stock_regime=current_regime(daily)["regime"], breakdown_shorts=breakdown_shorts("mcx"))
+                     stock_regime=current_regime(daily)["regime"], breakdown_shorts=breakdown_shorts("mcx"),
+                     book="mcx")
     trend_cfg = mcx_trend.config_for(extra)
     if trend_cfg:
         cands += mcx_trend.candidates(hourly, h2, h4, regime, htf_trend(daily) if "day" in context else None,

@@ -495,7 +495,8 @@ class DecisionConfig(_Strict):
     version: int
     global_: GlobalCfg = Field(alias="global")
     instruments: dict[str, InstrumentCfg]
-    strategies: dict[Literal["pullback", "breakout", "range_reversal", "mean_reversion", "fib_pullback", "choch_flip", "orb", "mcx_trend", "nr7"], StrategyCfg]
+    strategies: dict[Literal["pullback", "breakout", "range_reversal", "mean_reversion", "fib_pullback", "choch_flip", "orb", "mcx_trend", "nr7",
+                             "pullback_wide", "breakout_10"], StrategyCfg]
     rule_version: str = ""
 
     def instrument(self, name: str) -> InstrumentCfg:
@@ -606,7 +607,7 @@ def exit_rule_for(segment: str | None) -> dict:
     return cfg.exit_rule(segment)
 
 
-LIVE_ONLY_BOOKS = ("cash_reversal", "vcp")
+LIVE_ONLY_BOOKS = ("cash_reversal", "vcp", "high52")
 
 
 def get_config() -> DecisionConfig:

@@ -16,6 +16,11 @@ export function setupName(setup: string | null | undefined, direction?: string |
   if (setup === "breakout" && direction === "short") return "breakdown";
   if (setup === "mcx_trend" || setup === "trend_pullback") return "trend pullback";
   if (setup === "vcp") return "VCP breakout";
+  if (setup === "pullback_wide") return "pullback (wide)";
+  if (setup === "breakout_10") return direction === "short" ? "10-bar breakdown" : "10-bar breakout";
+  if (setup === "fhm") return "first-half-hour momentum";
+  if (setup === "high52") return "52-week-high breakout";
+  if (setup === "orb") return "ORB (stock in play)";
   if (setup === "nr7") return "NR7 breakout";
   if (setup === "rsi14_fade") return "RSI 14 fade";
   if (setup === "rsi2_fade") return "RSI 2 fade";

@@ -74,6 +74,7 @@ def build_sync_plan(today: date | None = None) -> list[dict]:
         add(name, spot, "10minute", NSE, 30)
         fut = active_future(name, today=today)
         add(f"{name} FUT", fut, "60minute", NSE, 60, oi=True)
+        add(f"{name} FUT 10m", fut, "10minute", NSE, 10)   # first-half-hour momentum entries/exits (7 Dec 2026)
     for name in MCX_UNDERLYINGS:
         fut = active_future(name, segment="MCX-FUT", today=today)
         add(f"{name} FUT", fut, "60minute", MCX, 90, oi=True)

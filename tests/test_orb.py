@@ -3,7 +3,7 @@
 import unittest
 from datetime import date, datetime, timedelta
 
-from tests._support import IsolatedStateTestCase
+from tests._support import BeforeDec8, IsolatedStateTestCase
 from tests.test_fno_scan import FakeQuoteKite
 from tests.test_signals import make_bars
 
@@ -38,7 +38,7 @@ def daily_atr3(end=date(2026, 11, 20), n=60, price=100.0):
     return bars
 
 
-class EvaluateOrbTests(unittest.TestCase):
+class EvaluateOrbTests(BeforeDec8, unittest.TestCase):
     def test_long_breakout_with_range_stop_and_2r_target(self):
         from backend.signals.orb import evaluate_orb
         today = date(2026, 11, 23)
@@ -86,7 +86,7 @@ class EvaluateOrbTests(unittest.TestCase):
         self.assertEqual([b["eod"] for b in out], [True])
 
 
-class OrbScanTests(IsolatedStateTestCase, unittest.TestCase):
+class OrbScanTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     TODAY = date(2026, 11, 23)
 
     def setUp(self):
@@ -140,7 +140,7 @@ class OrbScanTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertTrue(rec["exit_ts"].startswith("2026-11-23T15:05"))   # bar ending 15:15
 
 
-class OrbBacktestTests(IsolatedStateTestCase, unittest.TestCase):
+class OrbBacktestTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def test_orb_backtest_first_breakout_per_day(self):
         from backend.backtest import engine
         from backend.decision.config import available_rule_sets
@@ -166,7 +166,7 @@ class OrbBacktestTests(IsolatedStateTestCase, unittest.TestCase):
         with self.db.get_db() as conn:
             run_id = conn.execute("INSERT INTO rule_backtests (segment, rule_set, start_date, end_date, status) "
                                   "VALUES ('orb_proxy', 'current', '2026-10-01', '2026-10-30', 'running')").lastrowid
-        summary = engine.run_backtest(run_id, "orb_proxy", available_rule_sets()["current"],
+        summary = engine.run_backtest(run_id, "orb_proxy", available_rule_sets()["before_dec8"],
                                       date(2026, 10, 1), date(2026, 10, 30))
         trades = engine.get_run(run_id, with_trades=True)["trades"]
         days = {t["signal_ts"][:10] for t in trades}

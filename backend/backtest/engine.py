@@ -38,8 +38,9 @@ from backend.signals.setups import (_relative_strength_points, apply_blocked_set
                                     htf_trend)
 from tradingagents.utils.market_calendar import NSE, is_trading_day
 
-SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "stock_futures_proxy", "orb_proxy",
-            "index_futures_proxy", "nifty_options_proxy", "nr7_proxy", "rsi_fade_proxy")
+# 7 Dec 2026: live setups first, then shadow, then retired (the order of the page's segment menu)
+SEGMENTS = ("high52", "stock_futures_proxy", "index_futures_proxy", "orb_proxy", "fhm_proxy", "rsi_fade_proxy",
+            "cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy", "nr7_proxy")
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -47,7 +48,7 @@ _COMMON = [
 _SURVIVORSHIP = "Universe is today's F&O list: stocks removed from F&O in the past are missing (survivorship bias)."
 _SURVIVORSHIP_CASH = ("Universe is today's F&O list plus today's NIFTY 500: stocks that left either list in the past "
                       "are missing, so results look better than they really were (survivorship bias).")
-CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp")
+CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52")
 
 
 def _floor(stock: dict, default: float) -> float:
@@ -89,8 +90,21 @@ LIMITATIONS = {
         "No historical F&O ban list, bid-ask spreads, open interest or company results dates, so those "
         "filters are not applied.",
         *_COMMON],
+    "high52": [
+        _SURVIVORSHIP_CASH,
+        "No historical company results dates, so the results filter is not applied.",
+        "Before hourly history starts the entry uses the daily bar (shown as 'daily only').",
+        *_COMMON],
+    "fhm_proxy": [
+        "NIFTY / BANKNIFTY futures are approximated by the index (10-minute bars; entry at the 15:05 index close, "
+        "out at the 15:30 close). 10-minute history covers about 24 months.",
+        "MCX minis use the stored 1-hour bars stitched across rolls and the continuous daily series; the opening "
+        "window is the first hourly bar (09:00–10:00), entry at the hourly close before the session's last bar.",
+        "No bid-ask spreads, US event windows for MCX are not replayed, R is before costs.",
+        *_COMMON],
     "orb_proxy": [
-        "Universe is the most liquid F&O stocks by today's turnover (survivorship bias).",
+        "Stocks in play (7 Dec 2026): each day the top in_play_size of the candidate_pool most liquid F&O stocks "
+        "(today's turnover ranking: survivorship bias) by relative opening volume.",
         "Stock futures are approximated by the spot stock (10-minute bars), because expired contracts cannot "
         "be downloaded; no open interest, F&O ban list, bid-ask spreads or results dates.",
         "10-minute history covers about 24 months.",
@@ -387,7 +401,7 @@ class Funnel:
 # backtest segment -> the live instrument whose rules (and exit) it replays
 SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_proxy": "index_futures",
                       "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options",
-                      "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures"}
+                      "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures", "fhm_proxy": "index_futures"}
 
 
 def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segment: str | None = None) -> dict:
@@ -597,7 +611,8 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                              rs_override=rs, confirmations=confirmations, context=context,
                              min_primary_bars=inst.min_primary_bars, volume_available=volume_available,
                              stock_regime=own_regime, selection_mode=(inst.model_extra or {}).get("selection_mode"),
-                             require_permission=bool((inst.model_extra or {}).get("shortlist_requires_permission")))
+                             require_permission=bool((inst.model_extra or {}).get("shortlist_requires_permission")),
+                             book=instrument)
             apply_blocked_setups(cands, (inst.model_extra or {}).get("blocked_setups"), regime)
             drop_duplicate_levels(cands)
             if trend_cfg and own_trend:
@@ -626,7 +641,20 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                 if not path:
                     funnel.add("candidates_without_forward_bars")
                     continue
-                outcome = _simulate(c, mark_eod(path), fill_until.isoformat(timespec="seconds"), exit_by, instrument)
+                flat_at = extra.get("intraday_exit")   # rule set flat_1515 (7 Dec 2026): no overnight holding
+                if flat_at:
+                    from backend.signals.orb import mark_exit
+                    path = [b for b in path if b["ts"][:10] == day]
+                    if not path:
+                        funnel.add("candidates_without_forward_bars")
+                        continue
+                    path, exit_by = mark_exit(path, flat_at, 60), date.fromisoformat(day)
+                    if not path[-1]["eod"]:   # the session's bars end before flat_at: close on the last one
+                        path[-1]["eod"] = True
+                    outcome = _simulate(c, path, fill_until.isoformat(timespec="seconds"), exit_by, instrument)
+                else:
+                    outcome = _simulate(c, mark_eod(path), fill_until.isoformat(timespec="seconds"), exit_by,
+                                        instrument)
                 rec = _record(c, stock["symbol"], bar["ts"], _decision(c, min_score), outcome)
                 rec.update(data="hourly", untested=None if volume_available else ["volume", "oi"])
                 if c.get("shadow_book"):   # shadow setup: own book per symbol, never shortlisted
@@ -889,13 +917,114 @@ def run_vcp(start: date, end: date, symbols: list[dict], nifty: list[dict],
                               start, end, symbols, nifty, progress, daily_only, funnel)
 
 
+def run_high52(start: date, end: date, symbols: list[dict], nifty: list[dict],
+               progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
+               funnel: Funnel | None = None) -> list[dict]:
+    """52-week-high breakouts on daily bars (cash, F&O + NIFTY 500), point in time (7 Dec 2026)."""
+    from backend.signals import high52
+
+    hc = high52.settings()
+    return _run_daily_pattern("high52", hc,
+                              lambda daily, first, on_reject=None: high52.find_all(daily, hc, start=first,
+                                                                                   on_reject=on_reject, nifty=nifty),
+                              ("level", "extension_pct", "breakout_volume", "rs_vs_nifty_pct"),
+                              start, end, symbols, nifty, progress, daily_only, funnel)
+
+
+def run_fhm(start: date, end: date, symbols: list[dict], nifty: list[dict],
+            progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
+            funnel: Funnel | None = None) -> list[dict]:
+    """First-half-hour momentum (7 Dec 2026): NIFTY / BANKNIFTY on 10-minute index bars, the MCX minis
+    on stitched 1-hour bars. One trade per instrument per day, out at the session close."""
+    from backend.marketdata.instruments import active_future
+    from backend.marketdata.stitch import stitched_hourly
+    from backend.signals import fhm
+
+    fc = fhm.settings()
+    cfg = get_config()
+    min_score = cfg.global_.scoring.min_shortlist_score
+    blocked_cache: dict = {}
+    trades = []
+
+    def run_days(symbol: str, segment: str, daily: list[dict], intraday: list[dict], n_first: int,
+                 signal_index, fill_minutes: int) -> None:
+        d_index = [b["ts"][:10] for b in daily]
+        by_day: dict[str, list[dict]] = {}
+        for b in intraday:
+            by_day.setdefault(b["ts"][:10], []).append(b)
+        for day_key in sorted(by_day):
+            if not (start.isoformat() <= day_key <= end.isoformat()):
+                continue
+            day_bars = by_day[day_key]
+            if funnel is not None:
+                funnel.add("instrument_days_checked")
+            if segment == "index_futures" and _market_blocked(date.fromisoformat(day_key), date.fromisoformat(day_key),
+                                                              blocked_cache):
+                if funnel is not None:
+                    funnel.add("days_skipped_rbi_budget")
+                continue
+            j = signal_index(day_bars)
+            if j is None or len(day_bars) < n_first or j + 1 >= len(day_bars):
+                if funnel is not None:
+                    funnel.add("days_incomplete_bars")
+                continue
+            k = bisect.bisect_left(d_index, day_key)
+            prev = daily[max(0, k - 300):k]
+            c = fhm.signal(prev, day_bars[n_first - 1]["close"], day_bars[j]["close"], fc)
+            if not c.get("trackable"):
+                if funnel is not None:
+                    funnel.rejects.setdefault("fhm", Counter())[_reason_key(c.get("reject_reason"))] += 1
+                continue
+            try:
+                c["regime"] = current_regime(prev)["regime"]
+            except Exception:
+                c["regime"] = None
+            sig = day_bars[j]
+            end_ts = datetime.fromisoformat(sig["ts"]) + timedelta(minutes=fill_minutes)
+            path = mark_eod(day_bars[j + 1:])
+            outcome = _simulate(c, path, (end_ts + timedelta(minutes=fill_minutes)).isoformat(timespec="seconds"),
+                                date.fromisoformat(day_key), segment=segment)
+            rec = _record(c, symbol, sig["ts"], _decision(c, min_score), outcome)
+            rec.update(data="10minute" if segment == "index_futures" else "60minute", untested=None,
+                       first_move_pct=c.get("first_move_pct"), book=f"fhm:{symbol}")
+            trades.append(rec)
+
+    nse_end = fc["nse_signal_end"]
+    for name in fc["nse_symbols"]:
+        inst = spot_instrument(name)
+        if not inst:
+            continue
+        daily = get_candles(inst["instrument_token"], "day", limit=5000)
+        bars10 = get_candles(inst["instrument_token"], "10minute", limit=400000)
+
+        def nse_signal(day_bars: list[dict]) -> int | None:
+            for i, b in enumerate(day_bars):
+                end_t = (datetime.fromisoformat(b["ts"]) + timedelta(minutes=10)).strftime("%H:%M")
+                if end_t == nse_end:
+                    return i
+            return None
+        run_days(name, "index_futures", daily, bars10, fc["nse_first_minutes"] // 10, nse_signal, 10)
+        progress(f"{name} done")
+    for name in fc["mcx_symbols"]:
+        fut = active_future(name, segment="MCX-FUT")
+        if not fut:
+            continue
+        daily = get_candles(fut["instrument_token"], "day", limit=5000)
+        hourly = stitched_hourly(name, fut, limit=40000)
+        run_days(name, "mcx", daily, hourly, 1, lambda day_bars: len(day_bars) - 2 if len(day_bars) >= 3 else None, 60)
+        progress(f"{name} done")
+    for t in trades:
+        t["shortlisted"] = t["decision"] == "passed"
+    return trades
+
+
 def run_orb(start: date, end: date, symbols: list[dict], nifty: list[dict],
             progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
             funnel: Funnel | None = None) -> list[dict]:
     """Opening range breakout on 10-minute spot bars of the most liquid stocks
     (top N by 20-day turnover before ``start``). First breakout per stock per day,
     exit at ``exit_time`` the same day."""
-    from backend.signals.orb import evaluate_orb, mark_exit
+    from backend.signals.orb import evaluate_orb, mark_exit, relative_volume
     from backend.signals.orb import settings as orb_settings
 
     cfg = get_config()
@@ -918,7 +1047,28 @@ def run_orb(start: date, end: date, symbols: list[dict], nifty: list[dict],
         before = [b for b in daily if b["ts"][:10] < start.isoformat()][-20:]
         if len(before) >= 20:
             ranked.append((avg_turnover(before), stock, daily))
-    chosen = sorted(ranked, key=lambda x: -x[0])[:oc["universe_size"]]
+    in_play = oc["ranking"] == "relative_volume"
+    pool = oc["candidate_pool"] if in_play else oc["universe_size"]
+    chosen = sorted(ranked, key=lambda x: -x[0])[:pool]
+    # 7 Dec 2026: stocks in play — per day, the top in_play_size of the pool by relative opening volume
+    allowed: dict[str, dict[str, float]] | None = None
+    if in_play:
+        rvs: dict[str, list[tuple[float, str]]] = {}
+        for _, stock, _ in chosen:
+            days_bars: dict[str, list[dict]] = {}
+            for b in get_candles(stock["spot_token"], "10minute", limit=200000):
+                days_bars.setdefault(b["ts"][:10], []).append(b)
+            for day_key in days_bars:
+                if start.isoformat() <= day_key <= end.isoformat():
+                    rv = relative_volume(days_bars, day_key, n_or, oc["rv_days"])
+                    if rv is not None and rv >= oc["min_rel_volume"]:
+                        rvs.setdefault(day_key, []).append((rv, stock["symbol"]))
+        allowed = {}
+        for day_key, items in rvs.items():
+            for rv, sym in sorted(items, reverse=True)[:oc["in_play_size"]]:
+                allowed.setdefault(sym, {})[day_key] = round(rv, 3)
+        if funnel is not None:
+            funnel.add("in_play_stock_days", sum(len(v) for v in allowed.values()))
 
     trades = []
     for n, (_, stock, daily) in enumerate(chosen, 1):
@@ -934,6 +1084,8 @@ def run_orb(start: date, end: date, symbols: list[dict], nifty: list[dict],
             prev_bars = [b for k in history_days[-oc["volume_days"]:] for b in by_day[k]]
             history_days.append(day_key)
             if d not in days or len(day_bars) <= n_or:
+                continue
+            if allowed is not None and day_key not in allowed.get(stock["symbol"], {}):
                 continue
             k = bisect.bisect_left(d_index, day_key)
             prev_daily = daily[max(0, k - 60):k]
@@ -957,7 +1109,8 @@ def run_orb(start: date, end: date, symbols: list[dict], nifty: list[dict],
                         outcome = _simulate(c, path, fill_until.isoformat(timespec="seconds"), d, "stock_futures")
                         c["regime"] = None
                         rec = _record(c, stock["symbol"], sig["ts"], _decision(c, min_score), outcome)
-                        rec.update(data="10minute", untested=None, stop_type=c["stop_type"])
+                        rec.update(data="10minute", untested=None, stop_type=c["stop_type"],
+                                   rel_volume=(allowed or {}).get(stock["symbol"], {}).get(day_key))
                         trades.append(rec)
                 break   # first breakout of the day only
         progress(f"{n}/{len(chosen)} stocks")
@@ -1085,6 +1238,8 @@ _SHORTLIST = {
     "nifty_options_proxy": ("nifty_options", "ts"),
     "nr7_proxy": ("stock_futures", "ts"),
     "rsi_fade_proxy": ("stock_futures", "ts"),
+    "high52": ("high52", "ts"),
+    "fhm_proxy": ("index_futures", "ts"),
 }
 OPEN_FOREVER = "9999-12-31"
 
@@ -1571,7 +1726,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "cash_reversal": run_cash_reversal, "vcp": run_vcp,
                       "stock_futures_proxy": run_futures_proxy, "index_futures_proxy": run_index_futures,
                       "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7,
-                      "rsi_fade_proxy": run_rsi_fade}[segment]
+                      "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm}[segment]
             funnel = Funnel()
             trades = runner(start, end, symbols, nifty, lambda msg: _update(run_id, progress=msg),
                             daily_only=daily_only, funnel=funnel)
@@ -1582,7 +1737,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                 per_scan = (cup_handle_settings()["shortlist"] if segment == "cup_handle"
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
-                            else RSI_FADE_PER_SCAN if segment == "rsi_fade_proxy"
+                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy")
                             # every NIFTY option signal is a trade (one book per setup); the option
                             # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
                             else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"

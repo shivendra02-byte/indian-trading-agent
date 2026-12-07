@@ -22,7 +22,7 @@ from datetime import date, timedelta
 
 from backend.db import get_db
 
-DEFAULT_SEGMENTS = ("cash_swing", "cash_reversal", "vcp", "fno_1h", "mcx_1h", "fno_orb", "nr7_daily", "nr7_1h",
+DEFAULT_SEGMENTS = ("high52", "fhm_nse", "fhm_mcx", "cash_swing", "cash_reversal", "vcp", "fno_1h", "mcx_1h", "fno_orb", "nr7_daily", "nr7_1h",
                     "nifty_opt_5m")
 
 

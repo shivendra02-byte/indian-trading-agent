@@ -29,11 +29,29 @@ from backend.signals.indicators import atr, ema, rsi, sma, swing_points
 
 SETUPS = ("pullback", "breakout", "range_reversal")
 OPTIONAL_SETUPS = ("mean_reversion", "fib_pullback", "choch_flip")      # checked only when the rule set configures them
+# 7 Dec 2026: looser live variants of an existing setup, each its own setup name so the journal shows which
+# one earns. A variant names its ``base`` (the detector it reuses) and the ``books`` it runs in.
+VARIANT_SETUPS = ("pullback_wide", "breakout_10")
 
 
-def active_setups() -> tuple[str, ...]:
+def base_setup(setup: str | None) -> str | None:
+    """The detector a setup uses: a variant's ``base`` (pullback_wide → pullback), else the setup itself."""
+    if setup in VARIANT_SETUPS:
+        configured = get_config().strategies
+        if setup in configured:
+            return (configured[setup].model_extra or {}).get("base", setup)
+    return setup
+
+
+def active_setups(book: str | None = None) -> tuple[str, ...]:
+    """Setups ``evaluate()`` checks. Variants only run for the books they list (``books``), so the cash
+    swing scan and old backtests (``book=None``) are unchanged."""
     configured = get_config().strategies
-    return SETUPS + tuple(name for name in OPTIONAL_SETUPS if name in configured)
+    out = SETUPS + tuple(name for name in OPTIONAL_SETUPS if name in configured)
+    for name in VARIANT_SETUPS:
+        if name in configured and book is not None and book in (configured[name].model_extra or {}).get("books", ()):
+            out += (name,)
+    return out
 MIN_HTF_BARS = 50
 _FACTOR_MAX = {"htf_trend": 25, "setup_quality": 25, "volume_oi": 15, "rr_stop": 15,
                "regime_fit": 10, "relative_strength": 10}
@@ -42,9 +60,10 @@ _FACTOR_MAX = {"htf_trend": 25, "setup_quality": 25, "volume_oi": 15, "rr_stop":
 SHORTLIST_SCORE = 60
 
 
-SETUP_NAMES = {"mcx_trend": "trend pullback", "trend_pullback": "trend pullback (shadow)", "range_reversal": "range reversal", "mean_reversion": "mean reversion",
+SETUP_NAMES = {"pullback_wide": "pullback (wide)", "breakout_10": "10-bar breakout",
+               "fhm": "first-half-hour momentum", "high52": "52-week-high breakout", "mcx_trend": "trend pullback", "trend_pullback": "trend pullback (shadow)", "range_reversal": "range reversal", "mean_reversion": "mean reversion",
                "fib_pullback": "fib pullback", "choch_flip": "CHoCH flip", "reversal": "reversal (shadow)",
-               "vcp": "VCP (shadow)", "rsi14_fade": "RSI 14 fade (shadow)", "rsi2_fade": "RSI 2 fade (shadow)",
+               "vcp": "VCP (shadow)", "rsi14_fade": "RSI 14 fade", "rsi2_fade": "RSI 2 fade",
                "trendline_bounce": "Trendline bounce (chart, shadow)", "trendline_break": "Trendline break (chart, shadow)",
                "triangle_breakout": "Triangle breakout (chart, shadow)"}
 
@@ -54,6 +73,8 @@ def setup_display(setup: str | None, direction: str | None = None) -> str:
     Only the label changes; the stored setup stays ``breakout``."""
     if setup == "breakout" and direction == "short":
         return "breakdown"
+    if setup == "breakout_10" and direction == "short":
+        return "10-bar breakdown"
     return SETUP_NAMES.get(setup or "", setup or "")
 
 
@@ -96,9 +117,9 @@ def apply_blocked_setups(candidates: list[dict], blocks: list[dict] | None, regi
     n = 0
     for c in candidates:
         for b in blocks or ():
-            if (c.get("setup") == b.get("setup") and c.get("direction") in b.get("directions", ("long", "short"))
+            if (b.get("setup") in (c.get("setup"), c.get("base_setup")) and c.get("direction") in b.get("directions", ("long", "short"))
                     and regime in b.get("regimes", ())):
-                reason = f"{c['direction']} {b['setup']} blocked in {regime} (blocked_setups)"
+                reason = f"{c['direction']} {c.get('setup') or b['setup']} blocked in {regime} (blocked_setups)"
                 n += bool(c.get("valid"))
                 if c.get("valid") or not c.get("reject_reason"):
                     c["reject_reason"] = reason
@@ -189,7 +210,7 @@ def _pullback(bars, ctx, s) -> tuple[bool, str, int, dict]:
     if not (s * (c - e20) > 0 and s * (c - e50) > 0 and s * (e20 - e50) > 0):
         return False, "not in trend (price/fast EMA/slow EMA not aligned)", 0, {}
     tol = _extra(st, "touch_tolerance_atr", 0.25)
-    recent = bars[-3:]
+    recent = bars[-int(_extra(st, "touch_bars", 3)):]
     touched = (min(b["low"] for b in recent) <= e20 + tol * a) if s > 0 else \
               (max(b["high"] for b in recent) >= e20 - tol * a)
     if not touched:
@@ -592,8 +613,12 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
              volume_available: bool = True, stock_regime: str | None = None,
              breakdown_shorts: dict | None = None, selection_mode: str | None = None,
              max_target_atr: float | None = None, require_permission: bool = False,
-             htf_mode: str | None = None) -> list[dict]:
+             htf_mode: str | None = None, book: str | None = None) -> list[dict]:
     """Check every setup for each direction.
+
+    ``book`` (7 Dec 2026): the journal segment scanned; variant setups (``VARIANT_SETUPS``) run only
+    for the books their strategy lists. A variant may name ``scored_confirmations`` (e.g. ``[2h]``):
+    those timeframes against the trade cost score points instead of rejecting it, in any mode.
 
     ``htf_mode`` (7 Dec 2026): overrides ``global.selection.htf_mode`` for this call only — the
     near-miss pass (``signals/near_miss.py``) re-checks with ``"penalty"``.
@@ -631,7 +656,7 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
     sel = cfg.global_.selection
     # Per-book override (30 Nov 2026: cash swing runs scored while futures stay strict); None = global.
     scored_mode = (selection_mode or sel.mode) == "scored"
-    setups = active_setups()
+    setups = active_setups(book)
     contexts = {name: _context(bars, name) for name in setups}
     if any(c["atr"][-1] is None or c["e50"][-1] is None for c in contexts.values()):
         return _reject_all("indicators not ready")
@@ -643,21 +668,24 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
     for setup in setups:
         ctx = dict(contexts[setup])    # per-direction copies below: setups write stop/target hints into it
         st = ctx["strategy"]
+        kind = _extra(st, "base", setup)   # the detector (variants reuse pullback / breakout)
         use_stock = _extra(st, "regime_source", "market") == "stock" and stock_regime is not None
         setup_regime = stock_regime if use_stock else regime
-        rule = permissions_for(setup_regime).get(setup)
+        perms = permissions_for(setup_regime)
+        rule = perms.get(setup) or perms.get(kind)
         base_ctx = ctx
         base_rule = rule
         for direction in directions:
             s = 1 if direction == "long" else -1
             ctx = dict(base_ctx)
             rule = base_rule
-            breakdown = bool(breakdown_shorts and setup == "breakout" and s < 0)
+            breakdown = bool(breakdown_shorts and kind == "breakout" and s < 0)
             if (breakdown and setup_regime in (breakdown_shorts.get("extra_regimes") or [])
                     and not (rule and "short" in rule["directions"])):
                 rule = {"directions": ["short"], "risk_mult": 1.0, "preferred": False, "with_trend_only": True}
             stages: list[dict] = []
-            cand = {"setup": setup, "direction": direction, "valid": False, "trackable": False, "regime": regime,
+            cand = {"setup": setup, "base_setup": kind, "direction": direction, "valid": False, "trackable": False,
+                    "regime": regime,
                     "setup_regime": setup_regime, "regime_source": "stock" if use_stock else "market",
                     "htf_trend": htf, "confirmations": confirm_trends, "vol_ratio": round(ctx["vol_ratio"], 2),
                     "stages": stages, "rule_version": cfg.rule_version}
@@ -678,13 +706,17 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
             hard_block = not permitted and setup_regime in sel.hard_permission_regimes
             stages.append(stage("regime", "pass" if permitted else "fail" if hard_block else "soft_fail",
                                 "" if permitted else f"{setup} {direction} not allowed in {setup_regime}"))
-            if setup in ("pullback", "breakout", "fib_pullback") and htf * s <= 0:
+            if kind in ("pullback", "breakout", "fib_pullback") and htf * s <= 0:
                 if not scored_mode and (htf_mode or sel.htf_mode) == "hard":
                     cand["reject_reason"] = "higher-timeframe trend does not agree"
                     stages.append(stage("setup", "fail", cand["reject_reason"]))
                     continue
                 penalties["htf_against"] = sel.htf_against_penalty if htf * s < 0 else sel.htf_against_penalty / 2
             against = [tf for tf, t in {**confirm_trends, **context_trends}.items() if t * s < 0]
+            scored_tfs = set(_extra(st, "scored_confirmations", None) or ())
+            for tf in [tf for tf in against if tf in scored_tfs]:   # variant: these only cost points
+                penalties[f"{tf}_against"] = sel.confirmation_against_penalty
+                against.remove(tf)
             if against:
                 if not scored_mode:
                     cand["reject_reason"] = f"{', '.join(against)} trend against the trade"
@@ -694,16 +726,16 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
                     penalties[f"{tf}_against"] = sel.confirmation_against_penalty
             # Stage 3: setup detection.
             volume_needed = st.volume_multiplier
-            if setup == "pullback":
+            if kind == "pullback":
                 ok, why, bonus, soft = _pullback(bars, ctx, s)
-            elif setup == "breakout":
+            elif kind == "breakout":
                 volume_needed = (rule or {}).get("min_volume_ratio") or st.volume_multiplier
                 ok, why, bonus, soft = _breakout(bars, ctx, s, volume_needed)
-            elif setup == "mean_reversion":
+            elif kind == "mean_reversion":
                 ok, why, bonus, soft = _mean_reversion(bars, ctx, s)
-            elif setup == "fib_pullback":
+            elif kind == "fib_pullback":
                 ok, why, bonus, soft = _fib_pullback(bars, ctx, s)
-            elif setup == "choch_flip":
+            elif kind == "choch_flip":
                 ok, why, bonus, soft = _choch_flip(bars, ctx, s)
             else:
                 ok, why, bonus, soft = _range_reversal(bars, ctx, s)
@@ -738,7 +770,7 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
                 cand["band"] = [round(v, 2) for v in ctx["band"]]
             if "fib" in ctx:
                 cand["fib"] = ctx["fib"]
-            scored = score(setup=setup, s=s, htf=htf, quality_bonus=bonus,
+            scored = score(setup=kind, s=s, htf=htf, quality_bonus=bonus,
                            close_pos=_close_position(bars[-1], s), vol_ratio=ctx["vol_ratio"], geo=geo,
                            regime_fit=regime_fit, is_stock=is_stock, rs_points=rs_points,
                            oi_change_pct=(oi or {}).get("change_pct"), price_change=(oi or {}).get("price_change"),
