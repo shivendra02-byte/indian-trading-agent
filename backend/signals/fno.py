@@ -34,6 +34,7 @@ from backend.signals.cash_swing import (
     _finish_run, _save, _start_run, data_quality, ensure_scan_tables, expected_last_daily_bar,
 )
 from backend.signals.regime import current_regime
+from backend.signals import near_miss
 from backend.signals.selection import choose_shortlist, open_positions
 from backend.signals.setups import (
     _relative_strength_points, apply_blocked_setups, drop_duplicate_levels, evaluate, htf_trend, labelled_reasons, min_score, stage,
@@ -376,6 +377,18 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         # per-book setup blocks, e.g. no breakout longs in a SIDEWAYS NIFTY (experiment, 2 Dec 2026)
         apply_blocked_setups(candidates, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
         drop_duplicate_levels(candidates)   # 4 Dec 2026: the same order found by two setups counts once
+        nm_cfg = near_miss.settings(seg)
+        if nm_cfg["enabled"]:   # 7 Dec 2026: re-check with the context checks as score penalties
+            relaxed = evaluate(hourly, htf_bars, regime["regime"], directions=tuple(icfg.directions),
+                               is_stock=seg == "stock_futures", rs_override=rs, oi=oi,
+                               confirmations=confirmations, context=context_bars,
+                               min_primary_bars=icfg.min_primary_bars,
+                               stock_regime=current_regime(daily)["regime"] if daily else None,
+                               breakdown_shorts=breakdown_shorts(seg), selection_mode="scored",
+                               require_permission=False, htf_mode="penalty")
+            apply_blocked_setups(relaxed, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
+            drop_duplicate_levels(relaxed)
+            candidates += near_miss.pick(candidates, relaxed, nm_cfg["min_score"])
         trend_cfg = mcx_trend.config_for(icfg.model_extra)
         if trend_cfg:   # 4H trend → 2H pullback → 1H trigger (MCX live; NSE futures shadow — 25 Nov 2026)
             # MCX: the commodity's own regime (as above). NSE: the stock / index's own daily regime.
@@ -409,6 +422,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             lots, size_note = lots_within_risk(seg, lot_risk / float(c.get("context_risk_mult") or 1.0), sym)
             if lots < 1 and size_note:      # per-symbol ₹ cap (SILVERM ₹15,000, agreed 26 Nov 2026)
                 # never shortlisted or alerted, but journaled (1 lot) so the post-mortem shows what was skipped
+                c.pop("near_miss", None)   # a near miss that can't be sized is a plain soft reject
                 c.update(valid=False, reject_reason=f"skipped: {size_note}", lots=1,
                          lot_risk_pct=round(100 * lot_risk / get_config().global_.capital, 2))
                 c["stages"].append(stage("sizing", "fail", c["reject_reason"]))
@@ -499,19 +513,30 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
     journal_add(journal_rows)
     from backend.journal.panel import review_after_scan
     panel = review_after_scan(now)    # AI review + Telegram alerts for the new shortlist
+    near_rows = [r for r in rows if r.get("near_miss") and r.get("trackable")]
+    try:   # 7 Dec 2026: watch-idea alerts for the best near misses (rules only); never fails the scan
+        near_alerts = (near_miss.alert_new(SEGMENTS[group], bar_start.isoformat(timespec="seconds"), now.date(),
+                                          busy=busy | {(r["segment"], r["symbol"]) for r in shortlist})
+                       if near_rows else {"sent": []})
+    except Exception as exc:
+        near_alerts = {"sent": [], "error": f"{type(exc).__name__}: {exc}"[:200]}
     return _finish_run(run_id, "ok", {
         "ai_panel": panel, "daily_repair": repaired,
         "signal_bar": bar_start.isoformat(timespec="minutes"), "regime": regime_nse,
         "instruments": len(instruments), "valid_setups": sum(1 for r in rows if r.get("valid")),
         "above_60": len(ranked), "shortlisted": [r["symbol"] for r in shortlist],
         "skipped_open_trade": [r["symbol"] for r in ranked if r.get("selection_skip")],
+        "near_misses": len(near_rows), "near_miss_reasons": near_miss.summary_of(near_rows),
+        "near_miss_alerts": near_alerts,
         "journal_records": len(journal_rows), "tracking": tracked, "rule_version": get_config().rule_version,
     })
 
 
 def _journal_row(r: dict, day: date, bar_start: datetime, fill_until: datetime, time_stop: date,
                  exchange: str) -> dict:
-    if not r.get("valid"):
+    if r.get("near_miss"):   # 7 Dec 2026: failed only the context checks the near-miss pass relaxes
+        decision = near_miss.DECISION
+    elif not r.get("valid"):
         decision = "soft_rejected"
     elif r.get("shortlisted"):
         decision = "shortlisted"
@@ -531,6 +556,7 @@ def _journal_row(r: dict, day: date, bar_start: datetime, fill_until: datetime, 
         "extra": {k: r.get(k) for k in ("tradingsymbol", "expiry", "lots", "value_per_point", "oi_change_pct",
                                          "spread_pct", "stop_atr", "stop_type", "pullback_touch", "lot_risk_pct", "size_note", "event_note", "next_level", "vol_ratio", "htf_trend",
                                          "rs_vs_nifty_pct", "risk_mult", "confirmations", "context", "pattern", "daily_stage",
-                                         "daily_context", "context_risk_mult", "regime_timeframe")},
+                                         "daily_context", "context_risk_mult", "regime_timeframe",
+                                         "near_miss", "penalties", "score_before_penalties")},
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }

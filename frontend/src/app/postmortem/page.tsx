@@ -41,7 +41,8 @@ type Rolling = {
   from: string;
   to: string;
   closed: number;
-  books: Record<"paper" | "shadow" | "shadow_strategies" | "taken" | "all", Stats>;
+  books: Record<"paper" | "shadow" | "shadow_strategies" | "taken" | "all", Stats> & { near_miss?: Stats };
+  near_miss_by_reason?: Record<string, Stats>;
   by_setup_all: Record<string, Stats>;
   by_segment: Record<string, Stats>;
   by_stage: Record<string, Stats>;
@@ -62,7 +63,9 @@ type Summary = {
   min_sample: number;
   min_days?: number;
   closed: number;
-  books: Record<"paper" | "shadow" | "taken" | "all", Stats> & { shadow_strategies?: Stats };
+  books: Record<"paper" | "shadow" | "taken" | "all", Stats> & { shadow_strategies?: Stats; near_miss?: Stats };
+  near_miss_by_reason?: Record<string, Stats>;
+  your_trades_vs_system?: YourTradesVsSystem;
   previous_4_weeks: { paper: Stats; all: Stats };
   by_setup: Record<string, Stats>;
   by_setup_basis?: "paper" | "all";
@@ -100,6 +103,25 @@ type Summary = {
   backtest_expectation: Record<string, Expectation>;
   adherence: { approved_week?: number; shortlisted_week?: number; max_open_at_once: number; issues: string[] };
 };
+type SystemView = {
+  symbol: string;
+  contract: string | null;
+  exchange: string;
+  direction: string;
+  entry_time: string;
+  status: string | null;
+  result_r: number | null;
+  verdict: "signalled" | "rejected" | "not_scanned";
+  decision?: string;
+  setup?: string;
+  reason?: string | null;
+  reasons?: string[];
+};
+type YourTradesVsSystem = {
+  error?: string;
+  trades?: SystemView[];
+  summary?: Record<string, { n: number; total_r: number; with_result: number }>;
+};
 type Trade = {
   id: number;
   segment: string;
@@ -132,8 +154,15 @@ const BOOK_LABEL: Record<string, string> = {
   paper: "Shortlisted (paper book)",
   shadow: "Shadow (tracked, not picked)",
   shadow_strategies: "Shadow strategies (on trial, never alerted)",
+  near_miss: "Near misses (failed one context check, watch ideas)",
   taken: "Marked as taken by you",
   all: "All closed records",
+};
+
+const VIEW_LABEL: Record<string, string> = {
+  signalled: "system signalled it",
+  rejected: "system saw it, rejected",
+  not_scanned: "not scanned",
 };
 
 const VERDICT: Record<LiveVsBacktest["verdict"], { label: string; cls: string }> = {
@@ -419,6 +448,54 @@ export default function PostmortemPage() {
                     Why you skipped: {s.your_execution.skip_notes.map((n) => `${n.symbol}: ${n.note}`).join(" · ")}
                   </p>
                 )}
+              </CardContent>
+            </Card>
+          )}
+
+          {s.near_miss_by_reason && Object.keys(s.near_miss_by_reason).length > 0 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Near misses by the check they failed</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <StatsRows rows={Object.entries(s.near_miss_by_reason).map(([k, v]) => [k, v] as [string, Stats])} />
+                <p className="text-xs text-muted-foreground">
+                  If a check&apos;s near misses do as well as the shortlisted book over enough trades and days, that
+                  check is costing you trades.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
+          {(s.your_trades_vs_system?.trades ?? []).length > 0 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Your trades vs the system</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 text-xs">
+                <p className="text-muted-foreground">
+                  {Object.entries(s.your_trades_vs_system?.summary ?? {})
+                    .map(([k, v]) => `${VIEW_LABEL[k] ?? k}: ${v.n} (${v.total_r}R)`)
+                    .join(" · ")}
+                </p>
+                <ul className="space-y-1">
+                  {(s.your_trades_vs_system?.trades ?? []).map((t) => (
+                    <li key={`${t.symbol}-${t.entry_time}`}>
+                      <span className="font-medium">{t.contract ?? t.symbol}</span> {t.direction} ·{" "}
+                      {t.entry_time.replace("T", " ").slice(0, 16)} · {t.result_r ?? "—"}R ·{" "}
+                      <span className={t.verdict === "signalled" ? "text-emerald-600" : "text-amber-600"}>
+                        {VIEW_LABEL[t.verdict]}
+                        {t.verdict === "signalled" ? ` (${t.setup ? setupLabel(t.setup) : ""}, ${t.decision})` : ""}
+                      </span>
+                      {t.verdict === "rejected" && (t.reasons ?? []).length > 0 && (
+                        <span className="text-muted-foreground"> — {(t.reasons ?? []).join("; ")}</span>
+                      )}
+                      {t.verdict === "not_scanned" && t.reason && (
+                        <span className="text-muted-foreground"> — {t.reason}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </CardContent>
             </Card>
           )}

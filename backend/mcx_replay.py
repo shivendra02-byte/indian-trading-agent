@@ -51,6 +51,7 @@ from backend.signals.fno import (
     risk_per_trade,
 )
 from backend.signals.regime import current_regime
+from backend.signals.selection import add_after_breakeven
 from backend.signals.setups import evaluate, htf_trend, min_score
 from tradingagents.utils.market_calendar import MCX, session_windows
 
@@ -163,6 +164,8 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                 vpp = mcx_value_per_point()
                 exit_rule = exit_rule_for("mcx")
                 busy_until = {rs: "", f"{rs}:blocked": ""}
+                open_until: dict[str, str] = {}   # real exit of the book's latest trade (add-on detection)
+                add_on = add_after_breakeven("mcx") and rs != "before"
                 for j, bar in enumerate(hourly_all):
                     day = bar["ts"][:10]
                     if day < since.isoformat() or j < 60 or not _timing_ok(bar, first_min, last_min):
@@ -239,17 +242,24 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                                        atr=c.get("atr"), bars=mark_eod(path), fill_until=fill_until,
                                        time_stop_date=c_exit.isoformat(), exit_rule=exit_rule)
                         status = out.get("status")
+                        is_add_on = why is None and bar["ts"] < open_until.get(book, "")
                         if status == "closed":
                             outcome = f"{out.get('exit_reason')} {out.get('pnl_r'):+.2f}R at {str(out.get('exit_ts'))[:16]}"
                             busy_until[book] = str(out.get("exit_ts"))
                         elif status == "open":
                             outcome = "still open"
                             busy_until[book] = "9999"
+                        if status in ("closed", "open"):
+                            open_until[book] = max(open_until.get(book, ""), busy_until[book])
+                            # 7 Dec 2026: the symbol is free again once this trade's stop is at breakeven
+                            if add_on and out.get("risk_free_ts") and why is None:
+                                busy_until[book] = min(busy_until[book], str(out["risk_free_ts"]))
                         else:
                             outcome = status + (f" ({out.get('reason')})" if out.get("reason") else "")
                         filled = status in ("closed", "open")
                         if why is None:
-                            row.update(lots=max(1, lots), result=outcome, taken=filled, pnl_r=out.get("pnl_r"),
+                            row.update(lots=max(1, lots), result=outcome + (" · add-on" if is_add_on else ""),
+                                       taken=filled, pnl_r=out.get("pnl_r"), add_on=is_add_on,
                                        exit_reason=out.get("exit_reason"), exit_ts=out.get("exit_ts"))
                         else:
                             row.update(result=f"BLOCKED: {why} · would have been: {outcome}", blocked_taken=filled,
@@ -284,10 +294,11 @@ def summary(res: dict) -> dict:
         holds = [(datetime.fromisoformat(str(r["exit_ts"])[:19]) - datetime.fromisoformat(r["signal_ts"])).total_seconds() / 3600
                  for r in closed if r.get("exit_ts")]
         blocked = [r["blocked_r"] for r in rows if r.get("blocked_taken") and r.get("blocked_r") is not None]
+        add_ons = [r["pnl_r"] for r in closed if r.get("add_on")]
         out[rs] = {"valid_signals": len(rows), "traded": len([r for r in rows if r.get("taken")]),
                    "closed": stats([r["pnl_r"] for r in closed]),
                    "avg_hold_hours": round(sum(holds) / len(holds), 1) if holds else None,
-                   "blocked": stats(blocked),
+                   "blocked": stats(blocked), "add_ons": stats(add_ons),
                    "shadow_by_setup": {k: stats(v) for k, v in sorted(shadow.items())},
                    **{f"by_{k}": {g: stats(v) for g, v in sorted(groups[k].items())} for k in
                       ("symbol", "session", "regime", "exit_reason")}}
@@ -310,6 +321,7 @@ def _print(res: dict, show_rejects: bool, show_signals: bool = False) -> None:
         print(f"\n=== {rs}: {s['valid_signals']} valid signals, {s['traded']} would have alerted/traded · closed: "
               f"{_fmt(s['closed'])} · avg hold {s['avg_hold_hours']} h ===")
         print(f"    blocked signals followed anyway: {_fmt(s['blocked'])}")
+        print(f"    of the trades, add-ons after breakeven: {_fmt(s['add_ons'])}")
         for key in ("symbol", "session", "regime", "exit_reason"):
             for g, st in s[f"by_{key}"].items():
                 print(f"    {key:<11} {g:<22} {_fmt(st)}")

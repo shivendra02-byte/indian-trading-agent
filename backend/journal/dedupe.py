@@ -10,7 +10,7 @@ from typing import Iterable
 
 # Keep the row that went furthest through the pipeline (the one actually reviewed/alerted).
 DECISION_RANK = {"approved": 0, "rejected_panel": 1, "shortlisted": 2, "not_selected": 3,
-                 "below_score": 4, "soft_rejected": 5}
+                 "below_score": 4, "near_miss": 5, "soft_rejected": 6}
 
 
 def trade_key(r: dict) -> tuple:

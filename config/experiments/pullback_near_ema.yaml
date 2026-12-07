@@ -236,6 +236,8 @@ instruments:
     shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
+    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+                                   # checks is journaled as near_miss and alerted as a watch idea (rules only)
     blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
@@ -313,6 +315,8 @@ instruments:
     shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
+    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+                                   # checks is journaled as near_miss and alerted as a watch idea (rules only)
     blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
     primary_tf: 60minute
@@ -341,6 +345,9 @@ instruments:
     reversal: *reversal_intraday
   mcx:
     enabled: true
+    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+                                   # checks is journaled as near_miss and alerted as a watch idea (rules only)
+    add_after_breakeven: true      # 7 Dec 2026: a 2nd trade on the same commodity once the 1st trade's stop is at breakeven or better
     primary_tf: 60minute
     confirmation_tfs: [2h, 4h]
     context_tfs: [day]

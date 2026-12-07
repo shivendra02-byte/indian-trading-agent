@@ -67,7 +67,8 @@ class RollStitchLiveTests(IsolatedStateTestCase, unittest.TestCase):
         with mock.patch.object(fno, "evaluate", wraps=fno.evaluate) as ev:
             res = run_hourly_scan("mcx", now=datetime(2026, 10, 27, 16, 5), client=FakeQuoteKite())
         self.assertEqual(res["status"], "ok", res)
-        self.assertEqual({c.kwargs.get("selection_mode") for c in ev.call_args_list}, {None})   # MCX stays strict
+        live_calls = [c for c in ev.call_args_list if c.kwargs.get("htf_mode") is None]   # not the near-miss pass
+        self.assertEqual({c.kwargs.get("selection_mode") for c in live_calls}, {None})   # MCX stays strict
         self.assertEqual(res["shortlisted"], ["SILVERM"])
         ensure_journal_table()
         with self.db.get_db() as conn:

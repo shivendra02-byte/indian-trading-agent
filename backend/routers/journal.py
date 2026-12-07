@@ -16,7 +16,7 @@ from backend.journal.tracker import track_open_records
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
-Decision = Literal["soft_rejected", "below_score", "not_selected", "shortlisted", "approved", "rejected_panel"]
+Decision = Literal["soft_rejected", "below_score", "not_selected", "shortlisted", "approved", "rejected_panel", "near_miss"]
 Status = Literal["pending", "open", "closed", "no_fill"]
 
 

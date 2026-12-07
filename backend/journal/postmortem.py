@@ -230,6 +230,8 @@ def _is_shadow_strategy(rec: dict) -> bool:
 def _book(rec: dict) -> str:
     if _is_shadow_strategy(rec):
         return "shadow_strategy"
+    if rec.get("decision") == "near_miss":   # 7 Dec 2026: relaxed context checks, its own book
+        return "near_miss"
     return "paper" if rec["decision"] in PAPER_DECISIONS else "shadow"
 
 
@@ -282,6 +284,7 @@ STAGES = {
     "not_selected": "Passed the rules, not shortlisted (open trade, duplicate, shortlist size)",
     "below_score": "Passed the rules, score below the minimum",
     "soft_rejected": "Failed only a soft check",
+    "near_miss": "Near miss: failed only the higher-timeframe / confirmation / regime-permission checks",
 }
 
 
@@ -469,7 +472,9 @@ def _rolling(start: date, end: date) -> tuple[dict, list[dict]]:
         "books": {"paper": _stats([r for r in rows if _book(r) == "paper"]),
                   "shadow": _stats([r for r in rows if _book(r) == "shadow"]),
                   "shadow_strategies": _stats(shadow_strats),
+                  "near_miss": _stats([r for r in rows if _book(r) == "near_miss"]),
                   "taken": _stats([r for r in rows if r.get("user_action") == "taken"]), "all": _stats(rows)},
+        "near_miss_by_reason": _grouped([r for r in rows if _book(r) == "near_miss"], _near_reason),
         "by_setup_all": _grouped(rows, _setup_key),
         "by_segment": _grouped(rows, lambda r: r["segment"]),
         "by_regime": _grouped(rows, _regime),
@@ -486,6 +491,7 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
     paper = [r for r in closed if _book(r) == "paper"]
     shadow = [r for r in closed if _book(r) == "shadow"]
     shadow_strats = [r for r in closed if _book(r) == "shadow_strategy"]
+    near = [r for r in closed if _book(r) == "near_miss"]
     taken = [r for r in closed if r.get("user_action") == "taken"]
     prev = _closed_between(start - timedelta(days=28), start - timedelta(days=1))
     prev_paper = [r for r in prev if _book(r) == "paper"]
@@ -501,7 +507,9 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
         "closed": len(closed),
         "min_days": MIN_DAYS,
         "books": {"paper": _stats(paper), "shadow": _stats(shadow), "shadow_strategies": _stats(shadow_strats),
-                  "taken": _stats(taken), "all": _stats(closed)},
+                  "taken": _stats(taken), "near_miss": _stats(near), "all": _stats(closed)},
+        "near_miss_by_reason": _grouped(near, _near_reason),
+        "near_miss_by_setup": _grouped(near, _setup_key),
         "shadow_strategies_by_setup": _grouped(shadow_strats, _setup_key),
         "previous_4_weeks": {"paper": _stats(prev_paper), "all": _stats(prev),
                              "paper_by_setup": _grouped(prev_paper, _setup_key)},
@@ -527,8 +535,25 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
         "rolling": rolling,
         "adherence": _adherence(start, end),
         "ideas": _ideas_summary(start, end),
+        "your_trades_vs_system": _your_trades(start, end),
     }
     return summary, trades
+
+
+def _near_reason(r: dict) -> str:
+    """The live check a near miss failed, numbers stripped so the same check groups together."""
+    import re
+    why = (r.get("extra") or {}).get("near_miss") or r.get("reject_reason") or "?"
+    return re.sub(r"\d+(\.\d+)?", "#", str(why).replace("near miss: ", ""))[:80]
+
+
+def _your_trades(start: date, end: date) -> dict:
+    """Your own futures trades this week and what the scans saw before each (journal/missed.py)."""
+    try:
+        from backend.journal.missed import your_trades_vs_system
+        return your_trades_vs_system(start, end)
+    except Exception as exc:   # the post-mortem never fails because of this comparison
+        return {"error": f"{type(exc).__name__}: {exc}"[:200]}
 
 
 def _ideas_summary(start: date, end: date) -> dict:
@@ -553,7 +578,7 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
     closed = sorted((t for t in trades if t.get("pnl_r") is not None), key=lambda t: t["pnl_r"])
     paper = [t for t in closed if t["book"] == "paper"] or closed
     sample = {"worst": paper[:5], "best": paper[-5:][::-1]}
-    first = ("rolling", "live_vs_backtest", "by_stage", "books", "closed")   # never cut off by the size cap
+    first = ("rolling", "live_vs_backtest", "by_stage", "books", "your_trades_vs_system", "closed")   # never cut off by the size cap
     drop = ("tag_labels", "stage_labels")
     ordered = {**{k: summary[k] for k in first if k in summary},
                **{k: v for k, v in summary.items() if k not in first and k not in drop}}
@@ -574,9 +599,19 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "'live_vs_backtest' says per segment whether the live paper book is inside the range the latest backtest "
         "predicts for that many trades (inside / below / above / too_few). "
         "'ideas' are trade ideas the owner logged from other sources (posts, chats) with their record by source "
-        "and pattern; say which sources or patterns are working only for groups with enough trades.\n\n"
+        "and pattern; say which sources or patterns are working only for groups with enough trades. "
+        "'near_miss' (book, by_reason, by_setup) = setups that failed only the higher-timeframe, confirmation-"
+        "timeframe or regime-permission check and passed a relaxed re-check; the best were sent to the owner "
+        "as watch ideas. Compare near_miss with the paper book: if near misses failing one check do as well "
+        "as paper trades over enough trades and days, that check is costing trades — propose relaxing that "
+        "check (name the YAML key). "
+        "'your_trades_vs_system' lists the owner's own futures trades and, for each, whether the system "
+        "signalled it (journal decision), rejected it (reasons from the scans in the 4 hours before) or never "
+        "scanned it. The owner finds trades the system misses: say which rejection reasons keep blocking "
+        "trades the owner took profitably, and whether a rule change would have caught them without "
+        "letting in the near misses that lost.\n\n"
         "Write a short review in markdown with exactly these headings:\n"
-        "## What went right\n## What went wrong\n## Patterns\n## Proposed experiments\n\n"
+        "## What went right\n## What went wrong\n## Patterns\n## Missed trades\n## Proposed experiments\n\n"
         "Rules:\n"
         f"- Any group with fewer than {MIN_SAMPLE} trades or {MIN_DAYS} days: say so and do not draw a conclusion from it.\n"
         "- One week is never enough to change a rule. Prefer patterns that also show in the previous 4 weeks or "
@@ -584,7 +619,7 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "- At most 3 proposed experiments. Each names the exact YAML key from the config excerpt, the new value, "
         "and the backtest to run (segment + compare against the current rule set). If nothing qualifies, say so.\n"
         "- Never recommend skipping the stop, averaging down, or live order execution.\n"
-        "- Plain words, numbers with units, under 400 words.\n\n"
+        "- Plain words, numbers with units, under 500 words.\n\n"
         f"WEEK SUMMARY (JSON):\n{json.dumps(ordered, default=str)[:30000]}\n\n"
         f"BEST AND WORST TRADES (JSON):\n{json.dumps(sample, default=str)[:8000]}\n\n"
         f"CONFIG EXCERPT (JSON):\n{json.dumps(_config_excerpt(), default=str)[:8000]}\n"

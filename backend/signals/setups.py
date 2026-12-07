@@ -589,8 +589,12 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
              context: dict[str, Sequence[dict]] | None = None, min_primary_bars: int = 60,
              volume_available: bool = True, stock_regime: str | None = None,
              breakdown_shorts: dict | None = None, selection_mode: str | None = None,
-             max_target_atr: float | None = None, require_permission: bool = False) -> list[dict]:
+             max_target_atr: float | None = None, require_permission: bool = False,
+             htf_mode: str | None = None) -> list[dict]:
     """Check every setup for each direction.
+
+    ``htf_mode`` (7 Dec 2026): overrides ``global.selection.htf_mode`` for this call only — the
+    near-miss pass (``signals/near_miss.py``) re-checks with ``"penalty"``.
 
     ``htf_bars``: the scored higher timeframe (must agree for pullback/breakout).
     ``confirmations``: {timeframe: bars} that must not be against the trade
@@ -673,7 +677,7 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
             stages.append(stage("regime", "pass" if permitted else "fail" if hard_block else "soft_fail",
                                 "" if permitted else f"{setup} {direction} not allowed in {setup_regime}"))
             if setup in ("pullback", "breakout", "fib_pullback") and htf * s <= 0:
-                if not scored_mode and sel.htf_mode == "hard":
+                if not scored_mode and (htf_mode or sel.htf_mode) == "hard":
                     cand["reject_reason"] = "higher-timeframe trend does not agree"
                     stages.append(stage("setup", "fail", cand["reject_reason"]))
                     continue
