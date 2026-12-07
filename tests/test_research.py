@@ -170,6 +170,55 @@ class PairsTests(unittest.TestCase):
         self.assertIn("cointegrated", trades[0]["extra"])
 
 
+    def test_adjust_splits_only_on_usual_ratios(self):
+        """7 Dec 2026: stored closes are never re-adjusted, so a bonus halves a leg overnight."""
+        from backend.research.pairs import adjust_splits
+        closes = {"2026-01-01": 200.0, "2026-01-02": 202.0, "2026-01-05": 101.5,   # 1:1 bonus
+                  "2026-01-06": 86.0,                                              # a real -15% day
+                  "2026-01-07": 87.0}
+        adj, events = adjust_splits(closes)
+        self.assertEqual(events, [{"date": "2026-01-05", "ratio": 0.5}])
+        self.assertAlmostEqual(adj["2026-01-01"], 100.0)
+        self.assertAlmostEqual(adj["2026-01-02"], 101.0)
+        self.assertEqual(adj["2026-01-06"], 86.0)            # after the event: unchanged
+        self.assertEqual(adjust_splits({"a": 100.0, "b": 70.0}), ({"a": 100.0, "b": 70.0}, []))   # -30%: no match
+
+    def test_adjusted_bonus_gives_the_same_trades_as_no_bonus(self):
+        from backend.research.pairs import adjust_splits, simulate
+        p = {**rcfg.strategy("pairs_stocks"), "formation_days": 400}
+        clean = self._series()
+        days = sorted(clean["BBB"])
+        k = next(i for i in range(600, len(days)) if abs(clean["BBB"][days[i]] / clean["BBB"][days[i - 1]] - 1) < 0.005)
+        bonus = {**clean, "BBB": {d: c * (0.5 if i >= k else 1.0) for i, (d, c) in enumerate(sorted(clean["BBB"].items()))}}
+        adjusted = {**bonus, "BBB": adjust_splits(bonus["BBB"])[0]}
+        base, _ = simulate(clean, p, "2023-01-01", None, unit=lambda s: 100.0)
+        fixed, _ = simulate(adjusted, p, "2023-01-01", None, unit=lambda s: 100.0)
+        self.assertTrue(base)
+        self.assertEqual([round(t["pnl_r"], 6) for t in base], [round(t["pnl_r"], 6) for t in fixed])
+        self.assertFalse(any(t["extra"]["price_jump"] for t in fixed))
+        raw, raw_extra = simulate(bonus, p, "2023-01-01", None, unit=lambda s: 100.0)
+        # unadjusted, any trade across the bonus day is flagged
+        across = [t for t in raw if t["entry_date"] < days[k] <= (t["exit_date"] or days[-1])]
+        self.assertTrue(all(t["extra"]["price_jump"] for t in across))
+        self.assertEqual(raw_extra["funnel"]["trades_with_price_jump"], sum(t["extra"]["price_jump"] for t in raw))
+
+    def test_one_missing_day_no_longer_blocks_the_metals_pair(self):
+        """7 Dec 2026: pairs_metals formed no pair in ~9 years — every date of the window was required."""
+        from backend.research.pairs import simulate
+        p = {**rcfg.strategy("pairs_metals"), "formation_days": 400}
+        s = self._series()
+        silver = dict(s["BBB"])
+        for d in sorted(silver)[100::150]:          # a few missing daily bars in one leg
+            del silver[d]
+        args = ({"GOLDM": s["AAA"], "SILVERM": silver}, )
+        kw = dict(force_pairs=[("GOLDM", "SILVERM")], unit=lambda s: 10.0, cost_kind="mcx")
+        old, old_extra = simulate(*args, {**p, "min_coverage": 1.0}, "2023-01-01", None, **kw)
+        self.assertEqual(old, [])
+        self.assertGreater(old_extra["funnel"]["formations_without_pairs"], 0)
+        self.assertTrue(any("closes on 100%" in r for r in old_extra["no_pairs_reasons"]))
+        new, _ = simulate(*args, p, "2023-01-01", None, **kw)
+        self.assertTrue(new)
+
     def test_max_entry_q_skips_fills_near_the_stop(self):
         """30 Nov 2026: a fill at |q| above max_entry_q is skipped (counted in the funnel)."""
         from backend.research.pairs import simulate
@@ -492,7 +541,7 @@ class StoredResearchTests(IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual(registry.run_hourly("mcx")["status"], "skipped")
         seen = []
         out = registry.run_hourly("mcx", runner=lambda e: seen.append(e["key"]) or {"status": "ok"})
-        self.assertEqual(set(seen), {"trend_ewma", "tsmom", "htf_pullback", "trend_4h"})
+        self.assertEqual(set(seen), {"trend_ewma", "tsmom", "trend_4h"})    # htf_pullback retired 7 Dec 2026
         self.assertEqual(out["strategies"]["trend_4h"]["status"], "ok")
 
     def test_partial_today_from_stitched_mcx_hours(self):

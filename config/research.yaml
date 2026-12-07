@@ -69,7 +69,9 @@ strategies:
   # Run after every completed 1H bar (NSE and MCX). Initial stop, a fixed target and the live futures
   # books' managed exit: stop to breakeven at 1R, then trail 2 ATR behind the best close.
   htf_pullback:
-    enabled: true
+    enabled: false                 # retired 7 Dec 2026: 1-year backtest test half 1,428 trades, −0.009R, PF 0.99,
+                                   # 67.8R drawdown (daily trend + 1H pullback entries: the costs eat the trend);
+                                   # live 11 trades −0.40R. Still backtestable; the daily trend book stays.
     label: "Hourly — 20/250-day trend + 1H pullback"
     mcx: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI]
     indices: [NIFTY, BANKNIFTY]
@@ -138,6 +140,8 @@ strategies:
     max_hold_days: 30
     max_lot_imbalance_pct: 15      # skip a pair when whole lots can't match the hedge ratio within this
     universe_limit: 120            # most liquid F&O stocks considered (pairs grow with n²)
+    min_coverage: 0.97             # 7 Dec 2026: a stock needs closes on 97% of the formation window (gaps filled
+                                   # with the last close), not on every date
 
   pairs_metals:
     enabled: true
@@ -155,6 +159,8 @@ strategies:
     max_hold_days: 60
     max_lot_imbalance_pct: 25
     lot_mix_max: 4                 # 30 Nov 2026: try 1–4 lots each leg, keep the mix closest to the hedge ratio
+    min_coverage: 0.97             # 7 Dec 2026: one missing daily bar no longer blocks the month (it formed
+                                   # no pair in ~9 years when every date of the window was required)
 
   # Clenow "Stocks on the Move" (quoted by Berzal & García): weekly rank by 90-day exponential
   # regression slope × R², volatility-sized, index filter.
