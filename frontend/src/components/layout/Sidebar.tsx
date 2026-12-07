@@ -11,8 +11,6 @@ import {
   Home,
   Radar,
   CandlestickChart,
-  Award,
-  Minimize2,
   FlaskConical,
   History,
   Settings,
@@ -58,6 +56,7 @@ type NavGroup = {
 // Top Picks Tracker, Learning Insights, Signal Performance, Confidence Calibration,
 // Shadow Trades, Memory Admin, AI Backtest, My Trades) are off the sidebar (23 Nov 2026) but their
 // pages still open by URL. The daily verdict card and Verdict Calibration were removed (26 Nov 2026).
+// Retired 4 Dec 2026, off the sidebar 7 Dec (pages still open by URL): Reversals, VCP, NR7.
 const navGroups: NavGroup[] = [
   {
     items: [
@@ -67,16 +66,14 @@ const navGroups: NavGroup[] = [
   {
     title: "CASH (AFTER THE CLOSE)",
     items: [
-      { href: "/swing-scan", label: "Swing Scan", icon: TrendingUp, hint: "Daily cash swing setups (F&O + NIFTY 500)" },
-      { href: "/reversal-scan", label: "Reversals", icon: Waves, hint: "Stretch → exhaustion → structure break (shadow)" },
-      { href: "/vcp-scan", label: "VCP", icon: Award, hint: "Minervini volatility contraction breakouts (shadow)" },
+      { href: "/swing-scan", label: "Swing Scan", icon: TrendingUp, hint: "Daily cash swing setups, F&O + NIFTY 500 (shadow)" },
+      { href: "/exit-warnings", label: "Exit Warnings", icon: Waves, hint: "Top signals on longs you hold" },
     ],
   },
   {
     title: "FUTURES",
     items: [
       { href: "/hourly-scan", label: "Futures & MCX Scan", icon: Radar, hint: "Hourly futures, MCX and ORB setups" },
-      { href: "/nr7-scan", label: "NR7 Breakouts", icon: Minimize2, hint: "Daily NR7 watchlist, 1H breakout trigger" },
       { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest/weakest F&O stocks" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
     ],
