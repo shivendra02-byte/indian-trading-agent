@@ -353,12 +353,19 @@ class MarketDataScheduler:
                     # its records and backtest segment are kept.
                     # 25 Nov 2026: the reversal and VCP scans (shadow) replace the Wolfe Wave scan;
                     # then Minervini top-signal exit warnings for the longs you hold.
-                    for name, module, fn in (("scan:cash_reversal", "backend.signals.reversal", "run_scan"),
-                                             ("scan:vcp", "backend.signals.vcp", "run_scan"),
-                                             ("exit_warnings", "backend.signals.exit_warnings", "run")):
+                    # 7 Dec 2026: a scan switched off in the YAML (cash reversal and VCP retired
+                    # 4 Dec) is skipped, so the job status no longer fills with "disabled".
+                    for name, module, fn, on in (("scan:cash_reversal", "backend.signals.reversal", "run_scan",
+                                                  "cash_settings"),
+                                                 ("scan:vcp", "backend.signals.vcp", "run_scan", "settings"),
+                                                 ("exit_warnings", "backend.signals.exit_warnings", "run", None)):
                         try:
                             import importlib
-                            res = getattr(importlib.import_module(module), fn)(now=now)
+                            mod = importlib.import_module(module)
+                            if on and not getattr(mod, on)().get("enabled"):
+                                self.last_results.pop(name, None)
+                                continue
+                            res = getattr(mod, fn)(now=now)
                         except Exception as exc:  # never let it stop the scheduler
                             res = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
                         self.last_results[name] = {"at": now.isoformat(timespec="seconds"), **_brief(res)}
@@ -494,6 +501,9 @@ class MarketDataScheduler:
         """NR7 book (4 Dec 2026): the watchlist after the NSE close, the 1H trigger after each NSE 1H scan."""
         from backend.signals import nr7
         try:
+            if not nr7.settings()["enabled"]:   # retired 4 Dec 2026: skip instead of logging "disabled"
+                self.last_results.pop(f"nr7:{kind}", None)
+                return
             result = (nr7.run_shortlist if kind == "shortlist" else nr7.run_trigger)(now=now)
         except Exception as exc:  # never let it stop the scheduler
             result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
