@@ -54,7 +54,8 @@ class QuotaTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(g.limits.max_ai_evaluations_day, 9)
         self.assertEqual(sorted(g.shadow_strategies),
                          ["cash_reversal", "cash_swing", "cup_handle", "momentum", "nifty_options", "nr7", "orb",
-                          "reversal", "rsi14_fade", "rsi2_fade", "trend_pullback", "vcp", "wolfe"])
+                          "reversal", "rsi14_fade", "rsi2_fade", "trend_pullback", "trendline_bounce",
+                          "trendline_break", "triangle_breakout", "vcp", "wolfe"])
 
     def test_only_top_score_of_a_scan_is_reviewed(self):
         from backend.journal.panel import review_pending

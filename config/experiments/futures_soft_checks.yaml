@@ -120,6 +120,9 @@ global:
     - momentum
     - nifty_options                # NIFTY option buying: shadow until it shows an edge
     - trend_pullback               # NSE futures 4H → 2H → 1H trend pullback (25 Nov 2026), shadow until compared
+    - trendline_bounce             # chart-pattern trades (7 Dec 2026): shadow until the study and the live record agree
+    - trendline_break
+    - triangle_breakout
     - reversal                     # trend reversal (stretch → exhaustion → structure break) on futures/MCX + cash (25 Nov 2026)
     - cash_reversal                # the cash reversal book (replaces Wolfe Wave)
     - vcp                          # Minervini VCP breakouts (cash), shadow until backtested
@@ -186,6 +189,13 @@ global:
     include_mcx: true
     notify_telegram: true
     max_alerts_per_message: 25
+    trades:                        # asked 7 Dec 2026: every new pattern is also a journal trade (shadow, see shadow_strategies)
+      enabled: true
+      books: [cash, stock_futures, mcx]   # cash = delivery (segment cash_swing), stock futures, MCX minis
+      cash_directions: [long]
+      entry_sessions: 1            # limit at the signal close, valid for the next session
+      max_hold_trading_days: 30    # same as the alert tracking; futures/MCX also exit before expiry
+      score: 70                    # patterns are not ranked against each other
   stop_alerts:                     # Telegram "move your stop-loss" for trades you were alerted on (23 Nov 2026)
     enabled: true
     min_move_r: 0.25               # first move off the initial stop, then every further 0.25R
