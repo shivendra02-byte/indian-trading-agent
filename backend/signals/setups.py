@@ -44,7 +44,9 @@ SHORTLIST_SCORE = 60
 
 SETUP_NAMES = {"mcx_trend": "trend pullback", "trend_pullback": "trend pullback (shadow)", "range_reversal": "range reversal", "mean_reversion": "mean reversion",
                "fib_pullback": "fib pullback", "choch_flip": "CHoCH flip", "reversal": "reversal (shadow)",
-               "vcp": "VCP (shadow)", "rsi14_fade": "RSI 14 fade (shadow)", "rsi2_fade": "RSI 2 fade (shadow)"}
+               "vcp": "VCP (shadow)", "rsi14_fade": "RSI 14 fade (shadow)", "rsi2_fade": "RSI 2 fade (shadow)",
+               "trendline_bounce": "Trendline bounce (chart, shadow)", "trendline_break": "Trendline break (chart, shadow)",
+               "triangle_breakout": "Triangle breakout (chart, shadow)"}
 
 
 def setup_display(setup: str | None, direction: str | None = None) -> str:

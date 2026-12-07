@@ -379,6 +379,14 @@ def run_scan(group: str = "nse", now: datetime | None = None, notify=None) -> di
             row_id = _insert(inst, sig)
             if row_id:
                 new.append({**sig, **inst, "id": row_id})
+    trades = {"journaled": 0}
+    if new:   # 7 Dec 2026: every new pattern is also a (shadow) journal trade in cash / futures / MCX
+        try:
+            from backend.signals.pattern_trades import journal_signals
+            trades = journal_signals(new, group, now.date())
+        except Exception as exc:
+            log.warning("chart-pattern trades not journaled: %s", exc)
+            trades = {"journaled": 0, "error": str(exc)}
     alert = "none"
     if new and cfg.notify_telegram:
         alert = (notify or send_alert)(new, group)
@@ -388,7 +396,7 @@ def run_scan(group: str = "nse", now: datetime | None = None, notify=None) -> di
     for d in new:
         by_pattern[d["pattern"]] = by_pattern.get(d["pattern"], 0) + 1
     return {"status": "ok", "group": group, "instruments": checked, "new": len(new), "by_pattern": by_pattern,
-            "outcomes_closed": updated, "alert": alert}
+            "outcomes_closed": updated, "alert": alert, "trades": trades}
 
 
 def build_alert(new: list[dict], group: str, history: str | None = None) -> str:
