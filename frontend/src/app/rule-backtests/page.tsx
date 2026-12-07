@@ -76,6 +76,7 @@ type Summary = {
   by_data?: Record<string, Stats>;
   by_year?: Record<string, Stats>;
   by_stop_type?: Record<string, Stats>;
+  gap_stops_by_setup?: Record<string, Stats>;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
   limitations: string[];
@@ -176,6 +177,7 @@ const GROUP_LABEL: Record<string, string> = {
   shortlisted: "Shortlisted (top picks per scan)",
   passed_all_rules: "Passed all rules",
   all_trackable: "All trackable (incl. soft rejects)",
+  shadow_setups: "Shadow setups (not in the groups above)",
 };
 
 function isoDaysAgo(days: number): string {
@@ -290,7 +292,9 @@ function FunnelView({ f }: { f: Funnel }) {
 
 function PeriodView({ p }: { p: { train: PeriodBlock; test: PeriodBlock; split_date: string } }) {
   const half = (name: string, b: PeriodBlock) => [
-    ...Object.entries(GROUP_LABEL).map(([k, label]) => [`${name}: ${label}`, b.groups[k]] as [string, Stats | undefined]),
+    ...Object.entries(GROUP_LABEL)
+      .filter(([k]) => k !== "shadow_setups")
+      .map(([k, label]) => [`${name}: ${label}`, b.groups[k]] as [string, Stats | undefined]),
   ];
   const setups = Array.from(new Set([...Object.keys(p.train.by_setup), ...Object.keys(p.test.by_setup)])).sort();
   const bands = Array.from(new Set([...Object.keys(p.train.by_score_band), ...Object.keys(p.test.by_score_band)])).sort();
@@ -323,7 +327,11 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <StatsTable rows={Object.entries(GROUP_LABEL).map(([k, label]) => [label, s.groups[k]])} />
+        <StatsTable
+          rows={Object.entries(GROUP_LABEL)
+            .filter(([k]) => k !== "shadow_setups" || s.groups[k])
+            .map(([k, label]) => [label, s.groups[k]])}
+        />
         {s.one_open_trade_per_instrument && (
           <p className="text-xs text-muted-foreground">
             One open trade per instrument: {s.stacked_signals ?? 0} signals on a stock already in a trade were left out.
@@ -422,6 +430,12 @@ function RunDetailCard({ run }: { run: RunDetail }) {
           <p className="mb-1 text-xs font-medium">By exit</p>
           <StatsTable rows={Object.entries(s.by_exit)} />
         </div>
+        {s.gap_stops_by_setup && Object.keys(s.gap_stops_by_setup).length > 0 && (
+          <div>
+            <p className="mb-1 text-xs font-medium">Gap stops by setup (the open gapped through the stop)</p>
+            <StatsTable rows={Object.entries(s.gap_stops_by_setup)} />
+          </div>
+        )}
         {s.exit_mode && s.exit_mode !== "fixed" && (
           <p className="text-xs text-muted-foreground">
             Exit: {s.exit_mode.replace("_", " + ")}. Same trades with the fixed exit (avg R, all trackable):{" "}

@@ -34,7 +34,8 @@ from backend.marketdata.instruments import fno_universe, spot_instrument
 from backend.signals import events
 from backend.signals.cash_swing import avg_turnover
 from backend.signals.regime import current_regime, label_series, regime_at
-from backend.signals.setups import _relative_strength_points, apply_blocked_setups, drop_duplicate_levels, evaluate
+from backend.signals.setups import (_relative_strength_points, apply_blocked_setups, drop_duplicate_levels, evaluate,
+                                    htf_trend)
 from tradingagents.utils.market_calendar import NSE, is_trading_day
 
 SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "stock_futures_proxy", "orb_proxy",
@@ -525,6 +526,11 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
     nifty_index = [b["ts"][:10] for b in nifty]
     blocked_cache: dict = {}
     funnel = funnel or Funnel()
+    # 7 Dec 2026: the NSE trend pullback (4H trend → 2H pullback → 1H trigger, shadow live) is
+    # replayed too, on the instrument's own daily regime like the live scan. Shadow live, so its
+    # trades keep their own position book and never take a shortlist slot (``eligible`` False).
+    from backend.signals import mcx_trend
+    trend_cfg = mcx_trend.config_for(extra)
     days = {}
     for d in _trading_days(start, end):
         funnel.add("trading_days")
@@ -569,8 +575,12 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                 ctx_daily = daily[max(0, k - 300):k]
                 rs = {dn: _relative_strength_points(ctx_daily, bench, 1 if dn == "long" else -1)
                       for dn in ("long", "short")} if is_stock else None
-                daily_cache[day] = (ctx_daily, rs, regime_at(stock_labels, k - 1) if k else None)
-            ctx_daily, rs, own_regime = daily_cache[day]
+                own_trend = None
+                if trend_cfg:
+                    own_trend = (current_regime(ctx_daily, high_vol_trend=True) if ctx_daily
+                                 else {"regime": "UNSTABLE"}, htf_trend(ctx_daily) or 0.0 if ctx_daily else 0.0)
+                daily_cache[day] = (ctx_daily, rs, regime_at(stock_labels, k - 1) if k else None, own_trend)
+            ctx_daily, rs, own_regime, own_trend = daily_cache[day]
 
             def view(tf: str) -> list[dict]:
                 if tf == "day":
@@ -590,6 +600,16 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                              require_permission=bool((inst.model_extra or {}).get("shortlist_requires_permission")))
             apply_blocked_setups(cands, (inst.model_extra or {}).get("blocked_setups"), regime)
             drop_duplicate_levels(cands)
+            if trend_cfg and own_trend:
+                trend_rows = mcx_trend.candidates(
+                    primary, view("2h"), view("4h"), own_trend[0], own_trend[1],
+                    directions=tuple(inst.directions), cfg=trend_cfg, min_primary_bars=inst.min_primary_bars,
+                    setup_name=trend_cfg.get("setup_name", mcx_trend.SETUP))
+                for c in trend_rows:
+                    c["shadow_book"] = True
+                    if not volume_available and c.get("soft_checks"):   # index spot: volume not tested
+                        c["soft_checks"].pop("volume", None)
+                cands += trend_rows
             funnel.candidates(cands)
             for c in cands:
                 if not c.get("trackable"):
@@ -609,6 +629,8 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                 outcome = _simulate(c, mark_eod(path), fill_until.isoformat(timespec="seconds"), exit_by, instrument)
                 rec = _record(c, stock["symbol"], bar["ts"], _decision(c, min_score), outcome)
                 rec.update(data="hourly", untested=None if volume_available else ["volume", "oi"])
+                if c.get("shadow_book"):   # shadow setup: own book per symbol, never shortlisted
+                    rec.update(book=f"{c['setup']}:{stock['symbol']}", eligible=False, shadow_setup=True)
                 trades.append(rec)
         progress(f"{n}/{len(symbols)} instruments")
     mark_shortlist(trades, inst.shortlist_per_scan)
@@ -1045,7 +1067,7 @@ def mark_shortlist(trades: list[dict], per_scan: int) -> None:
     """Top ``per_scan`` by score among candidates that passed every rule, per scan time."""
     by_scan: dict[str, list[dict]] = {}
     for t in trades:
-        if t["decision"] == "passed":
+        if t["decision"] == "passed" and t.get("eligible", True):   # shadow setups never take a slot
             by_scan.setdefault(t["signal_ts"], []).append(t)
     for group in by_scan.values():
         for t in sorted(group, key=lambda x: x["score"], reverse=True)[:per_scan]:
@@ -1377,11 +1399,16 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
     ``split_date``: adds ``by_period`` (train = signals before it, test = on/after)."""
     trades_all = trades
     trades = [t for t in trades if not t.get("stacked_all")]
-    closed = [t for t in trades if t["status"] == "closed"]
+    closed_all = [t for t in trades if t["status"] == "closed"]
+    # 7 Dec 2026: a setup that is shadow live (trend pullback in the futures proxies) shows in the
+    # "by setup" tables and its own group, but stays out of the headline groups and the other
+    # tables, so they stay comparable with runs made before it was added.
+    shadow = [t for t in closed_all if t.get("shadow_setup")]
+    closed = [t for t in closed_all if not t.get("shadow_setup")]
 
-    def by(key) -> dict:
+    def by(key, rows: list[dict] | None = None) -> dict:
         groups: dict[str, list[dict]] = {}
-        for t in closed:
+        for t in closed if rows is None else rows:
             groups.setdefault(key(t), []).append(t)
         return {k: block(v) for k, v in sorted(groups.items())}
 
@@ -1395,11 +1422,15 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
             "passed_all_rules": block([t for t in closed if t["decision"] == "passed"
                                        and not t.get("stacked_passed")]),
             "all_trackable": block(closed),
+            **({"shadow_setups": block(shadow)} if shadow else {}),
         },
         "by_score_band": by(lambda t: score_band(t.get("score"))),
-        "by_setup": by(lambda t: f"{t['setup']} {t['direction']}"),
+        "by_setup": by(lambda t: f"{t['setup']} {t['direction']}", closed_all),
         "by_regime": by(lambda t: t["regime"] or "n/a (intraday)" if t.get("setup") == "orb" else t["regime"] or "?"),
-        "by_setup_regime": by(lambda t: f"{t['setup']} {t['direction']} | {t['regime'] or '?'}"),
+        "by_setup_regime": by(lambda t: f"{t['setup']} {t['direction']} | {t['regime'] or '?'}", closed_all),
+        # 7 Dec 2026: gap stops cost −80R in backtest #53 — which setups hold through the gaps
+        "gap_stops_by_setup": by(lambda t: f"{t['setup']} {t['direction']}",
+                                 [t for t in closed_all if t.get("exit_reason") == "gap_stop"]),
         "by_data": by(lambda t: {"hourly": "hourly data", "daily_only": "daily only (older history)"}
                       .get(t.get("data") or "hourly", t.get("data"))),
         "untested": sorted({u for t in closed for u in (t.get("untested") or [])}),
@@ -1413,7 +1444,7 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
             for name in soft_names
         },
         "limitations": LIMITATIONS.get(segment, _COMMON),
-        **({"by_period": _by_period(closed, split_date)} if split_date else {}),
+        **({"by_period": _by_period(closed_all, split_date)} if split_date else {}),
         "stacked_signals": sum(1 for t in trades_all if t.get("stacked_all")),
         **({"premium": premium_summary(closed)} if segment == "nifty_options_proxy" else {}),
     }
@@ -1451,14 +1482,16 @@ def _by_period(closed: list[dict], split_date: str) -> dict:
                        ("test", [t for t in closed if t["signal_ts"][:10] >= split_date])):
         setups: dict[str, list[dict]] = {}
         bands: dict[str, list[dict]] = {}
+        live = [t for t in rows if not t.get("shadow_setup")]
         for t in rows:
             setups.setdefault(f"{t['setup']} {t['direction']}", []).append(t)
+        for t in live:
             bands.setdefault(score_band(t.get("score")), []).append(t)
         out[name] = {
-            "groups": {"shortlisted": block([t for t in rows if t.get("shortlisted")]),
-                       "passed_all_rules": block([t for t in rows if t["decision"] == "passed"
+            "groups": {"shortlisted": block([t for t in live if t.get("shortlisted")]),
+                       "passed_all_rules": block([t for t in live if t["decision"] == "passed"
                                                   and not t.get("stacked_passed")]),
-                       "all_trackable": block(rows)},
+                       "all_trackable": block(live)},
             "by_setup": {k: block(v) for k, v in sorted(setups.items())},
             "by_score_band": {k: block(v) for k, v in sorted(bands.items())},
         }
