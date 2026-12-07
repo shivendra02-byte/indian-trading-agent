@@ -124,7 +124,7 @@ def _books(conn, date_from: str, date_to: str, g) -> list[dict]:
         if pd == "not_sent":
             b["not_sent"] += 1
             b["not_sent_reasons"][strip(panel.get("skipped") or "no reason recorded")] += 1
-        if r["decision"] == "approved" or panel.get("alert") == "sent":
+        if r["decision"] == "approved" or (panel.get("alert") == "sent" and r["decision"] != "near_miss"):
             b["alerted"] += 1
     out = []
     for seg in BOOKS:

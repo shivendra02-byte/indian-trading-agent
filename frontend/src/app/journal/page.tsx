@@ -129,7 +129,7 @@ function ActionCell({ r }: { r: JournalRecord }) {
       toast.error(errorMessage(e, "Could not save"));
     }
   };
-  if (!["shortlisted", "approved"].includes(r.decision)) return <span className="text-muted-foreground">—</span>;
+  if (!["shortlisted", "approved", "near_miss"].includes(r.decision)) return <span className="text-muted-foreground">—</span>;
   const input = "rounded border bg-background px-1 py-0.5";
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -206,7 +206,7 @@ type Usage = {
 
 const BOOK_LABEL: Record<string, string> = { futures: "futures", mcx: "MCX", cash: "cash", option_spreads: "spreads" };
 
-const DECISIONS = ["", "shortlisted", "approved", "rejected_panel", "not_selected", "below_score", "soft_rejected"];
+const DECISIONS = ["", "shortlisted", "approved", "rejected_panel", "near_miss", "not_selected", "below_score", "soft_rejected"];
 
 // Option spreads live in their own table (option_spreads); shown here read-only (30 Nov 2026).
 type SpreadRow = {
@@ -540,7 +540,12 @@ export default function JournalPage() {
                       <td className="px-2 py-1">{r.regime}</td>
                       <td className="px-2 py-1">{r.score?.toFixed(0)}</td>
                       <td className="px-2 py-1" title={panelText(r)}>
-                        <Badge variant={r.decision === "approved" ? "default" : "outline"}>{r.decision}</Badge>
+                        <Badge variant={r.decision === "approved" ? "default" : "outline"}>{r.decision.replaceAll("_", " ")}</Badge>
+                        {r.decision === "near_miss" && r.reject_reason && (
+                          <div className="max-w-64 text-[11px] leading-tight text-amber-700 dark:text-amber-400">
+                            {r.reject_reason.replace("near miss: ", "failed: ")}
+                          </div>
+                        )}
                         {r.panel?.confidence !== undefined && (
                           <span className="ml-1 text-muted-foreground">AI {r.panel.confidence}</span>
                         )}

@@ -11,6 +11,12 @@ skipped as "already in a trade" behind such records. Busy symbols are not shortl
 the candidate stays valid, is journaled as ``not_selected`` with the reason, and is
 shadow-tracked like any other. Within one scan a symbol is shortlisted once.
 Switch: ``global.limits.one_open_trade_per_instrument``.
+
+Add after breakeven (7 Dec 2026, ``instruments.<book>.add_after_breakeven``; live on MCX): a record
+whose managed stop has already moved to its fill or beyond (``extra.stop_now.state`` breakeven or
+trailing) no longer blocks its symbol, so a second trade can open while the first can't lose. The
+commodity's open risk stays one trade's worth. In the replay the same rule uses the simulator's
+``risk_free_ts``.
 """
 
 from __future__ import annotations
@@ -27,9 +33,28 @@ POSITION_DECISIONS = ("shortlisted", "approved")
 LIVE_STATUSES = ("pending", "open")
 
 
+def add_after_breakeven(segment: str) -> bool:
+    """Per-book switch (instrument extra ``add_after_breakeven``)."""
+    inst = get_config().instruments.get(segment)
+    return bool(inst is not None and (inst.model_extra or {}).get("add_after_breakeven"))
+
+
+def is_risk_free(row) -> bool:
+    """The record's managed stop is at its fill or beyond (stop_now state breakeven / trailing)."""
+    import json
+    try:
+        extra = json.loads(row["extra"]) if isinstance(row["extra"], str) else (row["extra"] or {})
+    except (TypeError, ValueError, KeyError, IndexError):
+        return False
+    state = ((extra or {}).get("stop_now") or {}).get("state")
+    return state in ("breakeven", "trailing")
+
+
 def _blocks(row, now_iso: str) -> bool:
     """A record you were told about, or one still waiting for its review in its entry window."""
     import json
+    if add_after_breakeven(row["segment"]) and is_risk_free(row):
+        return False
     if row["decision"] == "approved":
         return True
     try:
@@ -51,7 +76,7 @@ def open_positions(segments: Iterable[str], live_only: bool = False, now: dateti
     if not segments:
         return set()
     ensure_journal_table()
-    q = (f"SELECT segment, symbol, setup, decision, panel, panel_decision, fill_until FROM trade_journal "
+    q = (f"SELECT segment, symbol, setup, decision, panel, panel_decision, fill_until, extra FROM trade_journal "
          f"WHERE segment IN ({', '.join('?' * len(segments))}) "
          f"AND decision IN ({', '.join('?' * len(POSITION_DECISIONS))}) "
          f"AND track_status IN ({', '.join('?' * len(LIVE_STATUSES))})")

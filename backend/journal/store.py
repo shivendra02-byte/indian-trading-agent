@@ -8,6 +8,9 @@ far the idea got:
   not_selected   — 60+ but not in the top N for the AI panel
   shortlisted    — sent to the AI panel (Phase 4 sets approved / rejected_panel)
   approved / rejected_panel
+  near_miss      — failed only the context checks (higher timeframe, confirmation timeframes,
+                   regime permission) and passed a relaxed re-check (7 Dec 2026, signals/near_miss.py);
+                   never shortlisted or AI-reviewed, best ones alerted as watch ideas
 ``is_paper`` is set only for panel-approved trades.
 """
 

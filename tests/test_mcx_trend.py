@@ -244,7 +244,7 @@ class ReplayTests(IsolatedStateTestCase, unittest.TestCase):
         taken = [r for r in new if r.get("taken")]
         self.assertTrue(taken, [r["result"] for r in new])
         self.assertTrue(all(15_000 < r["lot_risk"] <= 35_000 for r in taken))
-        # live SILVERM cap ₹25,000 (2 Dec 2026): the same ~₹16–18k lots are taken
+        # no SILVERM cap live since 7 Dec 2026 (₹25,000 before): the same ~₹16–18k lots are taken
         res = replay(date(2026, 10, 20), ["SILVERM"], today=date(2026, 11, 24))
         new = [r for r in res["signals"] if r["rule_set"] == "new" and r["setup"] == "mcx_trend"]
         self.assertTrue([r for r in new if r.get("taken") and 15_000 < r["lot_risk"] <= 25_000])
@@ -261,7 +261,8 @@ class ReplayTests(IsolatedStateTestCase, unittest.TestCase):
         new = [r for r in res["signals"] if r["rule_set"] == "new" and r["setup"] == "mcx_trend"]
         self.assertTrue(new)
         self.assertFalse([r for r in new if r.get("taken")])
-        self.assertTrue(all(r["result"].startswith("BLOCKED: stop risk") and "cap for SILVERM" in r["result"] for r in new))
+        # no SILVERM ₹ cap since 7 Dec 2026: the 3.5% one-lot rule blocks it
+        self.assertTrue(all(r["result"].startswith("BLOCKED: 1 lot risks") for r in new), [r["result"] for r in new])
         self.assertTrue([r for r in new if r.get("blocked_taken") and r.get("blocked_r") is not None])
 
 

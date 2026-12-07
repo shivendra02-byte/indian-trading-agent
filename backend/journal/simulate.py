@@ -53,6 +53,10 @@ def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target
     best_close = fill
     trail = stop
     breakeven = fill + s * breakeven_lock_r * risk
+    risk_free = {"ts": None}   # first bar whose close moved the stop to the fill or beyond (7 Dec 2026)
+
+    def _rf(res: dict) -> dict:
+        return {**res, "risk_free_ts": risk_free["ts"]}
 
     def reason_for(level: float, gap: bool) -> str:
         if level == stop:
@@ -63,17 +67,17 @@ def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target
         first = i == start and fill_bar_done       # the fill bar: no gap logic, open already used
         if not first:
             if s * (b["open"] - trail) <= 0:
-                return _exit(b, b["open"], reason_for(trail, True), fill, risk, s,
-                             best_fav, max(worst_adv, s * (fill - b["open"])), i)
+                return _rf(_exit(b, b["open"], reason_for(trail, True), fill, risk, s,
+                             best_fav, max(worst_adv, s * (fill - b["open"])), i))
             if s * (b["open"] - target) >= 0:
-                return _exit(b, b["open"], "target", fill, risk, s, max(best_fav, s * (b["open"] - fill)), worst_adv, i)
+                return _rf(_exit(b, b["open"], "target", fill, risk, s, max(best_fav, s * (b["open"] - fill)), worst_adv, i))
         adverse = s * (fill - (b["low"] if s > 0 else b["high"]))
         favour = s * ((b["high"] if s > 0 else b["low"]) - fill)
         if _touch(b, trail, s, "adverse"):
-            return _exit(b, trail, reason_for(trail, False), fill, risk, s, best_fav, max(worst_adv, s * (fill - trail)), i)
+            return _rf(_exit(b, trail, reason_for(trail, False), fill, risk, s, best_fav, max(worst_adv, s * (fill - trail)), i))
         if _touch(b, target, s, "favour"):
-            return _exit(b, target, "target", fill, risk, s, max(best_fav, s * (target - fill)),
-                         max(worst_adv, adverse), i)
+            return _rf(_exit(b, target, "target", fill, risk, s, max(best_fav, s * (target - fill)),
+                         max(worst_adv, adverse), i))
         best_fav, worst_adv = max(best_fav, favour), max(worst_adv, adverse)
         if s * (b["close"] - best_close) > 0:
             best_close = b["close"]
@@ -88,12 +92,15 @@ def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target
             candidate = max(floor, best_close - trail_atr * atr) if s > 0 else min(floor, best_close + trail_atr * atr)
             if not managed or s * (b["close"] - candidate) > 0:
                 trail = max(trail, candidate) if s > 0 else min(trail, candidate)
+        if risk_free["ts"] is None and s * (trail - fill) >= 0:
+            risk_free["ts"] = b["ts"]
         if b["ts"][:10] >= time_stop_date and b.get("eod", True):
-            return _exit(b, b["close"], "time_stop", fill, risk, s, best_fav, worst_adv, i)
+            return _rf(_exit(b, b["close"], "time_stop", fill, risk, s, best_fav, worst_adv, i))
     state = "initial" if trail == stop else "breakeven" if abs(trail - breakeven) < 1e-9 else "trailing"
     return {"status": "open", "mfe_r": round(best_fav / risk, 3), "mae_r": round(worst_adv / risk, 3),
             "trail_stop": round(trail, 4), "stop_state": state,
-            "last_close": round(bars[-1]["close"], 4) if len(bars) > start else None}
+            "last_close": round(bars[-1]["close"], 4) if len(bars) > start else None,
+            "risk_free_ts": risk_free["ts"]}
 
 
 def _exit(bar, price, reason, fill, risk, s, fav, adv, i) -> dict:
