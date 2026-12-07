@@ -93,12 +93,15 @@ def backfill_for_backtests(client, daily_years: float = HISTORY_DAILY_YEARS,
         pass
     ten_min = set()
     try:
-        from backend.signals.orb import orb_universe, settings as orb_settings
-        if orb_settings()["enabled"]:
-            ten_min = {s["spot_token"] for s in orb_universe(now.date())}
-            nifty = spot_instrument("NIFTY")
-            if nifty:
-                ten_min.add(nifty["instrument_token"])
+        from backend.signals.orb import liquid_universe, settings as orb_settings
+        if orb_settings()["enabled"]:   # 7 Dec 2026: the whole stocks-in-play candidate pool
+            oc = orb_settings()
+            pool = oc["candidate_pool"] if oc["ranking"] == "relative_volume" else oc["universe_size"]
+            ten_min = {s["spot_token"] for s in liquid_universe(now.date(), pool)}
+            for index in ("NIFTY", "BANKNIFTY"):   # BANKNIFTY: first-half-hour momentum backtest
+                inst = spot_instrument(index)
+                if inst:
+                    ten_min.add(inst["instrument_token"])
     except Exception:
         pass
     five_min = set()

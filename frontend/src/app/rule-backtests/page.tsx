@@ -117,17 +117,19 @@ type HistoryProgress = {
 };
 
 const SEGMENT_LABEL: Record<string, string> = {
-  cash_swing: "Cash swing (daily)",
-  cup_handle: "Cup & handle (daily, ~8 weeks)",
-  stock_futures_proxy: "Stock futures (1H, spot proxy)",
-  orb_proxy: "Stock futures ORB (10-min, spot proxy)",
-  index_futures_proxy: "Index futures (1H, NIFTY/BANKNIFTY spot proxy)",
-  wolfe: "Wolfe Wave (daily, cash, retired)",
-  cash_reversal: "Trend reversal (daily, cash)",
-  vcp: "VCP breakout (daily, cash)",
-  nifty_options_proxy: "NIFTY option buying (5-min, R on the index)",
-  nr7_proxy: "NR7 breakout (daily NR7, 1H trigger, spot proxy)",
-  rsi_fade_proxy: "RSI fade (daily RSI extreme, 1H entry, spot proxy)",
+  high52: "52-week-high breakout (daily, cash) — live",
+  cash_swing: "Cash swing (daily) — shadow",
+  stock_futures_proxy: "Stock futures 1H: pullback, breakout, range + pullback wide, 10-bar breakout — live",
+  index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — live",
+  orb_proxy: "Stock ORB on stocks in play (10-min) — live",
+  fhm_proxy: "First-half-hour momentum (NIFTY/BANKNIFTY 10-min, MCX 1H) — live",
+  rsi_fade_proxy: "RSI fade with 200-day filter (daily extreme, 1H entry) — live",
+  cup_handle: "Cup & handle (daily) — retired",
+  wolfe: "Wolfe Wave (daily, cash) — retired",
+  cash_reversal: "Trend reversal (daily, cash) — retired",
+  vcp: "VCP breakout (daily, cash) — retired",
+  nifty_options_proxy: "NIFTY option buying (5-min, R on the index) — retired",
+  nr7_proxy: "NR7 breakout (daily NR7, 1H trigger) — retired",
 };
 
 function formatEta(seconds: number | null | undefined): string {

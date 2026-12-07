@@ -66,6 +66,7 @@ const navGroups: NavGroup[] = [
   {
     title: "CASH (AFTER THE CLOSE)",
     items: [
+      { href: "/high52-scan", label: "52-Week High", icon: TrendingUp, hint: "Cash buying: 52-week-high breakouts, NIFTY 500 (live)" },
       { href: "/swing-scan", label: "Swing Scan", icon: TrendingUp, hint: "Daily cash swing setups, F&O + NIFTY 500 (shadow)" },
       { href: "/exit-warnings", label: "Exit Warnings", icon: Waves, hint: "Top signals on longs you hold" },
     ],
@@ -73,7 +74,8 @@ const navGroups: NavGroup[] = [
   {
     title: "FUTURES",
     items: [
-      { href: "/hourly-scan", label: "Futures & MCX Scan", icon: Radar, hint: "Hourly futures, MCX and ORB setups" },
+      { href: "/hourly-scan", label: "Futures & MCX Scan", icon: Radar, hint: "Hourly futures, MCX and stocks-in-play ORB" },
+      { href: "/fhm-scan", label: "First-Half-Hour", icon: Zap, hint: "NIFTY/BANKNIFTY + MCX: opening move held into the close" },
       { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest/weakest F&O stocks" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
     ],
@@ -82,7 +84,7 @@ const navGroups: NavGroup[] = [
     title: "OPTIONS",
     items: [
       { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "Index credit spreads, AI-reviewed" },
-      { href: "/nifty-options", label: "NIFTY Option Buying", icon: Zap, hint: "5-min call/put signals (shadow)" },
+      { href: "/nifty-options", label: "NIFTY Option Buying", icon: Zap, hint: "Retired 7 Dec 2026 (old records)" },
       { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option history, IV, delta" },
     ],
   },

@@ -123,3 +123,15 @@ def fresh_test_client() -> Iterator:
 
     with TestClient(app) as client:
         yield client
+
+
+class BeforeDec8:
+    """7 Dec 2026: ORB (stocks in play), the RSI fades (200-day filter), first-half-hour momentum and
+    the 52-week-high book went live, NIFTY option buying was retired and the AI budgets grew. Tests of
+    the earlier behaviour run under the baseline rule set ``before_dec8`` (the live rules before it)."""
+    def setUp(self):
+        super().setUp()
+        from backend.decision.config import available_rule_sets, use_config
+        cm = use_config(available_rule_sets()["before_dec8"])
+        cm.__enter__()
+        self.addCleanup(cm.__exit__, None, None, None)

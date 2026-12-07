@@ -9,8 +9,8 @@ setup, run one after another in a background thread, then **one Excel file** wit
 * Trades — every closed trade of every setup in one table (``setup`` column).
 * Notes — per setup: what was tested, its limitations, errors.
 
-Setups (``JOBS``): the rule-engine segments (cash swing, VCP, cash reversal, stock futures,
-index futures, ORB, NR7, NIFTY option buying — shortlisted trades = what the live book would
+Setups (``JOBS``): the rule-engine segments (52-week high, cash swing, VCP, cash reversal, stock
+futures, index futures, ORB, first-half-hour momentum, RSI fade, NR7, NIFTY option buying — shortlisted trades = what the live book would
 take, all through ``engine.run_backtest`` with the live rule set ``current``, so each also
 appears in the Rule Backtest run list), the MCX replay (live rules), live option spreads,
 shadow spreads v2/v3 and the momentum book. Research books are not included. Nothing here
@@ -33,31 +33,34 @@ from backend.metrics import risk_metrics
 
 log = logging.getLogger(__name__)
 
-RULE_JOBS = [
-    ("cash_swing", "Cash swing (daily, cash)"),
-    ("vcp", "VCP breakout (daily, cash, shadow)"),
-    ("cash_reversal", "Trend reversal (daily, cash, shadow)"),
-    ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / trend pullback / reversal)"),
-    ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY)"),
-    ("orb_proxy", "Stock ORB (10-min, shadow)"),
-    ("nr7_proxy", "NR7 breakout (daily NR7, 1H trigger, shadow)"),
-    ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme, 1H entry, shadow)"),
-    ("nifty_options_proxy", "NIFTY option buying (5-min, shadow)"),
+RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say which is which
+    ("high52", "52-week-high breakout (daily, cash, live)"),
+    ("cash_swing", "Cash swing (daily, cash, shadow)"),
+    ("vcp", "VCP breakout (daily, cash, retired)"),
+    ("cash_reversal", "Trend reversal (daily, cash, retired)"),
+    ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range, pullback wide / 10-bar breakout live; "
+                            "trend pullback shadow)"),
+    ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY, same setups)"),
+    ("orb_proxy", "Stock ORB on stocks in play (10-min, live)"),
+    ("fhm_proxy", "First-half-hour momentum (NIFTY / BANKNIFTY 10-min + MCX 1H, live)"),
+    ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme + 200-day filter, 1H entry, live)"),
+    ("nr7_proxy", "NR7 breakout (daily NR7, 1H trigger, retired)"),
+    ("nifty_options_proxy", "NIFTY option buying (5-min, retired)"),
 ]
 OTHER_JOBS = [
-    ("mcx", "MCX futures (replay, live rules)"),
-    ("rsi_fade_mcx", "RSI fade, MCX (replay, shadow)"),
+    ("mcx", "MCX futures (replay, live rules incl. pullback wide / 10-bar breakout)"),
+    ("rsi_fade_mcx", "RSI fade, MCX (replay, live)"),
     ("option_spreads", "Option spreads (live rules)"),
     ("spreads_v2", "Shadow option spreads v2 / v3"),
-    ("momentum", "Momentum book (stock futures)"),
+    ("momentum", "Momentum book (stock futures, shadow)"),
 ]
 JOBS = RULE_JOBS + OTHER_JOBS
 LABELS = dict(JOBS)
 # Retired on 4 Dec 2026 (batch #1): still backtestable with ``only``, left out of the default run.
-RETIRED = {"vcp", "cash_reversal", "nr7_proxy"}
+RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy"}   # + NIFTY option buying, 7 Dec 2026
 # Costs per side in basis points of the traded value, from config/research.yaml ``cost_bps``
 # (the spread books already include their own cost model; NIFTY option buying is index R only).
-COST_KIND = {"cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",
+COST_KIND = {"high52": "cash", "fhm_proxy": "index_futures", "cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",
              "orb_proxy": "stock_futures", "nr7_proxy": "stock_futures", "momentum": "stock_futures",
              "rsi_fade_proxy": "stock_futures", "rsi_fade_mcx": "mcx",
              "index_futures_proxy": "index_futures", "mcx": "mcx"}
@@ -391,7 +394,10 @@ def run_batch(batch_id: int, start: date, end: date, split: date | None, keys: l
                 job.update(status="done", headline=stats(taken), all_signals=stats(rows),
                            period=_period(taken, split.isoformat() if split else None),
                            costs_included=key in COST_KIND or key in ("option_spreads", "spreads_v2"))
-                if key in ("spreads_v2", "rsi_fade_proxy", "rsi_fade_mcx"):   # one line per book (separate books)
+                # one line per book / setup (7 Dec 2026: also the futures and MCX setups, so the new live
+                # variants pullback_wide / breakout_10 show next to the old ones)
+                if key in ("spreads_v2", "rsi_fade_proxy", "rsi_fade_mcx", "stock_futures_proxy", "index_futures_proxy",
+                           "mcx", "fhm_proxy"):
                     books: dict[str, list[dict]] = {}
                     for r in taken:
                         books.setdefault(str(r.get("setup") or "?").split(":")[0], []).append(r)

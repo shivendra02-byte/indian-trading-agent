@@ -5,14 +5,14 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import BeforeDec8, IsolatedStateTestCase
 
 
 def approve(prompt):
     return json.dumps({"decision": "approve", "confidence": 80, "reasons": ["ok"], "risks": []}), "m"
 
 
-class QuotaTests(IsolatedStateTestCase, unittest.TestCase):
+class QuotaTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.sent = []

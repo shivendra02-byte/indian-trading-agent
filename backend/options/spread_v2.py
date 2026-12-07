@@ -833,7 +833,10 @@ def _review_new(new: list[dict], today: date, cfg: dict, llm_call) -> list[dict]
             _update(c["id"], "not_sent", {"evaluated_at": None, "skipped": why}, None)
             out.append({"id": c["id"], "decision": "not_sent", "reason": why})
             continue
-        now = datetime.now().isoformat(timespec="seconds")
+        # stamped on the scan's day (7 Dec 2026): the budget counts by ``today``, so a scan run for another
+        # day (tests, a re-run) must not stamp the wall-clock date
+        clock = datetime.now()
+        now = (clock if clock.date() == today else datetime.combine(today, clock.time())).isoformat(timespec="seconds")
         try:
             text, model = (llm_call or journal_panel._default_llm_call)(build_prompt(c, cfg))
             verdict = journal_panel.parse_reply(text)

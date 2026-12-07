@@ -4,7 +4,7 @@ train/test split and the weekly post-mortem."""
 import unittest
 from datetime import date, datetime
 
-from tests._support import IsolatedStateTestCase, csrf_headers, fresh_test_client, login
+from tests._support import BeforeDec8, IsolatedStateTestCase, csrf_headers, fresh_test_client, login
 
 
 def trade(symbol, signal_ts, exit_ts, score=70, decision="passed", status="closed", pnl=1.0, setup="pullback"):
@@ -196,7 +196,7 @@ class TagTests(unittest.TestCase):
         self.assertEqual(self.tags(self.rec(pnl_r=-0.3, mfe_r=0.8, exit_reason="time_stop")), ["clean_loss"])
 
 
-class WeeklyPostmortemTests(IsolatedStateTestCase, unittest.TestCase):
+class WeeklyPostmortemTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         from backend.journal.store import add_records, list_records, update_record

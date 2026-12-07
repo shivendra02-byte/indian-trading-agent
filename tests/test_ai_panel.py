@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import BeforeDec8, IsolatedStateTestCase
 
 NOW = datetime(2026, 11, 23, 10, 20)
 
@@ -16,7 +16,7 @@ def approve(conf=80):
                            "fake-model")
 
 
-class PanelTests(IsolatedStateTestCase, unittest.TestCase):
+class PanelTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.sent = []

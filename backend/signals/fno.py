@@ -373,7 +373,8 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                               breakdown_shorts=breakdown_shorts(seg),
                               # per-book strict / scored (2 Dec 2026: NSE futures scored, MCX strict)
                               selection_mode=(icfg.model_extra or {}).get("selection_mode"),
-                              require_permission=bool((icfg.model_extra or {}).get("shortlist_requires_permission")))
+                              require_permission=bool((icfg.model_extra or {}).get("shortlist_requires_permission")),
+                              book=seg)
         # per-book setup blocks, e.g. no breakout longs in a SIDEWAYS NIFTY (experiment, 2 Dec 2026)
         apply_blocked_setups(candidates, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
         drop_duplicate_levels(candidates)   # 4 Dec 2026: the same order found by two setups counts once
@@ -385,7 +386,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                min_primary_bars=icfg.min_primary_bars,
                                stock_regime=current_regime(daily)["regime"] if daily else None,
                                breakdown_shorts=breakdown_shorts(seg), selection_mode="scored",
-                               require_permission=False, htf_mode="penalty")
+                               require_permission=False, htf_mode="penalty", book=seg)
             apply_blocked_setups(relaxed, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
             drop_duplicate_levels(relaxed)
             candidates += near_miss.pick(candidates, relaxed, nm_cfg["min_score"])

@@ -17,7 +17,7 @@ from backend.signals.selection import choose_shortlist, open_positions
 from backend.signals.setups import stage
 
 # one stock is never held in two cash books at once
-CASH_BOOKS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp")
+CASH_BOOKS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52")
 
 
 def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, title: str,

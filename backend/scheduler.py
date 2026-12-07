@@ -16,6 +16,9 @@ Jobs:
   daily candles are stored.
 * ``scan:orb`` — after each synced 10-minute NSE bar from 09:55 to 14:50
   (opening range breakout on the most liquid stock futures).
+* ``scan:fhm_nse`` / ``scan:fhm_mcx`` — first-half-hour momentum (7 Dec 2026): after the 10-minute
+  NSE bar ending 15:05 and the MCX hourly bar ending at the start of the session's last bar.
+* ``scan:high52`` — 52-week-high cash breakouts, right after the cash swing scan.
 * ``scan:nse_1h`` / ``scan:mcx_1h`` — after each completed 1h bar has been
   synced (futures and MCX hourly scans; open journal records are tracked too).
   After the NSE scan, open option spreads are checked on that 1H close.
@@ -89,6 +92,19 @@ def _spreads_v2() -> dict | None:
             return None
         return {"first": time.fromisoformat(cfg["first_signal"]), "last": time.fromisoformat(cfg["last_signal"]),
                 "need_5m": "1h" in cfg["variants"]}
+    except Exception:
+        return None
+
+
+def _fhm(today: date) -> dict | None:
+    """Entry bar ends of the first-half-hour momentum scans today (7 Dec 2026), or None when off."""
+    try:
+        from backend.signals import fhm
+        cfg = fhm.settings()
+        if not cfg["enabled"]:
+            return None
+        return {"nse": fhm.nse_signal_end(today) if cfg["nse_enabled"] else None,
+                "mcx": fhm.mcx_signal_end(today) if cfg["mcx_enabled"] else None}
     except Exception:
         return None
 
@@ -175,6 +191,15 @@ def due_jobs(now: datetime, state: dict) -> list[str]:
             and ORB_FIRST_SIGNAL_END <= bar10.time() <= ORB_LAST_SIGNAL_END
             and state.get("scans_done", {}).get("orb") != bar10):
         jobs.append("scan:orb")
+    fhm = state.get("fhm") or {}
+    if (fhm.get("nse") and bar10 == fhm["nse"] and synced10 and synced10 >= bar10
+            and "candles:NSE:10minute" not in jobs and state.get("scans_done", {}).get("fhm_nse") != bar10):
+        jobs.append("scan:fhm_nse")   # first-half-hour momentum: entry at the 15:05 close (7 Dec 2026)
+    bar60m = latest_closed_bar(MCX, "60minute", now)
+    synced60m = done.get("candles:MCX:60minute")
+    if (fhm.get("mcx") and bar60m == fhm["mcx"] and synced60m and synced60m >= bar60m
+            and "candles:MCX:60minute" not in jobs and state.get("scans_done", {}).get("fhm_mcx") != bar60m):
+        jobs.append("scan:fhm_mcx")   # MCX: entry at the hourly close before the session's last bar
     if state.get("nifty_options"):   # NIFTY option buying: 5-minute bars, then the scan
         bar5 = latest_closed_bar(NSE, "5minute", now)
         if bar5 and (done.get("candles:NSE:5minute") is None or done["candles:NSE:5minute"] < bar5):
@@ -269,6 +294,7 @@ class MarketDataScheduler:
             "nifty_options": _nifty_options_on(),
             "spreads_intraday": _spreads_intraday(),
             "spreads_v2": _spreads_v2(),
+            "fhm": _fhm(now.date()),
         }
 
     def tick(self, now: datetime | None = None) -> list[str]:
@@ -337,6 +363,15 @@ class MarketDataScheduler:
                 from backend.signals.orb import run_orb_scan
                 result = run_orb_scan(now=now)
                 self.scans_done["orb"] = latest_closed_bar(NSE, "10minute", now)
+            elif job in ("scan:fhm_nse", "scan:fhm_mcx"):
+                from backend.signals.fhm import run_scan as run_fhm
+                group = job.split("_")[-1]
+                try:
+                    result = run_fhm(group, now=now)
+                except Exception as exc:  # never let it stop the scheduler
+                    result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+                self.scans_done[f"fhm_{group}"] = latest_closed_bar(NSE if group == "nse" else MCX,
+                                                                     "10minute" if group == "nse" else "60minute", now)
             elif job == "scan:nifty_opt":
                 from backend.signals.nifty_options import run_scan as run_opt_scan
                 try:
@@ -358,6 +393,8 @@ class MarketDataScheduler:
                     for name, module, fn, on in (("scan:cash_reversal", "backend.signals.reversal", "run_scan",
                                                   "cash_settings"),
                                                  ("scan:vcp", "backend.signals.vcp", "run_scan", "settings"),
+                                                 # 7 Dec 2026: 52-week-high cash buying (live, AI-reviewed)
+                                                 ("scan:high52", "backend.signals.high52", "run_scan", "settings"),
                                                  ("exit_warnings", "backend.signals.exit_warnings", "run", None)):
                         try:
                             import importlib

@@ -2,6 +2,8 @@
 both sides, RSI 14 (30/70) and RSI 2 (10/90) side by side, shadow."""
 
 import unittest
+
+from tests._support import BeforeDec8
 from datetime import date, timedelta
 from unittest import mock
 
@@ -130,7 +132,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(rsi_extreme.candidates(hourly + [trig], daily + [quiet], p, directions=("long",)), [])
 
 
-class ParamsTests(unittest.TestCase):
+class ParamsTests(BeforeDec8, unittest.TestCase):
     def test_variants_and_validation(self):
         self.assertEqual(set(P["variants"]), {"rsi14_fade", "rsi2_fade"})
         one = rsi_extreme.params({"variants": [{"setup": "rsi2_fade", "oversold": 5}]})
@@ -152,7 +154,7 @@ class ParamsTests(unittest.TestCase):
             self.assertTrue(cfg.global_.is_shadow("mcx", setup))
 
 
-class BacktestTests(unittest.TestCase):
+class BacktestTests(BeforeDec8, unittest.TestCase):
     def test_runner_finds_the_trigger_and_keeps_one_book_per_variant(self):
         from backend.backtest import engine
         daily, hourly, trig, _ = scenario()

@@ -7,7 +7,7 @@ import unittest
 from datetime import date, datetime
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import BeforeDec8, IsolatedStateTestCase
 
 NOW = datetime(2026, 11, 23, 10, 20)
 
@@ -57,7 +57,7 @@ class TrimConfigTests(unittest.TestCase):
         self.assertEqual(len(index_blocks), 1)                     # index futures unchanged
 
 
-class ShadowReviewTests(IsolatedStateTestCase, unittest.TestCase):
+class ShadowReviewTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         p = mock.patch("backend.notifications.telegram.send_html_message", return_value={"ok": True})

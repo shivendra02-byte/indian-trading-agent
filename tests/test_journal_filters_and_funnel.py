@@ -4,7 +4,7 @@ filter (asked 2 Dec 2026)."""
 import json
 import unittest
 
-from tests._support import IsolatedStateTestCase
+from tests._support import BeforeDec8, IsolatedStateTestCase
 
 
 def rec(**kw):
@@ -15,7 +15,7 @@ def rec(**kw):
     return {**base, **kw}
 
 
-class JournalFilterTests(IsolatedStateTestCase, unittest.TestCase):
+class JournalFilterTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         from backend.journal.store import add_records
@@ -41,7 +41,7 @@ class JournalFilterTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(self.get(date_from="2026-11-01", date_to="2026-11-30"), {"OLD"})
 
 
-class FunnelTests(IsolatedStateTestCase, unittest.TestCase):
+class FunnelTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def test_scans_and_books(self):
         from backend.db import get_db
         from backend.journal.funnel import funnel

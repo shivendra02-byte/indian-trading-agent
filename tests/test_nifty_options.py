@@ -121,10 +121,10 @@ if __name__ == "__main__":
     unittest.main()
 
 
-from tests._support import IsolatedStateTestCase  # noqa: E402
+from tests._support import BeforeDec8, IsolatedStateTestCase  # noqa: E402
 
 
-class LiveScanTests(IsolatedStateTestCase, unittest.TestCase):
+class LiveScanTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def test_scan_journals_shadow_signal_with_atm_option(self):
         from backend.db import get_db
         from backend.journal.store import list_records

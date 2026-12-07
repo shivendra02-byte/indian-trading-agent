@@ -42,7 +42,7 @@ log = logging.getLogger(__name__)
 
 APPROVED = "approved"
 REJECTED = "rejected_panel"
-CASH_SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp")
+CASH_SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52")
 def _setup_label(rec: dict) -> str:
     """Alert wording; a breakout short reads "breakdown" (25 Nov 2026)."""
     if rec.get("setup") == "breakout" and rec.get("direction") == "short":
@@ -58,10 +58,15 @@ SETUP_LABEL = {"mcx_trend": "trend pullback (4H trend, 2H pullback, 1H trigger)"
                "rsi2_fade": "RSI 2 fade (daily RSI 10/90 extreme, 1H reversal)",
                "trendline_bounce": "trendline bounce (daily chart pattern)",
                "trendline_break": "trendline break (daily chart pattern)",
-               "triangle_breakout": "triangle breakout (daily chart pattern)"}   # alert wording (25 Nov 2026)
+               "triangle_breakout": "triangle breakout (daily chart pattern)",
+               "pullback_wide": "pullback (wide: EMA touch within 0.5 ATR over 5 bars, 1.5R room)",
+               "breakout_10": "10-bar breakout (1.2x same-slot volume, 1.5R room)",
+               "orb": "opening range breakout on a stock in play (unusual opening volume)",
+               "fhm": "first-half-hour momentum (first 30 minutes' move held into the close)",
+               "high52": "52-week-high breakout (first close above the 52-week high on volume)"}   # alert wording (25 Nov 2026)
 SEGMENT_LABEL = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
                  "cash_swing": "Cash swing", "cup_handle": "Cup & handle", "wolfe": "Wolfe Wave",
-                 "cash_reversal": "Cash reversal", "vcp": "VCP"}
+                 "cash_reversal": "Cash reversal", "vcp": "VCP", "high52": "52-week high"}
 
 
 # --- limits ------------------------------------------------------------------------------
@@ -321,6 +326,14 @@ def _exit_line(rec: dict) -> str:
     cfg = get_config()
     inst = cfg.instruments.get(rec["segment"])
     last = html.escape(str(rec.get("time_stop_date")))
+    extra = rec.get("extra") or {}
+    if isinstance(extra, str):
+        import json as _json
+        extra = _json.loads(extra or "{}")
+    if rec.get("setup") == "fhm":   # 7 Dec 2026: an intraday trade held into the close
+        return "Exit: target or stop, otherwise at today's session close (no overnight hold)"
+    if extra.get("exit_time") and rec.get("signal_date") == rec.get("time_stop_date"):
+        return f"Exit: target or stop, otherwise at {html.escape(str(extra['exit_time']))} today (intraday)"
     if inst is None or inst.time_stop:
         return f"Time stop: close of {last}"
     rule = cfg.exit_rule(rec["segment"])
