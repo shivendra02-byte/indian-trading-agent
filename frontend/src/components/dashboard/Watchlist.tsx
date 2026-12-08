@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Plus, X, TrendingUp, TrendingDown } from "lucide-react";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/utils";
 import Link from "next/link";
 
 export function Watchlist() {
@@ -34,12 +35,13 @@ export function Watchlist() {
   const handleAdd = async () => {
     if (!newTicker.trim()) return;
     try {
-      await addToWatchlist(newTicker.trim());
+      const ticker = newTicker.trim().toUpperCase();
+      await addToWatchlist(ticker);
       setNewTicker("");
       refresh();
-      toast.success(`Added ${newTicker.toUpperCase()} to watchlist`);
-    } catch {
-      toast.error("Failed to add ticker");
+      toast.success(`Added ${ticker} to watchlist`);
+    } catch (e) {
+      toast.error(errorMessage(e, "Failed to add ticker"));
     }
   };
 
@@ -47,8 +49,8 @@ export function Watchlist() {
     try {
       await removeFromWatchlist(ticker);
       refresh();
-    } catch {
-      toast.error("Failed to remove ticker");
+    } catch (e) {
+      toast.error(errorMessage(e, "Failed to remove ticker"));
     }
   };
 
