@@ -249,6 +249,8 @@ class LiveFeedCfg(_Strict):
     refresh_tokens_seconds: int = Field(default=30, ge=5, le=600)  # how often the open-trade list is re-read
     max_instruments: int = Field(default=500, ge=1, le=3000)       # Kite allows 3000 per connection
     pnl_refresh_seconds: int = Field(default=5, ge=1, le=120)      # Today card polling while the feed is live
+    quote_fallback: bool = True                                    # no feed price: one Kite LTP call for the card (8 Dec 2026)
+    quote_cache_seconds: int = Field(default=30, ge=5, le=600)     # how long that fallback price is reused
 
 
 class OptionDataCfg(_Strict):

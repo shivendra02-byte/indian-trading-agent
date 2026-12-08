@@ -27,6 +27,7 @@ type Row = {
   alert?: "AI approved" | "rules only";
   taken?: boolean;
   live?: boolean;
+  stale?: boolean;
 };
 type Book = {
   rows: Row[];
@@ -41,7 +42,15 @@ type Book = {
   pending: number;
 };
 type LiveFeed = { state: string; connected: boolean; subscribed: number; last_tick: string | null; refresh_seconds: number };
-type Summary = { date: string; as_of: string; live_feed?: LiveFeed; mine: Book; system: Book; total: Book };
+type Summary = {
+  date: string;
+  as_of: string;
+  live_feed?: LiveFeed;
+  notice?: string | null;
+  mine: Book;
+  system: Book;
+  total: Book;
+};
 
 const STATE_LABEL: Record<Row["state"], string> = {
   closed: "closed",
@@ -63,12 +72,19 @@ function tone(x: number | null | undefined) {
   if (x == null || x === 0) return "";
   return x > 0 ? "text-emerald-600" : "text-red-600";
 }
-function time(at: string | null) {
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// the time of a price; an earlier day's price also shows its date ("7 Dec 15:15")
+function time(at: string | null, day?: string) {
   if (!at) return "";
-  return at.length > 10 ? at.replace("T", " ").slice(11, 16) : at.slice(5);
+  const clock = at.length > 10 ? at.replace("T", " ").slice(11, 16) : "";
+  if (day && at.slice(0, 10) !== day) {
+    const d = `${Number(at.slice(8, 10))} ${MONTHS[Number(at.slice(5, 7)) - 1] ?? ""}`;
+    return clock ? `${d} ${clock}` : d;
+  }
+  return clock || at.slice(5);
 }
 
-function BookBlock({ title, book, href }: { title: string; book: Book; href: string }) {
+function BookBlock({ title, book, href, day }: { title: string; book: Book; href: string; day: string }) {
   return (
     <div className="space-y-2">
       <div className="flex items-baseline justify-between gap-2">
@@ -115,7 +131,15 @@ function BookBlock({ title, book, href }: { title: string; book: Book; href: str
                     {STATE_LABEL[r.state]}
                   </Badge>
                   <div className="text-muted-foreground">
-                    {r.live ? <span className="text-emerald-600">● live {time(r.at)}</span> : time(r.at)}
+                    {r.live ? (
+                      <span className="text-emerald-600">● live {time(r.at, day)}</span>
+                    ) : r.stale ? (
+                      <span className="text-amber-600" title="No price from today yet: this is the last stored bar close">
+                        old price · {time(r.at, day)}
+                      </span>
+                    ) : (
+                      time(r.at, day)
+                    )}
                   </div>
                 </td>
                 <td className={`py-1 text-right ${tone(r.pnl)}`}>
@@ -179,7 +203,7 @@ export function TodayPnl() {
                   {" "}
                   {live
                     ? `Live prices on (${data.live_feed.subscribed} contracts${data.live_feed.last_tick ? `, last tick ${data.live_feed.last_tick.slice(11, 19)}` : ""}).`
-                    : `Live prices ${data.live_feed.state}; open trades use the last bar close.`}
+                    : `Live prices ${data.live_feed.state}; open trades use a Kite quote when one can be fetched, else the last bar close.`}
                 </span>
               )}
             </CardDescription>
@@ -191,10 +215,11 @@ export function TodayPnl() {
       </CardHeader>
       <CardContent>
         {error && <p className="text-sm text-red-600">{error}</p>}
+        {data?.notice && <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{data.notice}</p>}
         {data && (
           <div className="grid gap-6 md:grid-cols-2">
-            <BookBlock title="Your trades" book={data.mine} href="/my-trades" />
-            <BookBlock title="System paper trades" book={data.system} href="/journal" />
+            <BookBlock title="Your trades" book={data.mine} href="/my-trades" day={data.date} />
+            <BookBlock title="System paper trades" book={data.system} href="/journal" day={data.date} />
           </div>
         )}
         {data && (

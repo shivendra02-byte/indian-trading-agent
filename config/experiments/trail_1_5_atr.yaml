@@ -210,6 +210,8 @@ global:
     refresh_tokens_seconds: 30
     max_instruments: 500
     pnl_refresh_seconds: 5         # Today card refresh while live prices arrive
+    quote_fallback: true           # feed down: the Today card asks Kite for the last price once (display only, 8 Dec 2026)
+    quote_cache_seconds: 30        # and reuses it this long
   option_data:                     # end-of-day NSE/BSE option files for the spread strategy (data only, asked 22 Nov 2026)
     enabled: true
     symbols: {NSE: [NIFTY, BANKNIFTY], BSE: [SENSEX]}
