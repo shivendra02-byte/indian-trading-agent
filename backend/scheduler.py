@@ -18,7 +18,9 @@ Jobs:
   (opening range breakout on the most liquid stock futures).
 * ``scan:fhm_nse`` / ``scan:fhm_mcx`` — first-half-hour momentum (7 Dec 2026): after the 10-minute
   NSE bar ending 15:05 and the MCX hourly bar ending at the start of the session's last bar.
-* ``scan:high52`` — 52-week-high cash breakouts, right after the cash swing scan.
+* ``scan:high52`` — 52-week-high cash breakouts (retired 8 Dec 2026; skipped while switched off).
+* ``scan:winner_dip`` — dip-in-a-winner cash buys, right after the cash swing scan.
+* ``scan:lowvol_mom`` — the low-vol momentum portfolio, on the last trading day of each month.
 * ``scan:nse_1h`` / ``scan:mcx_1h`` — after each completed 1h bar has been
   synced (futures and MCX hourly scans; open journal records are tracked too).
   After the NSE scan, open option spreads are checked on that 1H close.
@@ -393,8 +395,12 @@ class MarketDataScheduler:
                     for name, module, fn, on in (("scan:cash_reversal", "backend.signals.reversal", "run_scan",
                                                   "cash_settings"),
                                                  ("scan:vcp", "backend.signals.vcp", "run_scan", "settings"),
-                                                 # 7 Dec 2026: 52-week-high cash buying (live, AI-reviewed)
+                                                 # 7 Dec 2026: 52-week-high cash buying (retired 8 Dec 2026)
                                                  ("scan:high52", "backend.signals.high52", "run_scan", "settings"),
+                                                 # 8 Dec 2026: dip in a winner (daily, AI-reviewed) and the
+                                                 # low-vol momentum portfolio (month-end only, rules only)
+                                                 ("scan:winner_dip", "backend.signals.winner_dip", "run_scan", "settings"),
+                                                 ("scan:lowvol_mom", "backend.signals.lowvol_mom", "run_scan", "settings"),
                                                  ("exit_warnings", "backend.signals.exit_warnings", "run", None)):
                         try:
                             import importlib

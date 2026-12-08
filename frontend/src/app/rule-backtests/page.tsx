@@ -117,8 +117,10 @@ type HistoryProgress = {
 };
 
 const SEGMENT_LABEL: Record<string, string> = {
-  high52: "52-week-high breakout (daily, cash) — live",
+  winner_dip: "Dip in a winner (daily, cash) — live",
+  lowvol_mom: "Low-vol momentum portfolio (monthly, cash) — live",
   cash_swing: "Cash swing (daily) — shadow",
+  high52: "52-week-high breakout (daily, cash) — retired",
   stock_futures_proxy: "Stock futures 1H: pullback, breakout, range + pullback wide, 10-bar breakout — live",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — live",
   orb_proxy: "Stock ORB on stocks in play (10-min) — live",

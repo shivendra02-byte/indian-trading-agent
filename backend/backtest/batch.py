@@ -34,8 +34,10 @@ from backend.metrics import risk_metrics
 log = logging.getLogger(__name__)
 
 RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say which is which
-    ("high52", "52-week-high breakout (daily, cash, live)"),
+    ("winner_dip", "Dip in a winner (daily, cash, live)"),
+    ("lowvol_mom", "Low-vol momentum portfolio (monthly, cash, live)"),
     ("cash_swing", "Cash swing (daily, cash, shadow)"),
+    ("high52", "52-week-high breakout (daily, cash, retired)"),
     ("vcp", "VCP breakout (daily, cash, retired)"),
     ("cash_reversal", "Trend reversal (daily, cash, retired)"),
     ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range, pullback wide / 10-bar breakout live; "
@@ -57,10 +59,11 @@ OTHER_JOBS = [
 JOBS = RULE_JOBS + OTHER_JOBS
 LABELS = dict(JOBS)
 # Retired on 4 Dec 2026 (batch #1): still backtestable with ``only``, left out of the default run.
-RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy"}   # + NIFTY option buying, 7 Dec 2026
+RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy",   # + NIFTY option buying, 7 Dec 2026
+           "high52"}                                                     # + 52-week high, 8 Dec 2026
 # Costs per side in basis points of the traded value, from config/research.yaml ``cost_bps``
 # (the spread books already include their own cost model; NIFTY option buying is index R only).
-COST_KIND = {"high52": "cash", "fhm_proxy": "index_futures", "cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",
+COST_KIND = {"high52": "cash", "winner_dip": "cash", "lowvol_mom": "cash", "fhm_proxy": "index_futures", "cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",
              "orb_proxy": "stock_futures", "nr7_proxy": "stock_futures", "momentum": "stock_futures",
              "rsi_fade_proxy": "stock_futures", "rsi_fade_mcx": "mcx",
              "index_futures_proxy": "index_futures", "mcx": "mcx"}

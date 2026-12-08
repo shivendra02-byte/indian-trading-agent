@@ -328,6 +328,10 @@ export const deleteMyTrade = (id: number) => fetchAPI(`/api/my-trades/${id}`, { 
 // Trend reversal (cash, replaces Wolfe) and Minervini VCP scans, both shadow; exit warnings
 export const getReversalScan = () => fetchAPI(`/api/scans/reversal`);
 export const runReversalScan = () => fetchAPI(`/api/scans/reversal/run`, { method: "POST" });
+export const getWinnerDipScan = () => fetchAPI(`/api/scans/winner-dip`);
+export const runWinnerDipScan = () => fetchAPI(`/api/scans/winner-dip/run`, { method: "POST" });
+export const getLowvolMomScan = () => fetchAPI(`/api/scans/lowvol-mom`);
+export const runLowvolMomScan = () => fetchAPI(`/api/scans/lowvol-mom/run`, { method: "POST" });
 export const getHigh52Scan = () => fetchAPI(`/api/scans/high52`);
 export const runHigh52Scan = () => fetchAPI(`/api/scans/high52/run`, { method: "POST" });
 export const getFhmScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/fhm/${group}`);

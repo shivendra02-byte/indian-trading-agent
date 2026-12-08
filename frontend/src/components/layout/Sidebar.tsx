@@ -57,6 +57,7 @@ type NavGroup = {
 // Shadow Trades, Memory Admin, AI Backtest, My Trades) are off the sidebar (23 Nov 2026) but their
 // pages still open by URL. The daily verdict card and Verdict Calibration were removed (26 Nov 2026).
 // Retired 4 Dec 2026, off the sidebar 7 Dec (pages still open by URL): Reversals, VCP, NR7.
+// Retired 8 Dec 2026 (page still opens by URL): 52-Week High.
 const navGroups: NavGroup[] = [
   {
     items: [
@@ -66,7 +67,8 @@ const navGroups: NavGroup[] = [
   {
     title: "CASH (AFTER THE CLOSE)",
     items: [
-      { href: "/high52-scan", label: "52-Week High", icon: TrendingUp, hint: "Cash buying: 52-week-high breakouts, NIFTY 500 (live)" },
+      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash buying: dips in 12-month winners, NIFTY 500 (live)" },
+      { href: "/lowvol-momentum", label: "Low-Vol Momentum", icon: TrendingUp, hint: "Monthly cash portfolio: calm 12-month winners (live, rules only)" },
       { href: "/swing-scan", label: "Swing Scan", icon: TrendingUp, hint: "Daily cash swing setups, F&O + NIFTY 500 (shadow)" },
       { href: "/exit-warnings", label: "Exit Warnings", icon: Waves, hint: "Top signals on longs you hold" },
     ],

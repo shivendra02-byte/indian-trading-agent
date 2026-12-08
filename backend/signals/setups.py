@@ -61,7 +61,7 @@ SHORTLIST_SCORE = 60
 
 
 SETUP_NAMES = {"pullback_wide": "pullback (wide)", "breakout_10": "10-bar breakout",
-               "fhm": "first-half-hour momentum", "high52": "52-week-high breakout", "mcx_trend": "trend pullback", "trend_pullback": "trend pullback (shadow)", "range_reversal": "range reversal", "mean_reversion": "mean reversion",
+               "fhm": "first-half-hour momentum", "high52": "52-week-high breakout", "winner_dip": "dip in a winner", "lowvol_mom": "low-vol momentum", "mcx_trend": "trend pullback", "trend_pullback": "trend pullback (shadow)", "range_reversal": "range reversal", "mean_reversion": "mean reversion",
                "fib_pullback": "fib pullback", "choch_flip": "CHoCH flip", "reversal": "reversal (shadow)",
                "vcp": "VCP (shadow)", "rsi14_fade": "RSI 14 fade", "rsi2_fade": "RSI 2 fade",
                "trendline_bounce": "Trendline bounce (chart, shadow)", "trendline_break": "Trendline break (chart, shadow)",
