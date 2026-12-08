@@ -607,7 +607,7 @@ def exit_rule_for(segment: str | None) -> dict:
     return cfg.exit_rule(segment)
 
 
-LIVE_ONLY_BOOKS = ("cash_reversal", "vcp", "high52")
+LIVE_ONLY_BOOKS = ("cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom")
 
 
 def get_config() -> DecisionConfig:

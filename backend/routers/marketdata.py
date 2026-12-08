@@ -127,6 +127,36 @@ def high52_run():
     return run_scan(force=True)
 
 
+@router.get("/api/scans/winner-dip")
+def winner_dip_latest():
+    """Latest dip-in-a-winner cash scan (daily, live, 8 Dec 2026)."""
+    from backend.signals.cash_swing import latest_run
+    from backend.signals.winner_dip import SEGMENT
+    return latest_run(segment=SEGMENT) or {"status": "none", "candidates": []}
+
+
+@router.post("/api/scans/winner-dip/run")
+def winner_dip_run():
+    """Run the dip-in-a-winner scan now on the latest completed daily bars."""
+    from backend.signals.winner_dip import run_scan
+    return run_scan(force=True)
+
+
+@router.get("/api/scans/lowvol-mom")
+def lowvol_mom_latest():
+    """Latest low-vol momentum ranking (monthly portfolio, live, 8 Dec 2026)."""
+    from backend.signals.cash_swing import latest_run
+    from backend.signals.lowvol_mom import SEGMENT
+    return latest_run(segment=SEGMENT) or {"status": "none", "candidates": []}
+
+
+@router.post("/api/scans/lowvol-mom/run")
+def lowvol_mom_run():
+    """On the last trading day of the month: the rebalance. Any other day: a ranking preview (not journaled)."""
+    from backend.signals.lowvol_mom import run_scan
+    return run_scan(force=True)
+
+
 @router.get("/api/scans/fhm/{group}")
 def fhm_latest(group: str):
     """Latest first-half-hour momentum scan (``nse`` or ``mcx``, 7 Dec 2026)."""

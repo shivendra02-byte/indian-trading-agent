@@ -108,7 +108,7 @@ class LiveConfigTests(unittest.TestCase):
         for name in ("orb", "rsi14_fade", "rsi2_fade"):
             self.assertNotIn(name, g.shadow_strategies)
         self.assertFalse(get_config().instrument("nifty_options").enabled)
-        self.assertTrue(get_config().instrument("high52").enabled)
+        self.assertFalse(get_config().instrument("high52").enabled)       # retired 8 Dec 2026
         self.assertTrue(get_config().instrument("fhm").enabled)
         self.assertEqual(dict(g.ai_panel.reviews_per_day), {"futures": 6, "mcx": 3, "cash": 2, "option_spreads": 2})
         self.assertEqual(g.limits.max_ai_evaluations_day, 13)
@@ -245,7 +245,7 @@ class BacktestSetupTests(IsolatedStateTestCase, unittest.TestCase):
         for seg in ("high52", "fhm_proxy", "orb_proxy", "rsi_fade_proxy", "stock_futures_proxy", "index_futures_proxy"):
             self.assertIn(seg, engine.SEGMENTS)
             self.assertIn(seg, dict(batch.JOBS))
-        self.assertEqual(engine.SEGMENTS[0], "high52")                    # live setups first in the menu
+        self.assertEqual(engine.SEGMENTS[0], "winner_dip")                # live setups first in the menu (8 Dec 2026)
         self.assertIn("nifty_options_proxy", batch.RETIRED)
         from backend.decision.config import available_rule_sets
         self.assertTrue({"before_dec8", "flat_1515"} <= set(available_rule_sets()))
@@ -297,7 +297,7 @@ class BacktestSetupTests(IsolatedStateTestCase, unittest.TestCase):
 class LiveScanSmokeTests(IsolatedStateTestCase, unittest.TestCase):
     def test_scans_run_on_an_empty_database(self):
         from unittest import mock
-        from backend.signals import fhm, high52
+        from backend.signals import fhm, lowvol_mom, winner_dip
         from backend.marketdata import ensure_marketdata_tables
         from backend.signals.cash_swing import ensure_scan_tables
         ensure_marketdata_tables()
@@ -306,9 +306,11 @@ class LiveScanSmokeTests(IsolatedStateTestCase, unittest.TestCase):
             out = fhm.run_scan("nse", now=datetime(2026, 12, 8, 15, 7))
         self.assertEqual(out["status"], "ok", out)
         self.assertEqual(out["signals"], 0)
-        out = high52.run_scan(now=datetime(2026, 12, 8, 16, 0), force=True)
+        out = winner_dip.run_scan(now=datetime(2026, 12, 8, 16, 0), force=True)   # high52 retired 8 Dec 2026
         self.assertEqual(out["status"], "blocked", out)             # no NIFTY data in an empty database
         self.assertIn("NIFTY", out["reason"])
+        out = lowvol_mom.run_scan(now=datetime(2026, 12, 8, 16, 0), force=True)
+        self.assertEqual(out["status"], "blocked", out)             # no instrument master yet
 
 
 if __name__ == "__main__":

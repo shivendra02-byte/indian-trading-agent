@@ -20,6 +20,8 @@ export function setupName(setup: string | null | undefined, direction?: string |
   if (setup === "breakout_10") return direction === "short" ? "10-bar breakdown" : "10-bar breakout";
   if (setup === "fhm") return "first-half-hour momentum";
   if (setup === "high52") return "52-week-high breakout";
+  if (setup === "winner_dip") return "dip in a winner";
+  if (setup === "lowvol_mom") return "low-vol momentum";
   if (setup === "orb") return "ORB (stock in play)";
   if (setup === "nr7") return "NR7 breakout";
   if (setup === "rsi14_fade") return "RSI 14 fade";

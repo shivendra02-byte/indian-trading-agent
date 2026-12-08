@@ -39,8 +39,8 @@ from backend.signals.setups import (_relative_strength_points, apply_blocked_set
 from tradingagents.utils.market_calendar import NSE, is_trading_day
 
 # 7 Dec 2026: live setups first, then shadow, then retired (the order of the page's segment menu)
-SEGMENTS = ("high52", "stock_futures_proxy", "index_futures_proxy", "orb_proxy", "fhm_proxy", "rsi_fade_proxy",
-            "cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy", "nr7_proxy")
+SEGMENTS = ("winner_dip", "lowvol_mom", "stock_futures_proxy", "index_futures_proxy", "orb_proxy", "fhm_proxy", "rsi_fade_proxy",
+            "cash_swing", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy", "nr7_proxy")
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -48,7 +48,7 @@ _COMMON = [
 _SURVIVORSHIP = "Universe is today's F&O list: stocks removed from F&O in the past are missing (survivorship bias)."
 _SURVIVORSHIP_CASH = ("Universe is today's F&O list plus today's NIFTY 500: stocks that left either list in the past "
                       "are missing, so results look better than they really were (survivorship bias).")
-CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52")
+CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom")
 
 
 def _floor(stock: dict, default: float) -> float:
@@ -90,6 +90,18 @@ LIMITATIONS = {
         "No historical F&O ban list, bid-ask spreads, open interest or company results dates, so those "
         "filters are not applied.",
         *_COMMON],
+    "winner_dip": [
+        _SURVIVORSHIP_CASH,
+        "No historical company results dates, so the results filter is not applied.",
+        "Before hourly history starts the entry uses the daily bar (shown as 'daily only').",
+        *_COMMON],
+    "lowvol_mom": [
+        _SURVIVORSHIP_CASH,
+        "A monthly portfolio: picks on the last trading day of each month, held to the day after the next "
+        "rebalance and kept while picked again (one trade per holding, R on its first stop).",
+        "The book's own 10-stock limit is applied; other books' positions are not.",
+        "Before hourly history starts the entry uses the daily bar (shown as 'daily only').",
+        "Only RBI and Budget dates are checked for market-wide events (they don't block this book)."],
     "high52": [
         _SURVIVORSHIP_CASH,
         "No historical company results dates, so the results filter is not applied.",
@@ -931,6 +943,135 @@ def run_high52(start: date, end: date, symbols: list[dict], nifty: list[dict],
                               start, end, symbols, nifty, progress, daily_only, funnel)
 
 
+def run_winner_dip(start: date, end: date, symbols: list[dict], nifty: list[dict],
+                   progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
+                   funnel: Funnel | None = None) -> list[dict]:
+    """Dip-in-a-winner cash buys on daily bars (F&O + NIFTY 500), point in time (8 Dec 2026)."""
+    from backend.signals import winner_dip
+
+    wc = winner_dip.settings()
+    return _run_daily_pattern("winner_dip", wc,
+                              lambda daily, first, on_reject=None: winner_dip.find_all(daily, wc, start=first,
+                                                                                       on_reject=on_reject, nifty=nifty),
+                              ("momentum_pct", "rs_vs_nifty_pct", "depth_atr", "trigger_volume"),
+                              start, end, symbols, nifty, progress, daily_only, funnel)
+
+
+def _cash_entry_path(daily: list[dict], hourly: list[dict], h_index: list[str], i: int, entry_day: str,
+                     next_day: str | None, exit_by: date, entry_end: str):
+    """Entry-day hourly bars where stored (else the daily bar), then daily bars to ``exit_by``.
+    Returns (path, data, fill_until) or None when the entry day has no bar."""
+    fwd_daily = [{**b, "eod": True} for b in daily[i:] if entry_day < b["ts"][:10] <= exit_by.isoformat()]
+    lo = bisect.bisect_left(h_index, entry_day)
+    hi = bisect.bisect_left(h_index, next_day) if next_day else len(hourly)
+    fwd_hourly = hourly[lo:hi]
+    if fwd_hourly and fwd_hourly[0]["ts"][:10] == entry_day:
+        return mark_eod(fwd_hourly) + fwd_daily, "hourly", f"{entry_day}T{entry_end}"
+    entry_bar = [{**b, "eod": True} for b in daily[i:i + 1] if b["ts"][:10] == entry_day]
+    if not entry_bar:
+        return None
+    return entry_bar + fwd_daily, "daily_only", f"{entry_day}T23:59:59"
+
+
+def run_lowvol_mom(start: date, end: date, symbols: list[dict], nifty: list[dict],
+                   progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
+                   funnel: Funnel | None = None) -> list[dict]:
+    """The low-vol momentum portfolio month by month (8 Dec 2026): on each month's last trading day
+    rank every stock point in time (``lowvol_mom.picks``), buy the new picks next session, keep a
+    holding that is picked again (its time stop moves on), let the others go the day after."""
+    from backend.signals import lowvol_mom as lv
+
+    cfg = lv.settings()
+    min_score = get_config().global_.scoring.min_shortlist_score
+    entry_end = cfg["entry_window"][1]
+
+    def drop(key: str) -> None:
+        if funnel is not None:
+            funnel.add(key)
+
+    data = {}
+    for n, stock in enumerate(symbols, 1):
+        daily = get_candles(stock["spot_token"], "day", limit=5000)
+        if len(daily) > cfg["min_bars"]:
+            hourly = [] if daily_only else get_candles(stock["spot_token"], "60minute", limit=20000)
+            data[stock["symbol"]] = {"stock": stock, "daily": daily, "index": [b["ts"][:10] for b in daily],
+                                     "hourly": hourly, "h_index": [b["ts"] for b in hourly]}
+        if n % 50 == 0:
+            progress(f"loading {n}/{len(symbols)} stocks")
+    nifty_index = [b["ts"][:10] for b in nifty]
+    days = sorted({d for d in nifty_index if start.isoformat() <= d <= end.isoformat()})
+    rebalances = [date.fromisoformat(d) for d in days if lv.is_rebalance_day(date.fromisoformat(d))]
+    open_pos: dict[str, dict] = {}   # symbol -> {c, i, until, entry_day, next_day}
+    done: list[dict] = []
+
+    def finish(sym: str, pos: dict, upto: date | None = None) -> dict | None:
+        d = data[sym]
+        built = _cash_entry_path(d["daily"], d["hourly"], d["h_index"], pos["i"], pos["entry_day"], pos["next_day"],
+                                 pos["until"], entry_end)
+        if not built:
+            return None
+        path, kind, fill_until = built
+        if upto is not None:
+            path = [b for b in path if b["ts"][:10] <= upto.isoformat()]
+        out = _simulate(pos["c"], path, fill_until, pos["until"], segment="lowvol_mom")
+        return {"outcome": out, "data": kind}
+
+    for k, r_day in enumerate(rebalances, 1):
+        iso = r_day.isoformat()
+        drop("rebalances")
+        # holdings still open at this rebalance can be kept
+        for sym in list(open_pos):
+            res = finish(sym, open_pos[sym], upto=r_day)
+            out = (res or {}).get("outcome") or {}
+            if not res or out.get("status") in ("closed", "no_fill"):
+                done.append({"sym": sym, **open_pos.pop(sym)})
+        rows = []
+        for sym, d in data.items():
+            t = bisect.bisect_right(d["index"], iso) - 1
+            if t < 0 or d["index"][t] != iso or t < cfg["min_bars"]:
+                continue
+            if avg_turnover(d["daily"][max(0, t - 19):t + 1]) < _floor(d["stock"], cfg["min_turnover"]):
+                drop("dropped_turnover")
+                continue
+            m = lv.metrics(d["daily"], cfg, t)
+            if m:
+                rows.append({**m, "symbol": sym, "t": t})
+        chosen = lv.picks(rows, cfg)
+        until = lv.hold_until(r_day)
+        first = lv.next_trading_day(r_day)
+        nk = bisect.bisect_right(nifty_index, iso)
+        regime = current_regime(nifty[max(0, nk - 300):nk])["regime"] if nk else None
+        for r in chosen:
+            sym = r["symbol"]
+            if sym in open_pos:
+                open_pos[sym]["until"] = until
+                drop("kept")
+                continue
+            lvl = lv.levels(r, cfg)
+            score = round(100 - 4 * (r["rank_vol"] - 1), 1)
+            c = {"setup": "lowvol_mom", "direction": "long", "valid": True, "trackable": True, "score": score,
+                 "regime": regime, "atr": r["atr"], **lvl,
+                 "pattern": {"momentum_pct": round(100 * r["momentum"], 1), "volatility_pct": round(100 * r["vol"], 1)}}
+            nxt = lv.next_trading_day(first)
+            open_pos[sym] = {"c": c, "i": r["t"] + 1, "until": until, "entry_day": first.isoformat(),
+                             "next_day": nxt.isoformat(), "signal": iso}
+            drop("new_picks")
+        progress(f"{k}/{len(rebalances)} month-ends")
+    done += [{"sym": s, **p} for s, p in open_pos.items()]
+    trades = []
+    for pos in done:
+        res = finish(pos["sym"], pos)
+        if not res:
+            drop("dropped_no_entry_bar")
+            continue
+        rec = _record(pos["c"], pos["sym"], pos["signal"], _decision(pos["c"], min_score), res["outcome"])
+        rec.update(data=res["data"], untested=None, pattern=pos["c"]["pattern"], hold_until=pos["until"].isoformat())
+        trades.append(rec)
+        drop("signals_simulated")
+    mark_shortlist(trades, cfg["size"])
+    return trades
+
+
 def run_fhm(start: date, end: date, symbols: list[dict], nifty: list[dict],
             progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
             funnel: Funnel | None = None) -> list[dict]:
@@ -1239,6 +1380,7 @@ _SHORTLIST = {
     "nr7_proxy": ("stock_futures", "ts"),
     "rsi_fade_proxy": ("stock_futures", "ts"),
     "high52": ("high52", "ts"),
+    "winner_dip": ("winner_dip", "ts"), "lowvol_mom": ("lowvol_mom", "ts"),
     "fhm_proxy": ("index_futures", "ts"),
 }
 OPEN_FOREVER = "9999-12-31"
@@ -1726,7 +1868,8 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "cash_reversal": run_cash_reversal, "vcp": run_vcp,
                       "stock_futures_proxy": run_futures_proxy, "index_futures_proxy": run_index_futures,
                       "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7,
-                      "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm}[segment]
+                      "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm,
+                      "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom}[segment]
             funnel = Funnel()
             trades = runner(start, end, symbols, nifty, lambda msg: _update(run_id, progress=msg),
                             daily_only=daily_only, funnel=funnel)

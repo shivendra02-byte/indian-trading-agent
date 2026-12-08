@@ -790,8 +790,8 @@ instruments:
     max_stop_pct: 8                # ... at most 8%
     target_pct: 20                 # Minervini/O'Neil: 20-25%; at least min_rr
     min_rr: 2.0
-  high52:                          # 52-week-high breakout — cash buying, NIFTY 500 + F&O stocks, long only, own book, LIVE (asked 7 Dec 2026)
-    enabled: true                  # George & Hwang (2004): nearness to the 52-week high predicts returns; backend/signals/high52.py
+  high52:                          # 52-week-high breakout — cash buying, NIFTY 500 + F&O stocks, long only, own book (asked 7 Dec 2026)
+    enabled: false                 # RETIRED 8 Dec 2026 (replaced by winner_dip + lowvol_mom); code, page and backtest kept
     results_check: false           # as the other cash books: the results date is not checked
     event_block: false             # RBI/Budget in the first event_block_days is named on the alert, not blocking
     primary_tf: day
@@ -819,6 +819,70 @@ instruments:
     stop_atr: 2.0                  # stop 2 ATR below the entry (rejected if wider than 8%)
     max_stop_pct: 8
     target_r: 3.0                  # target 3R, then breakeven at 1R and a 2 ATR trail
+  winner_dip:                      # dip in a winner — cash swing buying, NIFTY 500 + F&O stocks, long only, own book, LIVE (asked 8 Dec 2026)
+    enabled: true                  # 12-month winner, stronger than NIFTY, dips to its 20-day average, buy the turn; backend/signals/winner_dip.py
+    results_check: false           # as the other cash books: the results date is not checked
+    event_block: false             # RBI/Budget in the first event_block_days is named on the alert, not blocking
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 2          # best 2 per evening scan go to the AI (cash review share)
+    hold_trading_days: 10          # event window only
+    time_stop: false               # exit = target, stop, breakeven or trailing stop
+    max_hold_trading_days: 20      # safety exit
+    min_primary_bars: 260          # 252-day momentum + 200-day average
+    entry_window: ["09:15", "15:15"]   # limit at the signal close, next session
+    event_block_days: 5
+    min_turnover_cr: 50            # 20-day average turnover (NIFTY 500 stocks outside F&O: their own floor, ₹20 cr)
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    max_position_value: 200000     # 1% risk per trade, at most ₹2L in one stock
+    max_open_positions: 5
+    mom_days: 252                  # 12-1 momentum: close 21 days ago ÷ close 252 days ago − 1 ...
+    skip_days: 21
+    min_momentum_pct: 20           # ... at least +20%
+    rs_days: 126                   # stronger than NIFTY by 10 percentage points over ~6 months
+    min_rs_pct: 10
+    sma_fast: 50                   # close > SMA200 and SMA50 > SMA200; no close under SMA50 during the dip
+    sma_slow: 200
+    hold_sma_fast: true
+    ema_dip: 20                    # dip: a low within 0.25 ATR of the 20-day EMA in the last 5 bars ...
+    dip_bars: 5
+    touch_atr: 0.25
+    high_lookback: 20              # ... at least 1 ATR under the 20-bar high before it
+    min_depth_atr: 1.0
+    stop_buffer_atr: 0.25          # trigger: first close above the previous bar's high; stop dip low − 0.25 ATR
+    min_stop_atr: 1.0              # (at least 1 ATR, at most 3 ATR and 8%)
+    max_stop_atr: 3.0
+    max_stop_pct: 8
+    target_r: 2.5                  # target 2.5R, then breakeven at 1R and a 2 ATR trail
+    volume_avg_days: 20
+  lowvol_mom:                      # low-volatility momentum — monthly cash portfolio, NIFTY 500 + F&O stocks, own book, LIVE, rules only (asked 8 Dec 2026)
+    enabled: true                  # top 20% by 12-1 momentum, then the 10 with the lowest 1-year volatility; backend/signals/lowvol_mom.py
+    rules_only: true               # approved by the rules (no AI review), Telegram alert; not counted in the daily/weekly trade limits
+    count_in_trade_limits: false
+    results_check: false
+    event_block: false
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 10         # portfolio size
+    hold_trading_days: 25          # event window only
+    time_stop: true                # held to the day after the next rebalance; kept (extended) while still picked
+    max_hold_trading_days: 250     # safety exit
+    min_primary_bars: 260
+    entry_window: ["09:15", "15:15"]   # marketable limit next session
+    entry_buffer_pct: 1.0          # limit 1% above the signal close
+    event_block_days: 5
+    min_turnover_cr: 50            # 20-day average turnover (non-F&O NIFTY 500: ₹20 cr)
+    exit_management: {mode: fixed}
+    max_position_value: 100000     # ≈ equal weight: ₹1L a stock, 10 stocks
+    max_open_positions: 10
+    max_open_risk_pct: 15          # 10 positions with wide (3 ATR) stops
+    mom_days: 252                  # 12-1 momentum
+    skip_days: 21
+    top_pct: 20                    # keep the top 20% with momentum > 0 ...
+    vol_days: 252                  # ... and of those the 10 with the lowest 1-year daily volatility
+    stop_atr: 3.0                  # disaster stop 3 ATR (at most 15%)
+    max_stop_pct: 15
+    target_r: 6.0                  # rarely hit; the month-end rebalance is the usual exit
   momentum:                        # momentum book on NSE stock futures (asked 23 Nov 2026) — paper, rules only, own book
     enabled: true
     long_enabled: true             # the long and short sides switch on separately

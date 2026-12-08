@@ -42,7 +42,7 @@ log = logging.getLogger(__name__)
 
 APPROVED = "approved"
 REJECTED = "rejected_panel"
-CASH_SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52")
+CASH_SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom")
 def _setup_label(rec: dict) -> str:
     """Alert wording; a breakout short reads "breakdown" (25 Nov 2026)."""
     if rec.get("setup") == "breakout" and rec.get("direction") == "short":
@@ -63,10 +63,13 @@ SETUP_LABEL = {"mcx_trend": "trend pullback (4H trend, 2H pullback, 1H trigger)"
                "breakout_10": "10-bar breakout (1.2x same-slot volume, 1.5R room)",
                "orb": "opening range breakout on a stock in play (unusual opening volume)",
                "fhm": "first-half-hour momentum (first 30 minutes' move held into the close)",
-               "high52": "52-week-high breakout (first close above the 52-week high on volume)"}   # alert wording (25 Nov 2026)
+               "high52": "52-week-high breakout (first close above the 52-week high on volume)",
+               "winner_dip": "dip in a winner (12-month winner, dip to the 20-day average, buy the turn)",
+               "lowvol_mom": "low-volatility momentum (monthly portfolio: strongest 12-month stocks with the calmest prices)"}   # alert wording (25 Nov 2026)
 SEGMENT_LABEL = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
                  "cash_swing": "Cash swing", "cup_handle": "Cup & handle", "wolfe": "Wolfe Wave",
-                 "cash_reversal": "Cash reversal", "vcp": "VCP", "high52": "52-week high"}
+                 "cash_reversal": "Cash reversal", "vcp": "VCP", "high52": "52-week high",
+                 "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum"}
 
 
 # --- limits ------------------------------------------------------------------------------
@@ -159,6 +162,30 @@ def _record_risk_pct(row) -> float:
     return g.risk.risk_per_trade_pct
 
 
+def _extra(segment: str) -> dict:
+    try:
+        return get_config().instrument(segment).model_extra or {}
+    except Exception:
+        return {}
+
+
+def is_rules_only(segment: str) -> bool:
+    """A book approved by its rules without an AI call (``rules_only: true``; low-vol momentum, 8 Dec 2026)."""
+    return bool(_extra(segment).get("rules_only"))
+
+
+def uncounted_segments() -> tuple[str, ...]:
+    """Books kept out of the shared daily/weekly trade counts (``count_in_trade_limits: false``)."""
+    return tuple(seg for seg in get_config().instruments if _extra(seg).get("count_in_trade_limits") is False)
+
+
+def _counted(where: str) -> tuple[str, tuple]:
+    skip = uncounted_segments()
+    if not skip:
+        return where, ()
+    return f"{where} AND segment NOT IN ({', '.join('?' * len(skip))})", skip
+
+
 def limit_block(today: date, segment: str = "stock_futures", new_risk_pct: float | None = None) -> str | None:
     """Why no new trade can be approved in ``segment``'s book right now, or None.
     Trades per day/week and the daily loss stop count every book; open positions and
@@ -167,12 +194,15 @@ def limit_block(today: date, segment: str = "stock_futures", new_risk_pct: float
     ``max_new_trades_day`` when set)."""
     g = get_config().global_
     week_start = today - timedelta(days=today.weekday())
-    approved_today = _count("decision = ? AND signal_date = ?", (APPROVED, today.isoformat()))
-    if approved_today >= g.limits.max_new_trades_day:
-        return f"daily trade limit reached ({approved_today}/{g.limits.max_new_trades_day})"
-    approved_week = _count("decision = ? AND signal_date >= ?", (APPROVED, week_start.isoformat()))
-    if approved_week >= g.limits.max_new_trades_week:
-        return f"weekly trade limit reached ({approved_week}/{g.limits.max_new_trades_week})"
+    if segment not in uncounted_segments():   # 8 Dec 2026: the monthly low-vol book is outside these counts
+        where, skip = _counted("decision = ? AND signal_date = ?")
+        approved_today = _count(where, (APPROVED, today.isoformat(), *skip))
+        if approved_today >= g.limits.max_new_trades_day:
+            return f"daily trade limit reached ({approved_today}/{g.limits.max_new_trades_day})"
+        where, skip = _counted("decision = ? AND signal_date >= ?")
+        approved_week = _count(where, (APPROVED, week_start.isoformat(), *skip))
+        if approved_week >= g.limits.max_new_trades_week:
+            return f"weekly trade limit reached ({approved_week}/{g.limits.max_new_trades_week})"
 
     book = _book_segments(segment)
     marks = ", ".join("?" * len(book))
@@ -355,7 +385,8 @@ def build_alert(rec: dict, panel: dict, kind: str) -> str:
     extra = rec.get("extra") or {}
     arrow = "BUY" if rec["direction"] == "long" else "SELL"
     title = {"approved": "AI-approved trade", "unreviewed": "Shortlisted (rules only, AI limit reached)",
-             "ai_error": "Shortlisted (rules only, AI review failed)"}[kind]
+             "ai_error": "Shortlisted (rules only, AI review failed)",
+             "rules_book": "Rules-only trade (book approved by its rules, no AI review)"}[kind]
     name = extra.get("tradingsymbol") or rec["symbol"]
     until = (rec.get("fill_until") or "").replace("T", " ")[:16]
     lines = [
@@ -366,6 +397,10 @@ def build_alert(rec: dict, panel: dict, kind: str) -> str:
         f"Size: {e(_size_text(rec))} · Score {round(rec.get('score') or 0)} · Regime {e(str(rec.get('regime') or '-'))}",
         _exit_line(rec),
     ]
+    if rec.get("setup") == "lowvol_mom":
+        p = extra.get("pattern") or {}
+        lines.append(f"Monthly pick: 12-1 momentum {p.get('momentum_pct')}%, 1-year volatility {p.get('volatility_pct')}% · "
+                     f"held to the next month-end rebalance (kept while still picked)")
     if extra.get("event_note"):   # RBI/Budget inside the hold, next results date (25 Nov 2026)
         lines.append(f"⚠️ {e(extra['event_note'])}")
     if kind == "ai_error" and panel.get("error"):
@@ -505,9 +540,11 @@ def usage_today(today: date) -> dict:
                                          if book in g.ai_panel.reserved_after else None)}
                      for book in REVIEW_BOOKS},
         "shadow_strategies": list(g.shadow_strategies),
-        "approved_today": _count("decision = ? AND signal_date = ?", (APPROVED, today.isoformat())),
+        "approved_today": _count(_counted("decision = ? AND signal_date = ?")[0],
+                                 (APPROVED, today.isoformat(), *uncounted_segments())),
         "max_new_trades_day": g.limits.max_new_trades_day,
-        "approved_week": _count("decision = ? AND signal_date >= ?", (APPROVED, week_start.isoformat())),
+        "approved_week": _count(_counted("decision = ? AND signal_date >= ?")[0],
+                                (APPROVED, week_start.isoformat(), *uncounted_segments())),
         "max_new_trades_week": g.limits.max_new_trades_week,
         "fno_open": _count(f"decision = ? AND track_status IN ('pending', 'open') AND segment IN ({marks})",
                            (APPROVED, *FNO_BOOK)),
@@ -559,7 +596,10 @@ def review_pending(now: datetime | None = None, llm_call: Callable[[str], tuple[
         return {"status": "skipped", "reason": "paused"}
     now = now or datetime.now()
     out = {"status": "ok", "approved": [], "rejected": [], "not_sent": [], "errors": [], "alerts": []}
-    for rec in _select_for_review(pending_records(now, retry_errors), cfg, out):
+    pending = pending_records(now, retry_errors)
+    for rec in [r for r in pending if is_rules_only(r["segment"])]:
+        _approve_by_rules(rec, now, cfg, out)
+    for rec in _select_for_review([r for r in pending if not is_rules_only(r["segment"])], cfg, out):
         evaluated_at = now.isoformat(timespec="seconds")
         blocked = limit_block(now.date(), rec["segment"], _record_risk_pct(rec))
         if blocked:
@@ -624,6 +664,27 @@ def review_pending(now: datetime | None = None, llm_call: Callable[[str], tuple[
     return out
 
 
+def _approve_by_rules(rec: dict, now: datetime, cfg, out: dict) -> None:
+    """A rules-only book (8 Dec 2026): its own position / risk limits, then approved without an AI
+    call (``panel_decision = 'rules'``, not counted in the AI budget) and alerted."""
+    from backend.signals.setups import stage
+    blocked = limit_block(now.date(), rec["segment"], _record_risk_pct(rec))
+    if blocked:
+        update_record(rec["id"], {"panel": {"evaluated_at": None, "skipped": blocked}, "panel_decision": "not_sent",
+                                  "stages": _set_stages(rec, stage("ai_panel", "not_applicable", "rules-only book"),
+                                                        stage("final_approval", "fail", blocked))})
+        out["not_sent"].append({"symbol": rec["symbol"], "reason": blocked})
+        return
+    panel = {"evaluated_at": None, "rules_only": True, "approved_at": now.isoformat(timespec="seconds")}
+    update_record(rec["id"], {"panel": panel, "panel_decision": "rules", "decision": APPROVED, "is_paper": 1,
+                              "stages": _set_stages(rec, stage("ai_panel", "not_applicable", "rules-only book"),
+                                                    stage("final_approval", "pass", "approved by the book's rules"))})
+    out["approved"].append(rec["symbol"])
+    if cfg.ai_panel.notify_telegram:
+        out["alerts"].append({"symbol": rec["symbol"], "kind": "rules_book",
+                              "status": _notify(rec, panel, "rules_book", store=True)})
+
+
 def shadow_reviews_today(today: date) -> int:
     return _count("substr(json_extract(panel, '$.shadow.evaluated_at'), 1, 10) = ?", (today.isoformat(),))
 
@@ -643,7 +704,8 @@ def shadow_reviews(now: datetime, llm_call: Callable[[str], tuple[str, str]] | N
     rows = list_records("decision = 'shortlisted' AND panel_decision = 'not_sent' AND signal_date = ? "
                         "AND json_extract(panel, '$.shadow.evaluated_at') IS NULL",
                         (now.date().isoformat(),), limit=200)
-    rows = [r for r in rows if sr.include_shadow_strategies or not cfg.is_shadow(r["segment"], r.get("setup"))]
+    rows = [r for r in rows if (sr.include_shadow_strategies or not cfg.is_shadow(r["segment"], r.get("setup")))
+            and not is_rules_only(r["segment"])]
     rows.sort(key=lambda r: -(r.get("score") or 0))
     out = {"status": "ok", "reviewed": []}
     for rec in rows[:left]:

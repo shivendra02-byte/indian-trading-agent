@@ -1,0 +1,205 @@
+"""Dip in a winner — cash swing buying on NIFTY 500 + F&O stocks, long only, daily bars (live).
+
+Asked 8 Dec 2026 ("for the cash scanner find something other than the 52-week high"). Buy a short
+pullback in a stock that is already a 12-month winner and stronger than NIFTY: the momentum effect
+(Jegadeesh & Titman 1993; in India, Sehgal & Jain 2011 and the NSE momentum indices) supplies the
+drift, and the short-term reversal inside that trend (a dip to the 20-day average) gives a better
+entry and a tight stop. All numbers come from ``instruments.winner_dip`` in
+config/decision_engine.yaml.
+
+* **Winner**: 12-1 momentum (close ``skip_days`` ago ÷ close ``mom_days`` ago − 1) ≥
+  ``min_momentum_pct``; stronger than NIFTY by ≥ ``min_rs_pct`` over ``rs_days``.
+* **Trend**: close > SMA``sma_slow`` and SMA``sma_fast`` > SMA``sma_slow``.
+* **Dip**: in the last ``dip_bars`` bars before the signal bar, a low reached the EMA``ema_dip``
+  (within ``touch_atr`` ATR above it), the dip low is at least ``min_depth_atr`` ATR under the
+  highest high of the ``high_lookback`` bars before it, and no close in the dip fell below the
+  SMA``sma_fast`` (``hold_sma_fast``).
+* **Trigger**: the signal bar closes above the previous bar's high — the first such close since
+  the dip low.
+* **Trade**: limit at the signal close next session; stop under the dip low − ``stop_buffer_atr``
+  ATR (at least ``min_stop_atr``, rejected over ``max_stop_atr`` ATR or ``max_stop_pct``); target
+  ``target_r`` R; then the book's breakeven / trailing exit; safety exit after
+  ``max_hold_trading_days``.
+* **Score** (0–100): momentum 25, strength vs NIFTY 20, dip quality 20, trigger close 15,
+  trigger volume 20.
+
+``candidate()`` is pure (backtests use ``find_all()``, which computes the indicators once);
+``run_scan()`` is the daily scan through ``daily_cash_scan.run_daily_scan``.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Callable, Sequence
+
+from backend.decision.config import get_config, instrument_or_live
+from backend.signals.high52 import _rs_pct
+from backend.signals.indicators import atr as atr_series, ema, sma
+from backend.signals.setups import stage
+
+SEGMENT = "winner_dip"
+SETUP = "winner_dip"
+
+
+def settings() -> dict:
+    inst = instrument_or_live(SEGMENT)
+    x = inst.model_extra or {}
+    g = lambda k, d: float(x.get(k, d))  # noqa: E731
+    return {
+        "inst": inst, "enabled": inst.enabled, "hold_days": inst.hold_trading_days or 10,
+        "shortlist": inst.shortlist_per_scan, "min_bars": inst.min_primary_bars,
+        "mom_days": int(g("mom_days", 252)), "skip_days": int(g("skip_days", 21)),
+        "min_momentum": g("min_momentum_pct", 20) / 100, "rs_days": int(g("rs_days", 126)),
+        "min_rs_pct": g("min_rs_pct", 10.0), "sma_fast": int(g("sma_fast", 50)), "sma_slow": int(g("sma_slow", 200)),
+        "ema_dip": int(g("ema_dip", 20)), "dip_bars": int(g("dip_bars", 5)), "touch_atr": g("touch_atr", 0.25),
+        "high_lookback": int(g("high_lookback", 20)), "min_depth_atr": g("min_depth_atr", 1.0),
+        "hold_sma_fast": bool(x.get("hold_sma_fast", True)),
+        "stop_buffer_atr": g("stop_buffer_atr", 0.25), "min_stop_atr": g("min_stop_atr", 1.0),
+        "max_stop_atr": g("max_stop_atr", 3.0), "max_stop_pct": g("max_stop_pct", 8) / 100,
+        "target_r": g("target_r", 2.5), "volume_avg_days": int(g("volume_avg_days", 20)),
+        "min_turnover": g("min_turnover_cr", 50) * 1e7, "event_block_days": int(g("event_block_days", 5)),
+        "event_block": bool(x.get("event_block", False)),
+        "entry_window": x.get("entry_window", ["09:15", "15:15"]),
+    }
+
+
+def series(bars: Sequence[dict], cfg: dict) -> dict:
+    """Indicators over the whole list, computed once (each value uses only bars up to its index)."""
+    closes = [b["close"] for b in bars]
+    return {"close": closes, "sma_fast": sma(closes, cfg["sma_fast"]), "sma_slow": sma(closes, cfg["sma_slow"]),
+            "ema": ema(closes, cfg["ema_dip"]), "atr": atr_series(list(bars), 14),
+            "volume": [b.get("volume") or 0 for b in bars]}
+
+
+def need_bars(cfg: dict) -> int:
+    return max(cfg["mom_days"], cfg["sma_slow"], cfg["high_lookback"] + cfg["dip_bars"]) + 2
+
+
+def detect_at(bars: Sequence[dict], s: dict, t: int, cfg: dict, nifty: Sequence[dict] | None = None) -> dict:
+    """A dip-in-a-winner buy on bar ``t``, or why not (uses bars up to ``t`` only)."""
+    need = need_bars(cfg)
+    if t + 1 < need:
+        return {"found": False, "reason": f"only {t + 1} daily bars (need {need})"}
+    c = s["close"]
+    if not bars[t]["close"] > bars[t - 1]["high"]:
+        return {"found": False, "reason": "no close above the previous bar's high"}
+    past = c[t - cfg["mom_days"]]
+    mom = c[t - cfg["skip_days"]] / past - 1 if past else 0.0
+    if mom < cfg["min_momentum"]:
+        return {"found": False, "reason": f"12-1 momentum {100 * mom:.0f}% (min {100 * cfg['min_momentum']:.0f}%)"}
+    fast, slow = s["sma_fast"][t], s["sma_slow"][t]
+    if None in (fast, slow) or not (c[t] > slow and fast > slow):
+        return {"found": False, "reason": f"not in an uptrend (close > SMA{cfg['sma_slow']}, "
+                                          f"SMA{cfg['sma_fast']} > SMA{cfg['sma_slow']})"}
+    a = s["atr"][t]
+    if not a:
+        return {"found": False, "reason": "ATR not available"}
+    # the dip: lowest low of the dip_bars bars before the signal bar
+    lo_i = min(range(t - cfg["dip_bars"], t), key=lambda i: bars[i]["low"])
+    dip_low = bars[lo_i]["low"]
+    e = s["ema"][lo_i]
+    if e is None or dip_low > e + cfg["touch_atr"] * a:
+        return {"found": False, "reason": f"no dip to the {cfg['ema_dip']}-day average in the last {cfg['dip_bars']} bars"}
+    top = max(b["high"] for b in bars[max(0, lo_i - cfg["high_lookback"]):lo_i + 1])
+    depth = (top - dip_low) / a
+    if depth < cfg["min_depth_atr"]:
+        return {"found": False, "reason": f"dip only {depth:.1f} ATR off the high (min {cfg['min_depth_atr']:g})"}
+    if cfg["hold_sma_fast"]:
+        for i in range(lo_i, t):
+            f_i = s["sma_fast"][i]
+            if f_i is not None and c[i] < f_i:
+                return {"found": False, "reason": f"dip closed below the {cfg['sma_fast']}-day average"}
+    for i in range(lo_i + 1, t):   # first trigger since the dip low
+        if bars[i]["close"] > bars[i - 1]["high"]:
+            return {"found": False, "reason": "already triggered after the dip"}
+    rs = _rs_pct(bars[:t + 1], nifty, cfg["rs_days"])
+    if rs is not None and rs < cfg["min_rs_pct"]:
+        return {"found": False, "reason": f"strength vs NIFTY {rs:+.1f}% over {cfg['rs_days']} days (min {cfg['min_rs_pct']:+g}%)"}
+    vols = s["volume"]
+    avg = sum(vols[max(0, t - cfg["volume_avg_days"]):t]) / max(1, min(t, cfg["volume_avg_days"]))
+    rng = bars[t]["high"] - bars[t]["low"]
+    return {"found": True, "kind": "winner_dip", "momentum_pct": round(100 * mom, 1),
+            "rs_vs_nifty_pct": None if rs is None else round(rs, 2), "dip_low": round(dip_low, 2),
+            "dip_bar": str(bars[lo_i]["ts"])[:10], "depth_atr": round(depth, 2), "ema": round(e, 2),
+            "trigger_volume": round(vols[t] / avg, 2) if avg else None,
+            "close_in_range": round((bars[t]["close"] - bars[t]["low"]) / rng, 2) if rng else 1.0}
+
+
+def score(p: dict) -> dict:
+    m, rs, d = p["momentum_pct"], p["rs_vs_nifty_pct"], p["depth_atr"]
+    v, cr = p["trigger_volume"] or 0, p["close_in_range"]
+    factors = {
+        "momentum": 25 if m >= 60 else 18 if m >= 35 else 10,
+        "relative_strength": 10 if rs is None else 20 if rs >= 30 else 14 if rs >= 15 else 8,
+        "dip_quality": 20 if 1.5 <= d <= 3.5 else 12 if d <= 5 else 6,
+        "trigger_close": 15 if cr >= 0.7 else 9 if cr >= 0.5 else 4,
+        "trigger_volume": 20 if v >= 1.5 else 13 if v >= 1.0 else 6,
+    }
+    return {"factors": factors, "score": float(sum(factors.values()))}
+
+
+def _build(bars: Sequence[dict], s: dict, t: int, cfg: dict, regime: str | None,
+           nifty: Sequence[dict] | None) -> dict:
+    base = {"setup": SETUP, "direction": "long", "valid": False, "trackable": False, "regime": regime}
+    p = detect_at(bars, s, t, cfg, nifty)
+    if not p["found"]:
+        return {**base, "reject_reason": p["reason"], "stages": [stage("setup", "fail", p["reason"])]}
+    a, entry = s["atr"][t], bars[t]["close"]
+    risk = max(entry - (p["dip_low"] - cfg["stop_buffer_atr"] * a), cfg["min_stop_atr"] * a)
+    why = None
+    if risk > cfg["max_stop_atr"] * a:
+        why = f"stop {risk / a:.1f} ATR away (max {cfg['max_stop_atr']:g})"
+    elif risk / entry > cfg["max_stop_pct"]:
+        why = f"stop {100 * risk / entry:.1f}% away (max {100 * cfg['max_stop_pct']:.0f}%)"
+    if why:
+        return {**base, "reject_reason": why, "pattern": p,
+                "stages": [stage("setup", "pass"), stage("construction", "fail", why)]}
+    stop, target = entry - risk, entry + cfg["target_r"] * risk
+    sc = score(p)
+    min_score = get_config().global_.scoring.min_shortlist_score
+    return {**base, "valid": True, "trackable": True, "reject_reason": None, "entry": round(entry, 2),
+            "stop": round(stop, 2), "target": round(target, 2), "risk_per_unit": round(risk, 2),
+            "rr": cfg["target_r"], "atr": round(a, 4), "signal_close": round(entry, 2), "score": sc["score"],
+            "factors": sc["factors"], "pattern": p, "vol_ratio": p["trigger_volume"],
+            "rule_version": get_config().rule_version,
+            "stages": [stage("setup", "pass", momentum_pct=p["momentum_pct"], dip_low=p["dip_low"]),
+                       stage("construction", "pass", entry=round(entry, 2), stop=round(stop, 2),
+                             target=round(target, 2), rr=cfg["target_r"]),
+                       stage("scoring", "pass" if sc["score"] >= min_score else "below_threshold", score=sc["score"])]}
+
+
+def candidate(bars: Sequence[dict], cfg: dict | None = None, regime: str | None = None,
+              nifty: Sequence[dict] | None = None) -> dict:
+    cfg = cfg or settings()
+    if len(bars) < 2:
+        return {"setup": SETUP, "direction": "long", "valid": False, "trackable": False,
+                "reject_reason": "no daily bars", "stages": [stage("setup", "fail", "no daily bars")]}
+    return _build(bars, series(bars, cfg), len(bars) - 1, cfg, regime, nifty)
+
+
+def find_all(bars: Sequence[dict], cfg: dict | None = None, start: int = 0,
+             on_reject: Callable[[str], None] | None = None, nifty: Sequence[dict] | None = None) -> list[dict]:
+    """Every trackable signal by bar, point in time — for backtests (indicators computed once)."""
+    cfg = cfg or settings()
+    s = series(bars, cfg)
+    out = []
+    for t in range(max(start, need_bars(cfg) - 1), len(bars)):
+        if not bars[t]["close"] > bars[t - 1]["high"]:
+            if on_reject:
+                on_reject("no close above the previous bar's high")
+            continue
+        c = _build(bars, s, t, cfg, None, nifty)
+        if c.get("trackable"):
+            c["s"] = t
+            out.append(c)
+        elif on_reject:
+            on_reject(c.get("reject_reason") or "rejected")
+    return out
+
+
+def run_scan(now: datetime | None = None, force: bool = False,
+             results_fetch: Callable[[str], date | None] | None = None) -> dict:
+    """Daily scan after the NSE close (with the other cash scans)."""
+    from backend.signals.daily_cash_scan import run_daily_scan
+    return run_daily_scan(SEGMENT, SETUP, settings(), candidate, "Dip-in-a-winner scan", now=now, force=force,
+                          results_fetch=results_fetch)
