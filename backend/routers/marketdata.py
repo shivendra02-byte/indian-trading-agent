@@ -168,6 +168,14 @@ def sectors_status():
             "available_indices": sectors.available_index_names() if r["missing"] else []}
 
 
+@router.post("/api/sectors/fetch-data")
+def sectors_fetch_data():
+    """Download the instrument master again if sector index names are missing, then the daily
+    history of every sector / size-gate index that has too few bars (needs today's Kite login)."""
+    from backend.marketdata.jobs import sector_index_data_job
+    return sector_index_data_job(force=True)
+
+
 @router.post("/api/sectors/size-lists/refresh")
 def sectors_size_lists_refresh():
     from backend.marketdata.sectors import refresh_size_lists

@@ -334,6 +334,7 @@ export const getSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders`);
 export const runSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders/run`, { method: "POST" });
 export const getSectorsStatus = () => fetchAPI(`/api/sectors/status`);
 export const refreshSizeLists = () => fetchAPI(`/api/sectors/size-lists/refresh`, { method: "POST" });
+export const fetchSectorIndexData = () => fetchAPI(`/api/sectors/fetch-data`, { method: "POST" });
 export const getLowvolMomScan = () => fetchAPI(`/api/scans/lowvol-mom`);
 export const runLowvolMomScan = () => fetchAPI(`/api/scans/lowvol-mom/run`, { method: "POST" });
 export const getHigh52Scan = () => fetchAPI(`/api/scans/high52`);
