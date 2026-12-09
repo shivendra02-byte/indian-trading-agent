@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import bisect
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
@@ -45,7 +46,7 @@ from backend.marketdata.candles import get_candles, resample_hours
 from backend.marketdata.instruments import active_future
 from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.store import MCX_UNDERLYINGS
-from backend.signals import events, mcx_engine, mcx_trend, rsi_extreme
+from backend.signals import events, mcx_engine, mcx_trend, rsi_extreme, volatility
 from backend.signals.fno import (
     breakdown_shorts, exchange_days_after, hourly_quality, last_session_before, mcx_value_per_point, oi_signal,
     risk_per_trade,
@@ -167,6 +168,12 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                 busy_until = {rs: "", f"{rs}:blocked": ""}
                 open_until: dict[str, str] = {}   # real exit of the book's latest trade (add-on detection)
                 add_on = add_after_breakeven("mcx") and rs != "before"
+                # 9 Dec 2026: own 4H volatility state (last completed 4H bar) + the daily state as market
+                vol_on = rs != "before" and volatility.applies("mcx")
+                if vol_on:
+                    h4_all = resample_hours(hourly_all, MCX, 4)
+                    v4, h4_ts = volatility.series(h4_all), [b["ts"] for b in h4_all]
+                    vd, d_ts = volatility.series(daily_all), [b["ts"][:10] for b in daily_all]
                 for j, bar in enumerate(hourly_all):
                     day = bar["ts"][:10]
                     if day < since.isoformat() or j < 60 or not _timing_ok(bar, first_min, last_min):
@@ -185,6 +192,14 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                     if len(daily) < 200:
                         continue
                     cands, regime = candidates_at(rs, name, hourly, h2, h4, daily, inst, hourly_long=window)
+                    if vol_on:
+                        i4 = bisect.bisect_right(h4_ts, bar["ts"]) - 2          # the 4H bar before the one forming
+                        idd = bisect.bisect_left(d_ts, day) - 1                  # yesterday's daily bar
+                        own = v4[i4] if 0 <= i4 < len(v4) else None
+                        market = vd[idd] if 0 <= idd < len(vd) else None
+                        for c in cands:
+                            if c.get("trackable"):
+                                volatility.tag(c, own, market)
                     if inst.time_stop and rs != "before":
                         exit_by = min(exchange_days_after(MCX, date.fromisoformat(day) - timedelta(days=1),
                                                           inst.hold_trading_days)[-1], contract_exit)
@@ -212,14 +227,16 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                                "regime_timeframe": regime.get("timeframe", "day"), "entry": c["entry"],
                                "stop": c["stop"], "target": c["target"], "rr": c["rr"], "stop_atr": c.get("stop_atr"),
                                "score": c["score"], "stop_type": c.get("stop_type"),
-                               "daily_context": c.get("daily_context"), "shadow": shadow}
+                               "daily_context": c.get("daily_context"), "shadow": shadow,
+                               **({"size_mult": volatility.combined_size_mult(c), "vol": (c.get("vol") or {}).get("own"),
+                                   "vol_market": (c.get("vol") or {}).get("market")} if c.get("vol") else {})}
                         lot_risk = c["risk_per_unit"] * vpp[name]
                         row["lot_risk"] = round(lot_risk)
                         cap_note = None
                         if rs == "before":
                             lots = int(budget // lot_risk) if lot_risk else 0
                         else:
-                            lots, cap_note = lots_within_risk("mcx", lot_risk / float(c.get("context_risk_mult") or 1.0),
+                            lots, cap_note = lots_within_risk("mcx", lot_risk / (volatility.combined_size_mult(c) or 1.0),
                                                               name)
                         if blocked:
                             why = "event window (US data)"
@@ -296,13 +313,18 @@ def summary(res: dict) -> dict:
                  for r in closed if r.get("exit_ts")]
         blocked = [r["blocked_r"] for r in rows if r.get("blocked_taken") and r.get("blocked_r") is not None]
         add_ons = [r["pnl_r"] for r in closed if r.get("add_on")]
+        sized = [r["pnl_r"] * float(r["size_mult"]) for r in closed if r.get("size_mult") is not None]
+        for r in closed:
+            if r.get("vol"):
+                groups["vol_state"][f"own {r['vol']} | daily {r.get('vol_market') or '?'}"].append(r["pnl_r"])
         out[rs] = {"valid_signals": len(rows), "traded": len([r for r in rows if r.get("taken")]),
                    "closed": stats([r["pnl_r"] for r in closed]),
+                   **({"closed_sized": stats(sized)} if sized else {}),
                    "avg_hold_hours": round(sum(holds) / len(holds), 1) if holds else None,
                    "blocked": stats(blocked), "add_ons": stats(add_ons),
                    "shadow_by_setup": {k: stats(v) for k, v in sorted(shadow.items())},
                    **{f"by_{k}": {g: stats(v) for g, v in sorted(groups[k].items())} for k in
-                      ("symbol", "session", "regime", "exit_reason")}}
+                      ("symbol", "session", "regime", "exit_reason", "vol_state")}}
     return out
 
 
@@ -323,7 +345,9 @@ def _print(res: dict, show_rejects: bool, show_signals: bool = False) -> None:
               f"{_fmt(s['closed'])} · avg hold {s['avg_hold_hours']} h ===")
         print(f"    blocked signals followed anyway: {_fmt(s['blocked'])}")
         print(f"    of the trades, add-ons after breakeven: {_fmt(s['add_ons'])}")
-        for key in ("symbol", "session", "regime", "exit_reason"):
+        if s.get("closed_sized"):
+            print(f"    sized by volatility state (R x size multiplier): {_fmt(s['closed_sized'])}")
+        for key in ("symbol", "session", "regime", "exit_reason", "vol_state"):
             for g, st in s[f"by_{key}"].items():
                 print(f"    {key:<11} {g:<22} {_fmt(st)}")
         if show_signals:

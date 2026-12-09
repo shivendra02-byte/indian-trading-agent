@@ -422,6 +422,45 @@ class SelectionCfg(_Strict):
     hard_permission_regimes: list[Regime] = []
 
 
+class VolSizeCfg(_Strict):
+    both_high: float = Field(default=0.5, ge=0, le=1)    # the instrument and its market both HIGH
+    one_high: float = Field(default=0.75, ge=0, le=1)    # only one of them HIGH
+    extreme: float = Field(default=0.25, ge=0, le=1)     # either EXTREME; 0 = no new trade
+
+
+class VolatilityCfg(_Strict):
+    """Volatility state per instrument and per market, separate from the direction regime
+    (asked 9 Dec 2026; ``backend/signals/volatility.py``). Off live until the experiment rule
+    sets ``vol_states*`` are compared on the backtests' test halves."""
+    enabled: bool = False
+    books: list[str] = []              # journal segments it applies to (cash books, futures, mcx, option_spreads)
+    rv_days: int = Field(default=20, ge=5)
+    rv_base_days: int = Field(default=120, ge=20)
+    enter_ratio: float = Field(default=1.5, gt=0)          # 20-day realised vol / its 120-bar average
+    enter_bars: int = Field(default=2, ge=1)               # HIGH after this many bars in a row
+    exit_ratio: float = Field(default=1.2, gt=0)           # leave HIGH only below this ...
+    exit_atr_ratio: float = Field(default=1.1, gt=0)       # ... and ATR expansion below this ...
+    exit_bars: int = Field(default=3, ge=1)                # ... for this many bars in a row
+    require_atr_confirm: bool = False                      # HIGH also needs ATR expansion or percentile
+    atr_period: int = Field(default=14, ge=2)
+    atr_avg_bars: int = Field(default=50, ge=5)
+    atr_expansion: float = Field(default=1.3, gt=0)
+    atr_pct_bars: int = Field(default=252, ge=20)
+    atr_pct_high: float = Field(default=85, ge=0, le=100)
+    extreme_rv_ratio: float = Field(default=2.0, gt=0)
+    extreme_atr_pct: float = Field(default=95, ge=0, le=100)
+    extreme_pct_needs_rv: bool = True                      # the ATR percentile alone is ~5% of bars by definition
+    shock_tr_atr: float = Field(default=2.0, gt=0)         # a bar's true range >= this x ATR: a shock (note only)
+    shock_gap_pct: float = Field(default=2.0, gt=0)        # open vs previous close: a gap (note only)
+    size: VolSizeCfg = VolSizeCfg()
+
+    @model_validator(mode="after")
+    def _bands(self):
+        if self.exit_ratio > self.enter_ratio:
+            raise ValueError("volatility.exit_ratio must not exceed enter_ratio")
+        return self
+
+
 class GlobalCfg(_Strict):
     capital: float = Field(gt=0)
     system: SystemCfg
@@ -444,6 +483,7 @@ class GlobalCfg(_Strict):
     divergence: DivergenceCfg = DivergenceCfg()
     chart_patterns: ChartPatternsCfg = ChartPatternsCfg()
     stage_analysis: StageCfg = StageCfg()
+    volatility: VolatilityCfg = VolatilityCfg()
     # Strategies still scanned and journal-tracked but never sent to the AI and never alerted
     # (agreed 23 Nov 2026). Names: a journal segment, "orb" (setup), "momentum" or "option_spreads".
     shadow_strategies: list[Literal["cup_handle", "wolfe", "orb", "momentum", "cash_swing", "stock_futures",

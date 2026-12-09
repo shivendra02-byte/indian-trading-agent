@@ -357,6 +357,22 @@ def _market_blocked(first: date, last: date, cache: dict) -> bool:
     return cache[key]
 
 
+def _vol_states(bars: list[dict], book: str) -> list | None:
+    """Volatility state of every bar (9 Dec 2026, ``global.volatility``) when it applies to ``book``."""
+    from backend.signals import volatility
+    return volatility.series(bars) if bars and volatility.applies(book) else None
+
+
+def _vol_tag(c: dict, own: list | None, own_i: int, market: list | None, market_i: int) -> None:
+    """Point in time: ``own_i`` / ``market_i`` are the last completed bars at the signal."""
+    if own is None:
+        return
+    from backend.signals import volatility
+    pick = (lambda s, i: s[i] if s is not None and 0 <= i < len(s) else None)
+    volatility.tag(c, pick(own, own_i), pick(market, market_i))
+    c["size_mult"] = volatility.combined_size_mult(c)
+
+
 def _decision(c: dict, min_score: float) -> str:
     if not c.get("valid"):
         return "soft_rejected"
@@ -371,7 +387,9 @@ def _record(c: dict, symbol: str, signal_ts: str, decision: str, outcome: dict) 
             "status": outcome["status"], "exit_reason": outcome.get("exit_reason"),
             "pnl_r": outcome.get("pnl_r"), "mfe_r": outcome.get("mfe_r"), "mae_r": outcome.get("mae_r"),
             "exit_ts": outcome.get("exit_ts"), "trail_pnl_r": (outcome.get("trail") or {}).get("pnl_r"),
-            "fixed_pnl_r": (outcome.get("fixed") or {}).get("pnl_r")}
+            "fixed_pnl_r": (outcome.get("fixed") or {}).get("pnl_r"),
+            **({"size_mult": c["size_mult"], "vol_own": (c.get("vol") or {}).get("own"),
+                "vol_market": (c.get("vol") or {}).get("market")} if c.get("vol") else {})}
 
 
 # --- funnel: where candidates drop out ---------------------------------------------------
@@ -453,6 +471,7 @@ def run_cash_swing(start: date, end: date, symbols: list[dict], nifty: list[dict
     blocked_cache: dict = {}
     funnel = funnel or Funnel()
     plan = []          # (day, window, regime, nifty slice)
+    nifty_vol = _vol_states(nifty, "cash_swing")
     for d in _trading_days(start, end):
         iso = d.isoformat()
         funnel.add("trading_days")
@@ -477,6 +496,7 @@ def run_cash_swing(start: date, end: date, symbols: list[dict], nifty: list[dict
         h_index = [b["ts"] for b in hourly]
         hourly_from = h_index[0][:10] if h_index else "9999"
         stock_labels = label_series(daily) if daily else []
+        own_vol = _vol_states(daily, "cash_swing")
         views = {"week": weekly_view(daily)} if daily else {}
         views.update({tf: hours_view(hourly, int(tf[0])) for tf in ("2h", "4h")} if hourly else {})
         for d, window, regime, bench in plan:
@@ -520,6 +540,7 @@ def run_cash_swing(start: date, end: date, symbols: list[dict], nifty: list[dict
             for c in cands:
                 if not c.get("trackable"):
                     continue
+                _vol_tag(c, own_vol, i - 1, nifty_vol, bisect.bisect_right(nifty_index, iso) - 1)
                 entry_day = window[0].isoformat()
                 exit_by = window[-1] if inst.time_stop else _next_days(d, inst.max_hold_trading_days)[-1]
                 lo = bisect.bisect_left(h_index, entry_day)
@@ -565,6 +586,7 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
     # trades keep their own position book and never take a shortlist slot (``eligible`` False).
     from backend.signals import mcx_trend
     trend_cfg = mcx_trend.config_for(extra)
+    nifty_vol = _vol_states(nifty, instrument)
     days = {}
     for d in _trading_days(start, end):
         funnel.add("trading_days")
@@ -579,7 +601,7 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
         bench = nifty[max(0, k - 300):k]
         regime = current_regime(bench)["regime"]
         funnel.regimes[regime] += 1
-        days[d.isoformat()] = (window, regime, bench)
+        days[d.isoformat()] = (window, regime, bench, k - 1)
 
     trades = []
     for n, stock in enumerate(symbols, 1):
@@ -591,13 +613,14 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
         volume_available = any(b.get("volume") for b in hourly[-50:])
         d_index = [b["ts"][:10] for b in daily]
         stock_labels = label_series(daily)
+        own_vol = _vol_states(daily, instrument)
         views = {tf: hours_view(hourly, int(tf[0])) for tf in ("2h", "4h")}
         daily_cache: dict[str, tuple] = {}
         for j, bar in enumerate(hourly):
             day = bar["ts"][:10]
             if day not in days:
                 continue
-            window, regime, bench = days[day]
+            window, regime, bench, nifty_k = days[day]
             bar_start = datetime.fromisoformat(bar["ts"])
             bar_end = bar_start + timedelta(hours=1)
             if bar_end.time() > cutoff:
@@ -613,8 +636,8 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                 if trend_cfg:
                     own_trend = (current_regime(ctx_daily, high_vol_trend=True) if ctx_daily
                                  else {"regime": "UNSTABLE"}, htf_trend(ctx_daily) or 0.0 if ctx_daily else 0.0)
-                daily_cache[day] = (ctx_daily, rs, regime_at(stock_labels, k - 1) if k else None, own_trend)
-            ctx_daily, rs, own_regime, own_trend = daily_cache[day]
+                daily_cache[day] = (ctx_daily, rs, regime_at(stock_labels, k - 1) if k else None, own_trend, k - 1)
+            ctx_daily, rs, own_regime, own_trend, own_k = daily_cache[day]
 
             def view(tf: str) -> list[dict]:
                 if tf == "day":
@@ -649,6 +672,7 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
             for c in cands:
                 if not c.get("trackable"):
                     continue
+                _vol_tag(c, own_vol, own_k, nifty_vol, nifty_k)
                 fill_until = min(bar_end + timedelta(hours=entry_bars), datetime.combine(bar_start.date(), cutoff))
                 # No time stop: follow the trade up to backtest_max_hold_days (spot has no expiry).
                 exit_by = window[-1] if inst.time_stop else _next_days(date.fromisoformat(day), inst.max_hold_trading_days)[-1]
@@ -851,9 +875,11 @@ def _run_daily_pattern(segment: str, settings: dict, find: Callable[..., list[di
     inst = settings["inst"]
     nifty_index = [b["ts"][:10] for b in nifty]
     blocked_cache: dict = {}
+    nifty_vol = _vol_states(nifty, segment)
     trades = []
     for n, stock in enumerate(symbols, 1):
         daily = get_candles(stock["spot_token"], "day", limit=5000)
+        own_vol = _vol_states(daily, segment)
         hourly = [] if daily_only else get_candles(stock["spot_token"], "60minute", limit=20000)
         h_index = [b["ts"] for b in hourly]
         first_i = next((i for i, b in enumerate(daily) if b["ts"][:10] >= start.isoformat()), len(daily))
@@ -880,6 +906,7 @@ def _run_daily_pattern(segment: str, settings: dict, find: Callable[..., list[di
             if allowed_regimes and c["regime"] not in allowed_regimes:
                 drop(f"dropped_nifty_regime_{c['regime']}")
                 continue
+            _vol_tag(c, own_vol, c["s"], nifty_vol, k - 1)
             entry_day = window[0].isoformat()
             lo = bisect.bisect_left(h_index, entry_day)
             hi = bisect.bisect_left(h_index, window[1].isoformat()) if len(window) > 1 else len(hourly)
@@ -1756,6 +1783,12 @@ def block(rows: list[dict]) -> dict:
         st["trailing_avg_r"] = round(sum(trail) / len(trail), 3) if trail else None
         fixed = [r["fixed_pnl_r"] for r in rows if r.get("fixed_pnl_r") is not None]
         st["fixed_avg_r"] = round(sum(fixed) / len(fixed), 3) if fixed else None
+        if any(r.get("size_mult") is not None for r in rows):   # volatility sizing (9 Dec 2026)
+            sized = [dict(r, pnl_r=r["pnl_r"] * float(r["size_mult"] if r.get("size_mult") is not None else 1))
+                     for r in rows if r.get("pnl_r") is not None]
+            st["sized_total_r"] = round(sum(r["pnl_r"] for r in sized), 2)
+            st["sized_avg_r"] = round(st["sized_total_r"] / len(sized), 3) if sized else None
+            st["sized_max_drawdown_r"] = max_drawdown_r(sized)
     return st
 
 
@@ -1816,6 +1849,8 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         "by_month": by(lambda t: (t["exit_ts"] or "")[:7]),
         "by_year": by(lambda t: (t.get("signal_ts") or "?")[:4]),
         "by_stop_type": by(lambda t: t.get("stop_type") or "swing"),
+        **({"by_vol_state": by(lambda t: f"own {t.get('vol_own') or '?'} | market {t.get('vol_market') or '?'}")}
+           if any(t.get("vol_own") for t in closed) else {}),
         "soft_checks": {
             name: {"passed": block([t for t in closed if (t.get("soft_checks") or {}).get(name) is True]),
                    "failed": block([t for t in closed if (t.get("soft_checks") or {}).get(name) is False])}

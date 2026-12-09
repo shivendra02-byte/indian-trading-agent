@@ -34,6 +34,8 @@ type Stats = {
   max_drawdown_r?: number;
   trailing_avg_r?: number | null;
   fixed_avg_r?: number | null;
+  sized_total_r?: number;          // volatility sizing (9 Dec 2026): R x size multiplier
+  sized_max_drawdown_r?: number;
   sharpe_trade?: number | null;
   sharpe_annual?: number | null;
   sortino_annual?: number | null;
@@ -76,6 +78,7 @@ type Summary = {
   by_data?: Record<string, Stats>;
   by_year?: Record<string, Stats>;
   by_stop_type?: Record<string, Stats>;
+  by_vol_state?: Record<string, Stats>;
   gap_stops_by_setup?: Record<string, Stats>;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -205,8 +208,18 @@ function StatCells({ s }: { s: Stats | undefined | null }) {
       <td className="px-2 py-1 text-right">{s.win_rate}%</td>
       <td className={`px-2 py-1 text-right ${tone}`}>{s.avg_r}R</td>
       <td className="px-2 py-1 text-right">{s.profit_factor ?? "—"}</td>
-      <td className="px-2 py-1 text-right">{s.total_r}R</td>
-      <td className="px-2 py-1 text-right">{s.max_drawdown_r}R</td>
+      <td className="px-2 py-1 text-right">
+        {s.total_r}R
+        {s.sized_total_r != null && (
+          <span className="block text-[10px] text-muted-foreground" title="R x the volatility size multiplier">sized {s.sized_total_r}R</span>
+        )}
+      </td>
+      <td className="px-2 py-1 text-right">
+        {s.max_drawdown_r}R
+        {s.sized_max_drawdown_r != null && (
+          <span className="block text-[10px] text-muted-foreground">sized {s.sized_max_drawdown_r}R</span>
+        )}
+      </td>
       <td className="px-2 py-1 text-right" title={`per trade ${s.sharpe_trade ?? "—"}`}>{s.sharpe_annual ?? "—"}</td>
       <td className="px-2 py-1 text-right">{s.sortino_annual ?? "—"}</td>
       <td className="px-2 py-1 text-right">{s.calmar ?? "—"}</td>
@@ -405,6 +418,12 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             ) : (
               <p className="text-xs text-muted-foreground">{s.premium.note}</p>
             )}
+          </div>
+        )}
+        {s.by_vol_state && (
+          <div>
+            <p className="mb-1 text-xs font-medium">By volatility state (instrument | market)</p>
+            <StatsTable rows={Object.entries(s.by_vol_state)} />
           </div>
         )}
         {s.by_stop_type && Object.keys(s.by_stop_type).length > 1 && (

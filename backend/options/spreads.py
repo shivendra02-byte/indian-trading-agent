@@ -409,6 +409,20 @@ def _regime_on(symbol: str, day: str, cfg: dict, cache: dict) -> str:
     return current_regime(bars[-300:])["regime"] if bars else "UNSTABLE"
 
 
+def extreme_vol_block(symbol: str, day: str, cfg: dict, cache: dict) -> str | None:
+    """9 Dec 2026 (``global.volatility``, books incl. ``option_spreads``; off live): no new spread
+    while the index's own daily volatility state is EXTREME (completed daily bars before ``day``)."""
+    from backend.signals import volatility
+    if not volatility.applies("option_spreads"):
+        return None
+    _regime_on(symbol, day, cfg, cache)            # fills the cache with the regime source's daily bars
+    bars = [b for b in cache.get(regime_source(symbol, cfg, cache), []) if b["ts"][:10] < day]
+    st = volatility.current(bars) if bars else None
+    if st and st["state"] == volatility.EXTREME:
+        return f"extreme volatility on the index (realised vol {st['rv_ratio']:g}x its average): no new spread"
+    return None
+
+
 def regime_source(symbol: str, cfg: dict, cache: dict) -> str:
     """The index whose daily bars give ``symbol`` its regime: its own once enough daily bars are stored
     (4 Dec 2026: SENSEX daily bars are now synced), else ``regime_source`` (SENSEX → NIFTY)."""
@@ -1386,6 +1400,10 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
             continue
         if vix is not None and vix > cfg["max_vix"]:
             results[symbol] = f"India VIX {vix:.1f} > {cfg['max_vix']:g}"
+            continue
+        why_vol = extreme_vol_block(symbol, iso, cfg, cache)
+        if why_vol:
+            results[symbol] = why_vol
             continue
         base = {"symbol": symbol, "signal_date": iso, "regime": regime, "vix": round(vix, 2) if vix else None}
         c = _finish(base, chain, strategy, rule, size_cfg, expiry)
