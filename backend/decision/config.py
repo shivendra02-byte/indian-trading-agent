@@ -112,6 +112,12 @@ class RegimeCfg(_Strict):
     # STRONG_x while ADX ≥ ``adx_trend_exit`` (None = off; must be below adx_trend_min).
     confirm_days: int = Field(default=1, ge=1, le=10)
     adx_trend_exit: float | None = None
+    # Experiments (9 Dec 2026, live off): ``ema_slope_min_atr`` — EMA50 must move at least this many
+    # ATR(14) over ``ema_slope_bars`` to count as rising / falling (None = any move, the live rule);
+    # ``high_vol_trend_all`` — a HIGH_VOL bar with close/EMA20/EMA50 aligned counts as that trend in the
+    # instability check for every caller (NSE too; MCX already does this per call).
+    ema_slope_min_atr: float | None = Field(default=None, ge=0)
+    high_vol_trend_all: bool = False
     instability_changes: int = Field(ge=1)
     instability_window: int = Field(ge=2)
     min_daily_bars: int = Field(ge=50)

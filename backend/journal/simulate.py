@@ -44,7 +44,8 @@ EXIT_MODES = ("fixed", "breakeven", "breakeven_trail")
 def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target: float, s: int,
               time_stop_date: str, atr: float | None, trailing: bool, fill_bar_done: bool,
               trail_start_r: float = TRAIL_START_R, trail_atr: float = TRAIL_ATR,
-              breakeven_at_r: float | None = None, breakeven_lock_r: float = 0.0) -> dict:
+              breakeven_at_r: float | None = None, breakeven_lock_r: float = 0.0,
+              exit_ref_field: str | None = None) -> dict:
     """``trailing``: trail ``trail_atr`` ATR behind the best close once the trade
     is ``trail_start_r`` in favour (floor: breakeven). ``breakeven_at_r``: move
     the stop to fill + ``breakeven_lock_r`` R once that far in favour."""
@@ -94,6 +95,11 @@ def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target
                 trail = max(trail, candidate) if s > 0 else min(trail, candidate)
         if risk_free["ts"] is None and s * (trail - fill) >= 0:
             risk_free["ts"] = b["ts"]
+        # 9 Dec 2026 (experiment): close beyond a moving reference (e.g. the 10-day EMA) on a daily
+        # bar that carries it → exit at that close. Bars without the field never trigger it.
+        ref = b.get(exit_ref_field) if exit_ref_field and b.get("eod", True) else None
+        if ref is not None and not first and s * (b["close"] - ref) < 0:
+            return _rf(_exit(b, b["close"], "ema_exit", fill, risk, s, best_fav, worst_adv, i))
         if b["ts"][:10] >= time_stop_date and b.get("eod", True):
             return _rf(_exit(b, b["close"], "time_stop", fill, risk, s, best_fav, worst_adv, i))
     state = "initial" if trail == stop else "breakeven" if abs(trail - breakeven) < 1e-9 else "trailing"
@@ -128,14 +134,18 @@ def _managed_kwargs(exit_rule: dict | None) -> dict | None:
 def simulate(*, direction: str, entry: float, stop: float, target: float, atr: float | None,
              bars: Sequence[dict], fill_until: str, time_stop_date: str,
              trail_start_r: float = TRAIL_START_R, trail_atr: float = TRAIL_ATR,
-             exit_rule: dict | None = None) -> dict:
+             exit_rule: dict | None = None, entry_type: str = "limit",
+             exit_ref_field: str | None = None) -> dict:
     """``bars``: chronological bars from the start of the entry window onward.
     ``fill_until``: last bar ts (exclusive) in which the limit entry may fill.
     ``time_stop_date``: exit at the close of the last bar of this date.
     Daily bars are end-of-day bars; intraday bars mark their last bar of the day
     with ``eod=True`` (the caller sets it).
     ``exit_rule``: ``global.exit_management`` as a dict (None = fixed exit).
-    ``trail_start_r`` / ``trail_atr``: the trailing *shadow* exit."""
+    ``trail_start_r`` / ``trail_atr``: the trailing *shadow* exit.
+    ``entry_type``: "limit" (fills when price comes back to ``entry``) or "stop" (a buy / sell stop:
+    fills when price trades through ``entry`` in the trade's direction, at the open if it gaps past).
+    ``exit_ref_field``: the real exit also closes on a daily close beyond ``bar[exit_ref_field]``."""
     s = 1 if direction == "long" else -1
     fill = fill_i = None
     for i, b in enumerate(bars):
@@ -143,13 +153,19 @@ def simulate(*, direction: str, entry: float, stop: float, target: float, atr: f
             break
         if s * (b["open"] - stop) <= 0:
             return {"status": "no_fill", "reason": "opened beyond the stop"}
-        if _touch(b, entry, s, "adverse"):
+        if entry_type == "stop":
+            if _touch(b, entry, s, "favour"):
+                fill = max(b["open"], entry) if s > 0 else min(b["open"], entry)
+                fill_i = i
+                break
+        elif _touch(b, entry, s, "adverse"):
             fill = min(b["open"], entry) if s > 0 else max(b["open"], entry)
             fill_i = i
             break
     if fill is None:
         if bars and bars[-1]["ts"] >= fill_until:
-            return {"status": "no_fill", "reason": "limit not reached in the entry window"}
+            return {"status": "no_fill", "reason": "stop entry not triggered in the entry window" if entry_type == "stop"
+                    else "limit not reached in the entry window"}
         return {"status": "pending"}
     base = {"fill_ts": bars[fill_i]["ts"], "fill_price": round(fill, 4), "risk_per_unit": round(s * (fill - stop), 4)}
     if base["risk_per_unit"] <= 0:
@@ -161,7 +177,11 @@ def simulate(*, direction: str, entry: float, stop: float, target: float, atr: f
     managed = _managed_kwargs(exit_rule)
     real = fixed
     if managed is not None:
-        real = _run_exit(bars, fill_i, fill, stop, target, s, time_stop_date, atr, fill_bar_done=True, **managed)
+        real = _run_exit(bars, fill_i, fill, stop, target, s, time_stop_date, atr, fill_bar_done=True,
+                         exit_ref_field=exit_ref_field, **managed)
+    elif exit_ref_field:
+        real = _run_exit(bars, fill_i, fill, stop, target, s, time_stop_date, atr, trailing=False,
+                         fill_bar_done=True, exit_ref_field=exit_ref_field)
     out = {**base, **{k: v for k, v in real.items() if k != "exit_index"}}
     out["trail"] = {k: v for k, v in trail.items() if k in keep}
     if managed is not None:

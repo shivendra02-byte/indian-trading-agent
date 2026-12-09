@@ -60,7 +60,57 @@ def settings() -> dict:
         "min_turnover": g("min_turnover_cr", 50) * 1e7, "event_block_days": int(g("event_block_days", 5)),
         "event_block": bool(x.get("event_block", False)),
         "entry_window": x.get("entry_window", ["09:15", "15:15"]),
+        # Experiments (9 Dec 2026; all off live — see config/experiments/winner_dip_*.yaml):
+        "nifty_filter": x.get("nifty_filter") or None,        # {mode: sma200_rising | regime, ...}
+        "entry": x.get("entry", "limit_close"),              # limit_close | buy_stop (above the signal bar's high)
+        "buy_stop_buffer_atr": g("buy_stop_buffer_atr", 0.0),
+        "exit_ema": int(x["exit_ema"]) if x.get("exit_ema") else None,   # close below EMA(n) = exit (backtest)
+        "max_dip_volume_ratio": float(x["max_dip_volume_ratio"]) if x.get("max_dip_volume_ratio") else None,
+        "dryup_avg_days": int(g("dryup_avg_days", 50)),
     }
+
+
+# --- NIFTY filter (experiment) ------------------------------------------------------------------
+
+_GATE_CACHE: dict = {}
+
+
+def nifty_gate(nifty: Sequence[dict] | None, f: dict | None) -> dict[str, str | None]:
+    """date → None (buys allowed) or the reason they are not, from NIFTY's bars up to that date.
+    ``sma200_rising``: close above the ``sma_days`` (200) SMA and that SMA higher than ``slope_days``
+    (20) bars ago. ``regime``: the engine's daily regime (with its instability check) not in ``block``."""
+    if not f or not nifty:
+        return {}
+    key = (id(nifty), len(nifty), nifty[-1]["ts"], repr(sorted(f.items())))
+    if key in _GATE_CACHE:
+        return _GATE_CACHE[key]
+    out: dict[str, str | None] = {}
+    if f.get("mode") == "sma200_rising":
+        n, k = int(f.get("sma_days", 200)), int(f.get("slope_days", 20))
+        closes = [b["close"] for b in nifty]
+        sm = sma(closes, n)
+        for i, b in enumerate(nifty):
+            if sm[i] is None or i < k or sm[i - k] is None:
+                out[b["ts"][:10]] = "NIFTY: not enough history for the 200-day average"
+            elif closes[i] <= sm[i]:
+                out[b["ts"][:10]] = f"NIFTY below its {n}-day average"
+            elif sm[i] <= sm[i - k]:
+                out[b["ts"][:10]] = f"NIFTY's {n}-day average not rising"
+            else:
+                out[b["ts"][:10]] = None
+    elif f.get("mode") == "regime":
+        from backend.signals.regime import label_series, regime_at
+        block = set(f.get("block") or ["STRONG_DOWN", "MODERATE_DOWN", "UNSTABLE"])
+        labels = label_series(nifty)
+        for i, b in enumerate(nifty):
+            reg = regime_at(labels, i)
+            out[b["ts"][:10]] = f"NIFTY regime {reg}" if reg in block else None
+    else:
+        raise ValueError(f"unknown nifty_filter mode {f.get('mode')!r}")
+    if len(_GATE_CACHE) > 8:
+        _GATE_CACHE.clear()
+    _GATE_CACHE[key] = out
+    return out
 
 
 def series(bars: Sequence[dict], cfg: dict) -> dict:
@@ -83,6 +133,11 @@ def detect_at(bars: Sequence[dict], s: dict, t: int, cfg: dict, nifty: Sequence[
     c = s["close"]
     if not bars[t]["close"] > bars[t - 1]["high"]:
         return {"found": False, "reason": "no close above the previous bar's high"}
+    if cfg.get("nifty_filter"):
+        gate = nifty_gate(nifty, cfg["nifty_filter"])
+        why = gate.get(bars[t]["ts"][:10], "NIFTY bar missing for this day")
+        if why:
+            return {"found": False, "reason": why}
     past = c[t - cfg["mom_days"]]
     mom = c[t - cfg["skip_days"]] / past - 1 if past else 0.0
     if mom < cfg["min_momentum"]:
@@ -112,6 +167,16 @@ def detect_at(bars: Sequence[dict], s: dict, t: int, cfg: dict, nifty: Sequence[
     for i in range(lo_i + 1, t):   # first trigger since the dip low
         if bars[i]["close"] > bars[i - 1]["high"]:
             return {"found": False, "reason": "already triggered after the dip"}
+    dip_volume = None
+    if cfg.get("max_dip_volume_ratio"):
+        top_i = max(range(max(0, lo_i - cfg["high_lookback"]), lo_i + 1), key=lambda i: bars[i]["high"])
+        pull = [b.get("volume") or 0 for b in bars[top_i + 1:t]]
+        base = [b.get("volume") or 0 for b in bars[max(0, top_i - cfg["dryup_avg_days"]):top_i]]
+        if pull and base and sum(base):
+            dip_volume = (sum(pull) / len(pull)) / (sum(base) / len(base))
+            if dip_volume > cfg["max_dip_volume_ratio"]:
+                return {"found": False, "reason": f"pullback volume {dip_volume:.2f}x its {cfg['dryup_avg_days']}-day "
+                                                  f"average (max {cfg['max_dip_volume_ratio']:g}x)"}
     rs = _rs_pct(bars[:t + 1], nifty, cfg["rs_days"])
     if rs is not None and rs < cfg["min_rs_pct"]:
         return {"found": False, "reason": f"strength vs NIFTY {rs:+.1f}% over {cfg['rs_days']} days (min {cfg['min_rs_pct']:+g}%)"}
@@ -122,6 +187,7 @@ def detect_at(bars: Sequence[dict], s: dict, t: int, cfg: dict, nifty: Sequence[
             "rs_vs_nifty_pct": None if rs is None else round(rs, 2), "dip_low": round(dip_low, 2),
             "dip_bar": str(bars[lo_i]["ts"])[:10], "depth_atr": round(depth, 2), "ema": round(e, 2),
             "trigger_volume": round(vols[t] / avg, 2) if avg else None,
+            "dip_volume": None if dip_volume is None else round(dip_volume, 2),
             "close_in_range": round((bars[t]["close"] - bars[t]["low"]) / rng, 2) if rng else 1.0}
 
 
@@ -144,7 +210,9 @@ def _build(bars: Sequence[dict], s: dict, t: int, cfg: dict, regime: str | None,
     p = detect_at(bars, s, t, cfg, nifty)
     if not p["found"]:
         return {**base, "reject_reason": p["reason"], "stages": [stage("setup", "fail", p["reason"])]}
-    a, entry = s["atr"][t], bars[t]["close"]
+    a = s["atr"][t]
+    buy_stop = cfg.get("entry") == "buy_stop"
+    entry = bars[t]["high"] + cfg.get("buy_stop_buffer_atr", 0.0) * a if buy_stop else bars[t]["close"]
     risk = max(entry - (p["dip_low"] - cfg["stop_buffer_atr"] * a), cfg["min_stop_atr"] * a)
     why = None
     if risk > cfg["max_stop_atr"] * a:
@@ -159,9 +227,11 @@ def _build(bars: Sequence[dict], s: dict, t: int, cfg: dict, regime: str | None,
     min_score = get_config().global_.scoring.min_shortlist_score
     return {**base, "valid": True, "trackable": True, "reject_reason": None, "entry": round(entry, 2),
             "stop": round(stop, 2), "target": round(target, 2), "risk_per_unit": round(risk, 2),
-            "rr": cfg["target_r"], "atr": round(a, 4), "signal_close": round(entry, 2), "score": sc["score"],
+            "rr": cfg["target_r"], "atr": round(a, 4), "signal_close": round(bars[t]["close"], 2), "score": sc["score"],
             "factors": sc["factors"], "pattern": p, "vol_ratio": p["trigger_volume"],
             "rule_version": get_config().rule_version,
+            **({"entry_type": "stop"} if buy_stop else {}),
+            **({"exit_ref_field": "exit_ema"} if cfg.get("exit_ema") else {}),
             "stages": [stage("setup", "pass", momentum_pct=p["momentum_pct"], dip_low=p["dip_low"]),
                        stage("construction", "pass", entry=round(entry, 2), stop=round(stop, 2),
                              target=round(target, 2), rr=cfg["target_r"]),
@@ -182,6 +252,9 @@ def find_all(bars: Sequence[dict], cfg: dict | None = None, start: int = 0,
     """Every trackable signal by bar, point in time — for backtests (indicators computed once)."""
     cfg = cfg or settings()
     s = series(bars, cfg)
+    if cfg.get("exit_ema"):   # experiment: each daily bar carries the exit EMA (copied into the forward path)
+        for b, v in zip(bars, ema([b["close"] for b in bars], cfg["exit_ema"])):
+            b["exit_ema"] = v
     out = []
     for t in range(max(start, need_bars(cfg) - 1), len(bars)):
         if not bars[t]["close"] > bars[t - 1]["high"]:
