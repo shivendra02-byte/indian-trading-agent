@@ -120,6 +120,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   winner_dip: "Dip in a winner (daily, cash) — live",
   lowvol_mom: "Low-vol momentum portfolio (monthly, cash) — live",
   cash_swing: "Cash swing (daily) — shadow",
+  sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
   high52: "52-week-high breakout (daily, cash) — retired",
   stock_futures_proxy: "Stock futures 1H: pullback, breakout, range + pullback wide, 10-bar breakout — live",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — live",

@@ -33,6 +33,7 @@ SCANS = {   # scan segment → (label, shadow)
     "fhm_mcx": ("First-half-hour momentum (MCX)", False),
     "winner_dip": ("Dip in a winner (cash)", False),
     "lowvol_mom": ("Low-vol momentum (cash, monthly)", False),
+    "sector_leaders": ("Sector leaders (cash, shadow)", False),
     "high52": ("52-week high (cash, retired)", True),
     "nifty_opt_5m": ("NIFTY option buying (5m, retired)", True),
     "cash_reversal": ("Cash reversal", True),
@@ -42,7 +43,8 @@ SCANS = {   # scan segment → (label, shadow)
 }
 BOOKS = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
          "cash_swing": "Cash swing", "high52": "52-week high",
-         "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum"}
+         "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum",
+         "sector_leaders": "Sector leaders"}
 TOP = 8
 
 

@@ -69,6 +69,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash buying: dips in 12-month winners, NIFTY 500 (live)" },
       { href: "/lowvol-momentum", label: "Low-Vol Momentum", icon: TrendingUp, hint: "Monthly cash portfolio: calm 12-month winners (live, rules only)" },
+      { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Top stocks of trending sector indices, 1–30 day swings (shadow)" },
       { href: "/swing-scan", label: "Swing Scan", icon: TrendingUp, hint: "Daily cash swing setups, F&O + NIFTY 500 (shadow)" },
       { href: "/exit-warnings", label: "Exit Warnings", icon: Waves, hint: "Top signals on longs you hold" },
     ],
