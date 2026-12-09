@@ -1,6 +1,7 @@
 """Fixes asked on 24 Nov 2026 (an NSE holiday, MCX evening only)."""
 
 import unittest
+from unittest import mock
 from datetime import datetime
 
 from tests._support import IsolatedStateTestCase
@@ -287,3 +288,61 @@ class PostmortemSoFarTests(IsolatedStateTestCase, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TodayPnlQuoteFallbackTests(IsolatedStateTestCase, unittest.TestCase):
+    """8 Dec 2026: an open My futures trade sat on yesterday's 15:15 close all morning."""
+
+    def setUp(self):
+        super().setUp()
+        from backend import pnl_today
+        pnl_today._QUOTES.clear()
+        from backend import my_trades
+        from backend.db import get_db
+        rows = [{"contract": "BAJAJ-AUTO26DECFUT", "expiry": "2026-12-29", "lot_size": 75, "instrument_token": 333,
+                 "active": True, "point_value": 75}]
+        base = {"symbol": "BAJAJ-AUTO", "direction": "short", "lots": 1, "entry_price": 9000, "initial_stop": 9068,
+                "entry_time": "2026-12-07T10:05"}
+        self.trade = my_trades.add_trade(base, rows, fetch=False)
+        with get_db() as conn:
+            conn.execute("UPDATE my_trades SET last_close = 8800, last_bar_ts = '2026-12-07T15:15:00', open_r = 2.94, "
+                         "open_pnl = 15000 WHERE id = ?", (self.trade["id"],))
+
+    def _summary(self, logged_in=True, client=None, market_open=True):
+        from backend import pnl_today
+        with mock.patch("backend.brokers.kite.get_kite_status", return_value={"connected_today": logged_in}), \
+                mock.patch("backend.brokers.kite.get_authenticated_client", return_value=client), \
+                mock.patch("backend.marketdata.live._open_exchanges", return_value={"NSE"} if market_open else set()), \
+                mock.patch("tradingagents.utils.market_calendar.is_exchange_open", return_value=market_open), \
+                mock.patch.object(pnl_today, "date") as fake_date:
+            fake_date.today.return_value = datetime(2026, 12, 8).date()
+            fake_date.side_effect = lambda *a, **k: datetime(*a, **k).date()
+            return pnl_today.today_summary(datetime(2026, 12, 8).date())
+
+    def test_kite_quote_prices_the_open_trade_when_the_feed_is_down(self):
+        client = mock.Mock()
+        client.ltp.return_value = {"333": {"instrument_token": 333, "last_price": 8900.0}}
+        out = self._summary(client=client)
+        row = out["mine"]["rows"][0]
+        self.assertTrue(row["live"])
+        self.assertEqual(row["price"], 8900.0)
+        self.assertEqual(row["pnl"], 7500.0)                              # short 1 lot × 75 × 100 points
+        self.assertFalse(row["stale"])
+        self.assertIsNone(out["notice"])
+        self._summary(client=client)                                      # reused within the cache time
+        self.assertEqual(client.ltp.call_count, 1)
+
+    def test_not_logged_in_says_why_and_marks_the_old_price(self):
+        client = mock.Mock()
+        out = self._summary(logged_in=False, client=client)
+        row = out["mine"]["rows"][0]
+        client.ltp.assert_not_called()
+        self.assertTrue(row["stale"])
+        self.assertEqual(row["at"], "2026-12-07T15:15:00")
+        self.assertIn("Kite is not logged in today", out["notice"])
+
+    def test_closed_market_makes_no_quote_call(self):
+        client = mock.Mock()
+        out = self._summary(client=client, market_open=False)
+        client.ltp.assert_not_called()
+        self.assertIsNone(out["notice"])
