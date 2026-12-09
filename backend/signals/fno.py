@@ -271,6 +271,10 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                                        "tracking": tracked})
             market_note = f"{names} inside the holding window"
         regime_nse = current_regime(nifty_daily)
+    from backend.signals import volatility   # 9 Dec 2026: own + market volatility state (off live)
+    vol_nifty = (volatility.current(get_candles(nifty["instrument_token"], "day", limit=450))
+                 if exchange == NSE and nifty and any(volatility.applies(s_) for s_ in ("stock_futures", "index_futures"))
+                 else None)
 
     instruments = [i for i in _instruments(group, now.date()) if _inst(i["segment"]).enabled]
     if not instruments:
@@ -409,9 +413,21 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                                  regime=regime["regime"] if regime else None)
         if seg == "mcx":   # 4H regime: the daily chart as background (block strongly against / half risk)
             mcx_engine.apply_daily_context(candidates, mcx_st, regime, daily)
-        note = "; ".join(n for n in ((market_note if exchange == NSE else None), results_note) if n)
-        if note:
+        vol_on = volatility.applies(seg)
+        if vol_on:
+            if exchange == NSE:   # the stock / index's own daily state; NIFTY's as the market
+                own = volatility.current(get_candles(inst["spot"]["instrument_token"], "day", limit=450))
+                market = vol_nifty
+            else:                 # MCX: the commodity's own 4H state; its daily state as the market
+                own = volatility.current(mcx_engine.completed(hourly_long, 4))
+                market = volatility.current(get_candles(contract["instrument_token"], "day", limit=450))
             for c in candidates:
+                if c.get("trackable"):
+                    volatility.tag(c, own, market)
+        for c in candidates:
+            note = "; ".join(n for n in ((market_note if exchange == NSE else None), results_note,
+                                        volatility.note(c) if vol_on else None) if n)
+            if note:
                 c["event_note"] = note
         trackable = []
         for c in candidates:
@@ -419,8 +435,10 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             if not c.get("trackable"):
                 continue
             lot_risk = c["risk_per_unit"] * inst["value_per_point"]
-            # daily trend against a 4H-regime trade: sized as if the lot risked 1/mult as much
-            lots, size_note = lots_within_risk(seg, lot_risk / float(c.get("context_risk_mult") or 1.0), sym)
+            # daily trend against a 4H-regime trade, and (9 Dec 2026) the volatility state: sized as if
+            # the lot risked 1/mult as much
+            c["size_mult"] = volatility.combined_size_mult(c)
+            lots, size_note = lots_within_risk(seg, lot_risk / (c["size_mult"] or 1.0), sym)
             if lots < 1 and size_note:      # per-symbol ₹ cap (SILVERM ₹15,000, agreed 26 Nov 2026)
                 # never shortlisted or alerted, but journaled (1 lot) so the post-mortem shows what was skipped
                 c.pop("near_miss", None)   # a near miss that can't be sized is a plain soft reject
@@ -558,6 +576,7 @@ def _journal_row(r: dict, day: date, bar_start: datetime, fill_until: datetime, 
                                          "spread_pct", "stop_atr", "stop_type", "pullback_touch", "lot_risk_pct", "size_note", "event_note", "next_level", "vol_ratio", "htf_trend",
                                          "rs_vs_nifty_pct", "risk_mult", "confirmations", "context", "pattern", "daily_stage",
                                          "daily_context", "context_risk_mult", "regime_timeframe",
+                                         "vol", "vol_size_mult", "size_mult",
                                          "near_miss", "penalties", "score_before_penalties")},
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }

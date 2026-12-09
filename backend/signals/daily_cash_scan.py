@@ -79,6 +79,9 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
     if results_check:
         events.refresh_results([u["symbol"] for u in universe], fetch=results_fetch, today=today)
 
+    from backend.signals import volatility
+    vol_on = volatility.applies(segment)     # 9 Dec 2026: the stock's own and NIFTY's volatility state (off live)
+    vol_market = volatility.current(get_candles(nifty["instrument_token"], "day", limit=450)) if vol_on else None
     rows = []
     for stock in universe:
         symbol = stock["symbol"]
@@ -109,10 +112,14 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
                 continue
         c = (candidate_fn(bars, cfg, regime, nifty_bars, context=context_fn(symbol)) if context_fn
              else candidate_fn(bars, cfg, regime, nifty_bars))
+        if vol_on and c.get("trackable"):
+            volatility.tag(c, volatility.current(bars), vol_market)
+            c["size_mult"] = volatility.combined_size_mult(c)
         c["stages"] = [stage("eligibility", "pass", turnover_cr=round(turnover / 1e7, 1),
                              universe="F&O" if stock.get("fno", True) else "NIFTY 500"), *c.get("stages", [])]
+        note = "; ".join(n for n in (event_note, volatility.note(c) if vol_on else None) if n)
         rows.append({**c, "symbol": symbol, "token": stock["spot_token"], "turnover_cr": round(turnover / 1e7, 1),
-                     **({"event_note": event_note} if event_note else {})})
+                     **({"event_note": note} if note else {})})
 
     ranked = sorted((r for r in rows if r.get("valid") and r["score"] >= min_score()),
                     key=lambda r: r["score"], reverse=True)
@@ -165,6 +172,7 @@ def journal_row(r: dict, segment: str, setup: str, signal_date: date, first: dat
                   **({"sector": {k: (r.get("pattern") or {}).get(k) for k in
                                  ("sector_index", "sector_regime", "sector_rank", "rs_sector_pct")}}
                      if (r.get("pattern") or {}).get("sector_index") else {}),
-                  **({"event_note": r["event_note"]} if r.get("event_note") else {})},
+                  **({"event_note": r["event_note"]} if r.get("event_note") else {}),
+                  **({k: r[k] for k in ("vol", "vol_size_mult", "size_mult") if r.get(k) is not None})},
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }

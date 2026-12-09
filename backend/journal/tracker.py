@@ -108,11 +108,13 @@ def _minutes(hhmm: str) -> int:
 def _size(rec: dict, fill: float, risk: float) -> tuple[int, float]:
     """(quantity, value per point). Cash: shares. Futures/MCX: lots × multiplier."""
     extra = rec.get("extra") or {}
+    # the scan's size multiplier (MCX daily context, volatility state; 9 Dec 2026), so ₹ match the alert
+    mult = float(extra.get("size_mult") or extra.get("context_risk_mult") or 1.0) or 1.0
     if rec["segment"] in CASH_SEGMENTS:
-        return max(0, math.floor(min(_risk_per_trade() / risk, _cash_max_value(rec["segment"]) / fill))), 1.0
+        return max(0, math.floor(min(_risk_per_trade() * mult / risk, _cash_max_value(rec["segment"]) / fill))), 1.0
     per_lot = float(extra.get("value_per_point") or 1)
     from backend.decision.config import lots_within_risk
-    lots, _ = lots_within_risk(rec["segment"], risk * per_lot)   # MCX: 1 lot up to one_lot_max_risk_pct
+    lots, _ = lots_within_risk(rec["segment"], risk * per_lot / mult)   # MCX: 1 lot up to one_lot_max_risk_pct
     return max(0, lots), per_lot
 
 
