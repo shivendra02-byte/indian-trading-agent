@@ -114,13 +114,14 @@ global:
       enabled: true
       max_per_day: 10              # its own budget, outside max_ai_evaluations_day
       include_shadow_strategies: false
-    rules_only_setups: {fhm: 3}    # 9 Dec 2026: first-half-hour momentum approved by its rules (no AI), at most 3 a day, best score first
+    rules_only_setups: {}          # 9 Dec 2026: was {fhm: 3}; first-half-hour momentum moved to shadow the same day
     prompt_daily_bars: 60          # 9 Dec 2026: price history the AI sees (was 20 daily / 12 intraday)
     prompt_intraday_bars: 30
     shadow_ideas:                  # 7 Dec 2026: shadow-strategy trades sent as labelled ideas (rules only, unproven; no limits, no stop-move messages)
       enabled: true
       max_per_day: 4
       max_per_scan: 1
+      exclude: [fhm]               # 9 Dec 2026: first-half-hour momentum is shadow but not sent as an idea
   volatility:                      # 9 Dec 2026: volatility state per instrument + its market, separate from the direction regime (backend/signals/volatility.py). OFF live — rule sets vol_states*
     enabled: false
     books: [cash_swing, winner_dip, sector_leaders, high52, stock_futures, index_futures, mcx, option_spreads]
@@ -144,6 +145,7 @@ global:
     shock_gap_pct: 2.0
     size: {both_high: 0.5, one_high: 0.75, extreme: 0.25}   # risk multiplier (instrument / market); extreme 0 = no new trade
   shadow_strategies:               # agreed 23 Nov 2026: scanned + journal-tracked, no AI review, no Telegram
+    - fhm                          # 9 Dec 2026: first-half-hour momentum back to shadow (time-stop exits ~-0.1R, edge unproven)
     - cup_handle
     - wolfe
     - orb

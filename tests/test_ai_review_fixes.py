@@ -13,9 +13,36 @@ from tests._support import IsolatedStateTestCase
 NOW = datetime(2026, 12, 9, 15, 6)
 
 
+def fhm_rules_only_config(tmpdir: str) -> str:
+    """The rules-only mechanism as built on 9 Dec 2026 (fhm moved to shadow the same day)."""
+    import os
+    live = open("config/decision_engine.yaml").read()
+    live = live.replace("    rules_only_setups: {}", "    rules_only_setups: {fhm: 3}")
+    live = live.replace("    - fhm                          #", "    #- fhm                          #")
+    path = os.path.join(tmpdir, "fhm_rules_only.yaml")
+    open(path, "w").write(live)
+    return path
+
+
+class FhmShadowTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_fhm_is_shadow_live_not_rules_only_and_not_sent_as_an_idea(self):
+        from backend.decision.config import get_config
+        from backend.journal.panel import is_rules_only
+        g = get_config().global_
+        self.assertTrue(g.is_shadow("mcx", "fhm"))
+        self.assertFalse(is_rules_only("mcx", "fhm"))
+        self.assertIn("fhm", g.ai_panel.shadow_ideas.exclude)
+
+
 class FhmRulesOnlyTests(IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
+        import tempfile
+        from backend.decision.config import use_config
+        tmp = tempfile.mkdtemp()
+        ctx = use_config(fhm_rules_only_config(tmp))
+        ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None, None, None)
         self.sent = []
         p = mock.patch("backend.notifications.telegram.send_html_message",
                        side_effect=lambda text, reply_markup=None: self.sent.append(text) or {"ok": True})
