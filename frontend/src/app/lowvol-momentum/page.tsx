@@ -10,6 +10,7 @@ export default function LowvolMomentumPage() {
       subtitle="Live from 8 Dec 2026 · F&O + NIFTY 500 stocks · on the last trading day of each month: the top 20% by 12-1 momentum (momentum > 0), then the 10 with the lowest 1-year volatility · buy next session (limit 1% above the close), about ₹1L each · disaster stop 3 ATR (≤ 15%) · held to the day after the next month-end, kept while still picked · rules only: no AI review, Telegram alert, outside the daily/weekly trade limits · Run now on another day shows the current ranking only (no trades)"
       load={getLowvolMomScan}
       run={runLowvolMomScan}
+      shortlistLabel="Monthly pick (rules only, no AI review)"
       emptyText="No ranking yet. The portfolio is rebalanced after the close on the last trading day of each month; Run now shows today's ranking."
     />
   );

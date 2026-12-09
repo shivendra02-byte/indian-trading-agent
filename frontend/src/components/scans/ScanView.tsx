@@ -84,6 +84,8 @@ type ScanRun = {
     stocks?: number;
     valid_setups?: number;
     above_60?: number;
+    preview?: boolean;
+    note?: string;
   };
   candidates: Candidate[];
 };
@@ -205,7 +207,7 @@ export function groupReasons(all: string[]): Record<string, number> {
   return out;
 }
 
-function SetupCard({ c }: { c: Candidate }) {
+function SetupCard({ c, label = "Shortlisted for AI" }: { c: Candidate; label?: string }) {
   return (
     <Card className={c.shortlisted ? "border-green-600" : undefined}>
       <CardHeader className="pb-2">
@@ -214,7 +216,7 @@ function SetupCard({ c }: { c: Candidate }) {
           <Badge variant="outline">
             {c.setup === "breakout" && c.direction === "short" ? "Volume breakdown" : (SETUP_LABEL[c.setup ?? ""] ?? c.setup)}
           </Badge>
-          {c.shortlisted ? <Badge className="bg-green-600 text-white">Shortlisted for AI</Badge> : null}
+          {c.shortlisted ? <Badge className="bg-green-600 text-white">{label}</Badge> : null}
           <span className="ml-auto text-lg font-bold">{c.score?.toFixed(0)}</span>
         </CardTitle>
       </CardHeader>
@@ -268,12 +270,16 @@ type Props = {
   load: () => Promise<unknown>;
   run: () => Promise<unknown>;
   emptyText: string;
+  // the badge for a shortlisted row; a rules-only book (low-vol momentum) is never sent to the AI
+  shortlistLabel?: string;
 };
 
-export function ScanView({ title, subtitle, load: loadScan, run: runScan, emptyText }: Props) {
+export function ScanView({ title, subtitle, load: loadScan, run: runScan, emptyText, shortlistLabel }: Props) {
   const [run, setRun] = useState<ScanRun | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  // a ranking preview (low-vol momentum off its month-end) is never journaled, reviewed or alerted
+  const pickLabel = run?.detail.preview ? "Preview pick (no trade)" : shortlistLabel;
 
   const fetchData = useCallback(() => {
     loadScan()
@@ -340,6 +346,7 @@ export function ScanView({ title, subtitle, load: loadScan, run: runScan, emptyT
               <div><p className="text-xs text-muted-foreground">Market regime (NIFTY)</p><p className="font-medium">{run.detail.regime?.regime ?? "—"}</p></div>
               <div><p className="text-xs text-muted-foreground">Entry day · time stop</p><p className="font-medium">{run.detail.entry_window ?? "—"} · {run.detail.time_stop ?? "—"}</p></div>
               {run.detail.reason && <p className="text-amber-600 sm:col-span-4">{run.detail.reason}</p>}
+              {run.detail.preview && run.detail.note && <p className="text-amber-600 sm:col-span-4">{run.detail.note}</p>}
               {(run.detail.stocks ?? run.detail.instruments) !== undefined && (
                 <p className="text-muted-foreground sm:col-span-4">
                   {run.detail.stocks ?? run.detail.instruments} checked · {run.detail.valid_setups} valid setups · {run.detail.above_60} scored 60+
@@ -353,7 +360,7 @@ export function ScanView({ title, subtitle, load: loadScan, run: runScan, emptyT
             {valid.length === 0 ? (
               <p className="text-sm text-muted-foreground">None today. No trade is a valid outcome.</p>
             ) : (
-              valid.map((c) => <SetupCard key={c.id} c={c} />)
+              valid.map((c) => <SetupCard key={c.id} c={c} label={pickLabel} />)
             )}
           </div>
 
