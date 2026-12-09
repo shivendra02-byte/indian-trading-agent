@@ -279,11 +279,15 @@ export function ScanView({ title, subtitle, load: loadScan, run: runScan, emptyT
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   // a ranking preview (low-vol momentum off its month-end) is never journaled, reviewed or alerted
-  const pickLabel = run?.detail.preview ? "Preview pick (no trade)" : shortlistLabel;
+  const pickLabel = run?.detail?.preview ? "Preview pick (no trade)" : shortlistLabel;
 
   const fetchData = useCallback(() => {
     loadScan()
-      .then((data) => setRun(data as ScanRun))
+      .then((data) => {
+        // Before a book's first scan the API answers {status: "none", candidates: []}, with no detail.
+        const r = data as Partial<ScanRun> & { status: string };
+        setRun({ ...r, detail: r.detail ?? {}, candidates: r.candidates ?? [] } as ScanRun);
+      })
       .catch((e) => toast.error(errorMessage(e, "Could not load the scan")))
       .finally(() => setLoading(false));
   }, [loadScan]);
