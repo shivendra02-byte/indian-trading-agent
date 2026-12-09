@@ -219,3 +219,50 @@ class WiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IndexDataTests(IsolatedStateTestCase, unittest.TestCase):
+    """9 Dec 2026: after the first deploy every index but NIFTY BANK was "not in the Kite instrument
+    list" (master downloaded before the change) and had no daily bars. sector_index_data() fixes both."""
+
+    def setUp(self):
+        super().setUp()
+        from backend.marketdata import ensure_marketdata_tables
+        ensure_marketdata_tables()
+
+    def test_missing_index_refreshes_master_then_downloads_history(self):
+        from datetime import datetime, timedelta
+        from backend.marketdata import jobs, sectors
+        from backend.marketdata.candles import count_stored
+        from tests.test_marketdata import FakeKite, NSE_DUMP
+
+        it = {"instrument_token": 9901, "exchange": "NSE", "segment": "INDICES", "tradingsymbol": "NIFTY IT",
+              "name": "NIFTY IT", "instrument_type": "EQ", "expiry": "", "strike": 0, "lot_size": 0, "tick_size": 0}
+
+        class Kite(FakeKite):
+            def instruments(self, exchange=None):
+                return NSE_DUMP + [it] if exchange == "NSE" else super().instruments(exchange)
+
+            def historical_data(self, token, start, stop, interval, continuous=False, oi=False):
+                self.calls.append((token, interval))
+                d, out = start.date(), []
+                while d <= stop.date():
+                    if d.weekday() < 5:
+                        out.append({"date": datetime(d.year, d.month, d.day), "open": 1, "high": 2, "low": 1,
+                                    "close": 1.5, "volume": 0})
+                    d += timedelta(days=1)
+                return out
+
+        jobs._SECTOR_TRIED.clear()
+        self.assertIn("NIFTY IT", sectors.resolve()["missing"])
+        kite = Kite()
+        now = datetime(2026, 12, 9, 10, 30)
+        out = jobs.sector_index_data(kite, now=now)
+        self.assertIsNotNone(out["instruments"])          # master downloaded again
+        self.assertNotIn("NIFTY IT", out["missing"])
+        self.assertGreaterEqual(count_stored(9901, "day"), jobs._min_daily_bars())
+        self.assertNotIn("NIFTY IT", out["short"])
+        calls = len(kite.calls)
+        again = jobs.sector_index_data(kite, now=now)      # nothing left to do, nothing tried again
+        self.assertIsNone(again["instruments"])
+        self.assertEqual(len(kite.calls), calls)

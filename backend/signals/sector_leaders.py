@@ -303,8 +303,14 @@ def run_scan(now: datetime | None = None, force: bool = False,
     cfg = settings()
     if not cfg["enabled"]:
         return {"status": "skipped", "reason": "sector leaders disabled in config"}
+    try:   # index names / daily history still missing (first run after a deploy): fetch them now
+        from backend.marketdata.jobs import sector_index_data_job
+        data = sector_index_data_job()
+    except Exception as exc:  # noqa: BLE001 — the scan still runs on what is stored
+        data = {"status": "error", "reason": type(exc).__name__}
     ctx, summary = live_context(cash_universe(), cfg)
     missing = sectors.resolve()["missing"]
     return run_daily_scan(SEGMENT, SETUP, cfg, candidate, "Sector leaders scan", now=now, force=force,
                           results_fetch=results_fetch, context_fn=lambda sym: ctx.get(sym),
-                          extra_detail={"sectors": summary, **({"missing_indices": missing} if missing else {})})
+                          extra_detail={"sectors": summary, "index_data": {k: data.get(k) for k in ("status", "reason", "missing", "short")},
+                                        **({"missing_indices": missing} if missing else {})})

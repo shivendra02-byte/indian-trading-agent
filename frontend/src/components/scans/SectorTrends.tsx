@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getSectorLeadersScan, getSectorsStatus, refreshSizeLists } from "@/lib/api";
+import { fetchSectorIndexData, getSectorLeadersScan, getSectorsStatus, refreshSizeLists } from "@/lib/api";
 import { errorMessage } from "@/lib/utils";
 
 type SectorRow = {
@@ -64,6 +64,22 @@ export function SectorTrends() {
     }
   };
 
+  const fetchIndexData = async () => {
+    setBusy(true);
+    try {
+      const r = (await fetchSectorIndexData()) as { status: string; reason?: string; missing?: string[]; short?: string[] };
+      if (r.status !== "ok") toast.warning(`Index data ${r.status}${r.reason ? `: ${r.reason}` : ""}`);
+      else if (r.missing?.length) toast.warning(`Still not in the Kite list: ${r.missing.join(", ")}`);
+      else if (r.short?.length) toast.warning(`Not enough daily history yet: ${r.short.join(", ")}`);
+      else toast.success("Sector index data ready. Run the scan to see the sector trends.");
+      fetchData();
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not fetch the index data"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sectorsOnly = rows.filter((r) => !r.size_gate);
   const gates = rows.filter((r) => r.size_gate);
 
@@ -71,9 +87,14 @@ export function SectorTrends() {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2">
         <CardTitle className="text-base">Sector trends{day ? ` · ${day}` : ""}</CardTitle>
-        <Button size="sm" variant="outline" onClick={refreshLists} disabled={busy}>
-          Refresh Midcap/Smallcap lists
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={fetchIndexData} disabled={busy}>
+            Fetch sector index data
+          </Button>
+          <Button size="sm" variant="outline" onClick={refreshLists} disabled={busy}>
+            Refresh Midcap/Smallcap lists
+          </Button>
+        </div>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {rows.length === 0 && <p className="text-muted-foreground">No sector data yet. It fills in with the first scan after the close.</p>}
@@ -110,7 +131,8 @@ export function SectorTrends() {
         </div>
         {status && status.missing.length > 0 && (
           <p className="text-xs text-amber-600">
-            Not in the Kite instrument list (fix the name in the YAML): {status.missing.join(", ")}
+            Not in the stored Kite instrument list: {status.missing.join(", ")}. Tap &quot;Fetch sector index data&quot;
+            (needs today&apos;s Kite login); a name still missing after that needs fixing in the YAML.
           </p>
         )}
         {status && (

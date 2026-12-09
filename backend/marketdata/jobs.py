@@ -241,6 +241,48 @@ def repair_continuous_job(client=None, exchanges: tuple[str, ...] | None = None,
     return _run("repair_daily", lambda c: {"series": repair_continuous(c, exchanges, force=force)}, client)
 
 
+_SECTOR_TRIED: dict[str, date] = {}   # what sector_index_data() last tried, per day
+
+
+def sector_index_data(c, now: datetime | None = None, force: bool = False) -> dict:
+    """Sector leaders (9 Dec 2026): make sure every sector / size-gate index of the YAML is in the
+    instrument master and has enough daily bars for the regime. The first deploy showed every index
+    but NIFTY BANK as "not in the Kite instrument list" because the master was downloaded before the
+    change that keeps all NSE indices; their daily bars would only arrive with the evening sync.
+    Re-downloads the master when names are missing (once a day unless ``force``), then the daily
+    history of each index with too few bars (once per index per day unless ``force``)."""
+    from backend.marketdata import sectors
+    from backend.marketdata.candles import count_stored
+    today, need = (now or _now()).date(), _min_daily_bars()
+    out: dict = {"instruments": None, "indices": []}
+    missing = sectors.resolve()["missing"]
+    if missing and (force or _SECTOR_TRIED.get("master") != today):
+        _SECTOR_TRIED["master"] = today
+        out["instruments"] = refresh_instruments(c)
+        missing = sectors.resolve()["missing"]
+    out["missing"] = missing
+    for name, token in sectors.index_tokens():
+        before = count_stored(token, "day")
+        row = {"index": name, "before": before, "after": before}
+        key = f"day:{token}"
+        if before < need and (force or _SECTOR_TRIED.get(key) != today):
+            _SECTOR_TRIED[key] = today
+            try:
+                sync_candles(c, token, "day", NSE, 400, now=now, full=True)
+            except Exception as exc:  # one index never stops the rest
+                if _is_auth_error(exc):
+                    raise
+                row["error"] = type(exc).__name__
+            row["after"] = count_stored(token, "day")
+        out["indices"].append(row)
+    out["short"] = [r["index"] for r in out["indices"] if r["after"] < need]
+    return out
+
+
+def sector_index_data_job(client=None, force: bool = False) -> dict:
+    return _run("sector_index_data", lambda c: sector_index_data(c, force=force), client)
+
+
 def candle_sync(client=None, intervals: tuple[str, ...] | None = None,
                 exchanges: tuple[str, ...] | None = None, now: datetime | None = None) -> dict:
     """Bring stored candles up to date for the whole sync plan."""
