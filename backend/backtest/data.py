@@ -91,6 +91,14 @@ def backfill_for_backtests(client, daily_years: float = HISTORY_DAILY_YEARS,
         daily_only = {t for _, t in extra}
     except Exception:
         pass
+    try:   # sector / size-gate indices for the sector-leaders backtest (9 Dec 2026): daily only
+        from backend.marketdata.sectors import index_tokens
+        have = {t for _, t in tokens}
+        idx = [(n, t) for n, t in index_tokens() if t not in have]
+        tokens += idx
+        daily_only |= {t for _, t in idx}
+    except Exception:
+        pass
     ten_min = set()
     try:
         from backend.signals.orb import liquid_universe, settings as orb_settings

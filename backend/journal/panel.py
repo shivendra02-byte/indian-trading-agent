@@ -42,7 +42,7 @@ log = logging.getLogger(__name__)
 
 APPROVED = "approved"
 REJECTED = "rejected_panel"
-CASH_SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom")
+CASH_SEGMENTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders")
 def _setup_label(rec: dict) -> str:
     """Alert wording; a breakout short reads "breakdown" (25 Nov 2026)."""
     if rec.get("setup") == "breakout" and rec.get("direction") == "short":
@@ -65,11 +65,12 @@ SETUP_LABEL = {"mcx_trend": "trend pullback (4H trend, 2H pullback, 1H trigger)"
                "fhm": "first-half-hour momentum (first 30 minutes' move held into the close)",
                "high52": "52-week-high breakout (first close above the 52-week high on volume)",
                "winner_dip": "dip in a winner (12-month winner, dip to the 20-day average, buy the turn)",
-               "lowvol_mom": "low-volatility momentum (monthly portfolio: strongest 12-month stocks with the calmest prices)"}   # alert wording (25 Nov 2026)
+               "lowvol_mom": "low-volatility momentum (monthly portfolio: strongest 12-month stocks with the calmest prices)",
+               "sector_leaders": "sector leader (top-ranked stock of a trending sector index, pullback to the 20-day average, buy the turn)"}   # alert wording (25 Nov 2026)
 SEGMENT_LABEL = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
                  "cash_swing": "Cash swing", "cup_handle": "Cup & handle", "wolfe": "Wolfe Wave",
                  "cash_reversal": "Cash reversal", "vcp": "VCP", "high52": "52-week high",
-                 "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum"}
+                 "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum", "sector_leaders": "Sector leaders"}
 
 
 # --- limits ------------------------------------------------------------------------------

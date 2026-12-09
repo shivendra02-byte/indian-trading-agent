@@ -142,6 +142,48 @@ def winner_dip_run():
     return run_scan(force=True)
 
 
+@router.get("/api/scans/sector-leaders")
+def sector_leaders_latest():
+    """Latest sector-leaders cash scan (daily, shadow, 9 Dec 2026); detail.sectors = each index's regime and leaders."""
+    from backend.signals.cash_swing import latest_run
+    from backend.signals.sector_leaders import SEGMENT
+    return latest_run(segment=SEGMENT) or {"status": "none", "candidates": []}
+
+
+@router.post("/api/scans/sector-leaders/run")
+def sector_leaders_run():
+    """Run the sector-leaders scan now on the latest completed daily bars."""
+    from backend.signals.sector_leaders import run_scan
+    return run_scan(force=True)
+
+
+@router.get("/api/sectors/status")
+def sectors_status():
+    """Which industry maps to which index, the names not found in the instrument master, and the
+    size-gate member lists."""
+    from backend.marketdata import sectors
+    r = sectors.resolve()
+    gates = [g["index"] for g in sectors._cfg()["size_gates"]]
+    return {**r, "size_lists": [sectors.list_status(g) for g in gates],
+            "available_indices": sectors.available_index_names() if r["missing"] else []}
+
+
+@router.post("/api/sectors/size-lists/refresh")
+def sectors_size_lists_refresh():
+    from backend.marketdata.sectors import refresh_size_lists
+    return refresh_size_lists(force=True)
+
+
+@router.post("/api/sectors/size-lists/upload")
+async def sectors_size_list_upload(request: Request, index: str):
+    """Upload a member list CSV (e.g. ind_niftymidcap100list.csv) when the server can't download it."""
+    from backend.marketdata.sectors import import_size_list
+    try:
+        return import_size_list(index, await _body_text(request))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/api/scans/lowvol-mom")
 def lowvol_mom_latest():
     """Latest low-vol momentum ranking (monthly portfolio, live, 8 Dec 2026)."""

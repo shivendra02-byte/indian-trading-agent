@@ -71,6 +71,10 @@ def select_rows(nfo: Iterable[dict], nse: Iterable[dict], mcx: Iterable[dict],
     for r in nse:
         if r.get("segment") == "NSE" and r.get("instrument_type") == "EQ" and r.get("tradingsymbol") in equity_names:
             selected.append(r)
+        elif r.get("segment") == "INDICES" and r.get("exchange", "NSE") == "NSE":
+            # every NSE index (9 Dec 2026): sector / size indices for the sector-leaders book are
+            # picked by name from the YAML; ~150 rows, never scanned unless a book asks for them
+            selected.append(r)
         elif r.get("segment") == "INDICES" and r.get("tradingsymbol") in spot_indices:
             selected.append(r)
     mcx_names = set(MCX_UNDERLYINGS) | set(MCX_MY_TRADES_ONLY)   # copper/zinc: My futures trades only

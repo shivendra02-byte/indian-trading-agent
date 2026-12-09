@@ -17,12 +17,17 @@ from backend.signals.selection import choose_shortlist, open_positions
 from backend.signals.setups import stage
 
 # one stock is never held in two cash books at once
-CASH_BOOKS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom")
+CASH_BOOKS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom",
+              "sector_leaders")
 
 
 def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, title: str,
                    now: datetime | None = None, force: bool = False,
-                   results_fetch: Callable[[str], date | None] | None = None) -> dict:
+                   results_fetch: Callable[[str], date | None] | None = None,
+                   context_fn: Callable[[str], dict | None] | None = None,
+                   extra_detail: dict | None = None) -> dict:
+    """``context_fn(symbol)``: per-stock context passed to ``candidate_fn`` as ``context=`` (sector
+    leaders: sector regime and rank, 9 Dec 2026). ``extra_detail``: stored with the scan run."""
     from backend.journal.store import add_records as journal_add
     from backend.marketdata.candles import get_candles
     from backend.marketdata.instruments import spot_instrument
@@ -102,7 +107,8 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
             if not ok:
                 reject(why)
                 continue
-        c = candidate_fn(bars, cfg, regime, nifty_bars)
+        c = (candidate_fn(bars, cfg, regime, nifty_bars, context=context_fn(symbol)) if context_fn
+             else candidate_fn(bars, cfg, regime, nifty_bars))
         c["stages"] = [stage("eligibility", "pass", turnover_cr=round(turnover / 1e7, 1),
                              universe="F&O" if stock.get("fno", True) else "NIFTY 500"), *c.get("stages", [])]
         rows.append({**c, "symbol": symbol, "token": stock["spot_token"], "turnover_cr": round(turnover / 1e7, 1),
@@ -136,6 +142,7 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
         "top_reject_reasons": dict(sorted(rejected.items(), key=lambda kv: -kv[1])[:5]),
         "shadow": get_config().global_.is_shadow(segment, setup),
         "rule_version": get_config().rule_version,
+        **(extra_detail or {}),
     })
 
 
@@ -155,6 +162,9 @@ def journal_row(r: dict, segment: str, setup: str, signal_date: date, first: dat
         "time_stop_date": last.isoformat(),
         "extra": {"pattern": r.get("pattern"), "turnover_cr": r.get("turnover_cr"), "token": r.get("token"),
                   "daily_stage": r.get("daily_stage"), "next_level": r.get("next_level"),
+                  **({"sector": {k: (r.get("pattern") or {}).get(k) for k in
+                                 ("sector_index", "sector_regime", "sector_rank", "rs_sector_pct")}}
+                     if (r.get("pattern") or {}).get("sector_index") else {}),
                   **({"event_note": r["event_note"]} if r.get("event_note") else {})},
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }
