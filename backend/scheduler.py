@@ -20,6 +20,7 @@ Jobs:
   NSE bar ending 15:05 and the MCX hourly bar ending at the start of the session's last bar.
 * ``scan:high52`` — 52-week-high cash breakouts (retired 8 Dec 2026; skipped while switched off).
 * ``scan:winner_dip`` — dip-in-a-winner cash buys, right after the cash swing scan.
+* ``scan:sector_leaders`` — strongest stocks of trending sector indices (shadow), with the cash scans.
 * ``scan:lowvol_mom`` — the low-vol momentum portfolio, on the last trading day of each month.
 * ``scan:nse_1h`` / ``scan:mcx_1h`` — after each completed 1h bar has been
   synced (futures and MCX hourly scans; open journal records are tracked too).
@@ -401,6 +402,8 @@ class MarketDataScheduler:
                                                  # low-vol momentum portfolio (month-end only, rules only)
                                                  ("scan:winner_dip", "backend.signals.winner_dip", "run_scan", "settings"),
                                                  ("scan:lowvol_mom", "backend.signals.lowvol_mom", "run_scan", "settings"),
+                                                 # 9 Dec 2026: sector leaders (shadow, daily)
+                                                 ("scan:sector_leaders", "backend.signals.sector_leaders", "run_scan", "settings"),
                                                  ("exit_warnings", "backend.signals.exit_warnings", "run", None)):
                         try:
                             import importlib

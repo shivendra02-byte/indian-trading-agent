@@ -25,6 +25,8 @@ close for cash swing, the evening option files for spreads).
 
 from __future__ import annotations
 
+import threading
+import time
 from datetime import date, datetime
 
 from backend.db import get_db
@@ -32,7 +34,7 @@ from backend.db import get_db
 SEGMENT_LABELS = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
                   "cash_swing": "Cash swing", "cup_handle": "Cup & handle", "wolfe": "Wolfe wave",
                   "cash_reversal": "Cash reversal", "vcp": "VCP", "high52": "52-week high",
-                  "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum",
+                  "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum", "sector_leaders": "Sector leaders",
                   "nifty_options": "NIFTY options", "option_spreads": "Option spreads"}
 
 
@@ -40,11 +42,93 @@ def _table_exists(conn, name: str) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone() is not None
 
 
+_QUOTES: dict[int, tuple[float, float]] = {}     # token → (last price, epoch) from the Kite LTP fallback
+_QUOTE_LOCK = threading.Lock()
+
+
 def _live(token) -> tuple[float, str] | None:
-    """(live price, time) from the Kite WebSocket feed when fresh (backend/marketdata/live.py)."""
-    from backend.marketdata.live import feed
+    """(live price, time) from the Kite WebSocket feed when fresh (backend/marketdata/live.py), else
+    from the LTP fallback (``prefetch_quotes``) while it is fresh."""
+    from backend.marketdata.live import feed, settings as live_settings
     got = feed.price(token)
+    if not got and token is not None:
+        with _QUOTE_LOCK:
+            got = _QUOTES.get(int(token))
+        try:
+            ttl = live_settings().quote_cache_seconds
+        except Exception:
+            ttl = 30
+        if got and time.time() - got[1] > ttl:
+            got = None
     return (got[0], datetime.fromtimestamp(got[1]).isoformat(timespec="seconds")) if got else None
+
+
+def prefetch_quotes(client=None) -> dict:
+    """8 Dec 2026 (a My futures trade sat on yesterday's 15:15 close all morning): when the WebSocket
+    feed has no fresh price for an open trade whose exchange is open, ask Kite once for the last
+    traded prices of those contracts (``kite.ltp``) and reuse them for ``quote_cache_seconds``.
+    Display only — like the feed, it never fills, moves or closes a trade."""
+    from backend.brokers.kite import get_authenticated_client, get_kite_status
+    from backend.marketdata.live import _open_exchanges, feed, settings as live_settings, wanted_contracts
+    try:
+        cfg = live_settings()
+        if not cfg.quote_fallback:
+            return {"status": "off"}
+        ttl = cfg.quote_cache_seconds
+    except Exception:
+        ttl = 30
+    contracts = wanted_contracts()
+    if not contracts:
+        return {"status": "no open trades"}
+    open_ex = _open_exchanges(contracts)
+    from backend.marketdata.live import CALENDAR_EXCHANGE
+    now = time.time()
+    with _QUOTE_LOCK:
+        need = [t for t, ex in contracts.items()
+                if CALENDAR_EXCHANGE.get((ex or "").upper()) in open_ex and not feed.price(t)
+                and not (t in _QUOTES and now - _QUOTES[t][1] <= ttl)]
+    if not need:
+        return {"status": "ok", "fetched": 0}
+    if not get_kite_status().get("connected_today"):
+        return {"status": "skipped", "reason": "Kite not logged in today"}
+    try:
+        kite = client or get_authenticated_client()
+        data = kite.ltp(*[str(t) for t in need]) or {}
+    except Exception as exc:
+        return {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+    got = 0
+    with _QUOTE_LOCK:
+        for key, row in data.items():
+            token, price = (row or {}).get("instrument_token") or key, (row or {}).get("last_price")
+            try:
+                token = int(token)
+            except (TypeError, ValueError):
+                continue
+            if price:
+                _QUOTES[token] = (float(price), now)
+                got += 1
+    return {"status": "ok", "fetched": got}
+
+
+def stale_notice(today: date) -> str | None:
+    """Why open trades may show an old price (shown on the Today card)."""
+    from backend.brokers.kite import get_kite_status
+    from backend.system_state import is_paused
+    try:
+        from tradingagents.utils.market_calendar import is_exchange_open
+        market_open = is_exchange_open("NSE") or is_exchange_open("MCX")
+    except Exception:
+        market_open = False
+    if is_paused():
+        return "System paused: bars, trailing stops and prices are not updating until you resume."
+    try:
+        logged_in = bool(get_kite_status().get("connected_today"))
+    except Exception:
+        logged_in = False
+    if not logged_in and market_open:
+        return ("Kite is not logged in today: no new bars, trailing stops or live prices. Log in to Kite and the "
+                "trades catch up on the next bar.")
+    return None
 
 
 def _r(x) -> float | None:
@@ -125,7 +209,7 @@ def _qty(rec: dict) -> tuple[float, float]:
     fill = rec.get("fill_price") or rec["entry"]
     risk = abs(fill - rec["stop"])
     if rec.get("qty"):
-        per_point = 1.0 if rec["segment"] in ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom") else \
+        per_point = 1.0 if rec["segment"] in ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders") else \
             float((rec.get("extra") or {}).get("value_per_point") or 1)
         return rec["qty"], per_point
     return _size(rec, fill, risk) if risk else (0, 1.0)
@@ -213,16 +297,20 @@ def _totals(rows: list[dict]) -> dict:
 
 def today_summary(today: date | None = None) -> dict:
     today = today or date.today()
+    quotes = prefetch_quotes() if today == date.today() else {"status": "past day"}
     mine, system = my_trade_rows(today) + taken_rows(today), system_rows(today)
     order = {"closed": 0, "awaiting_exit": 1, "open": 2, "pending": 3}
     for rows in (mine, system):
         rows.sort(key=lambda x: (order[x["state"]], str(x.get("at") or "")))
     both = _totals(mine + [x for x in system if not x.get("taken")])     # a trade you took counts once
+    for row in mine + system:      # an open trade still priced at an earlier day's bar
+        row["stale"] = row["state"] == "open" and not row.get("live") and bool(row.get("at")) and str(row["at"])[:10] < today.isoformat()
     from backend.marketdata.live import feed, settings as live_settings
     try:
         refresh = live_settings().pnl_refresh_seconds
     except Exception:
         refresh = 5
     return {"date": today.isoformat(), "as_of": datetime.now().isoformat(timespec="seconds"),
-            "live_feed": {**feed.status(), "refresh_seconds": refresh},
+            "live_feed": {**feed.status(), "refresh_seconds": refresh}, "quotes": quotes,
+            "notice": stale_notice(today) if today == date.today() else None,
             "mine": {"rows": mine, **_totals(mine)}, "system": {"rows": system, **_totals(system)}, "total": both}

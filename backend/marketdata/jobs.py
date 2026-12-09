@@ -116,6 +116,16 @@ def build_sync_plan(today: date | None = None) -> list[dict]:
                     add(f"{name} 5m", inst, "5minute", NSE, 20)
     except Exception:  # never let it break the main sync plan
         pass
+    try:  # sector leaders (9 Dec 2026): daily bars of every sector / size-gate index in the YAML
+        from backend.signals.sector_leaders import settings as sl_settings
+        if sl_settings()["enabled"]:
+            from backend.marketdata.sectors import index_tokens
+            have = {(p["token"], p["interval"]) for p in plan}
+            for name, token in index_tokens():
+                if (token, "day") not in have:
+                    add(name, {"instrument_token": token}, "day", NSE, 400)
+    except Exception:  # never let it break the main sync plan
+        pass
     try:  # your own trades: keep their contract's bars current (any expiry, any interval they trail on)
         from backend.my_trades import open_contracts
         have = {(p["token"], p["interval"]) for p in plan}
@@ -169,6 +179,11 @@ def morning_refresh(client=None) -> dict:
             surv = refresh_surveillance()
         except Exception as exc:  # never block the morning refresh
             n500 = surv = {"status": "error", "error": type(exc).__name__}
+        try:   # Midcap 100 / Smallcap 100 member lists for the sector-leaders size gates (9 Dec 2026)
+            from backend.marketdata.sectors import refresh_size_lists
+            size_lists = {k: v.get("status") for k, v in refresh_size_lists().items()}
+        except Exception as exc:  # never block the morning refresh
+            size_lists = {"error": type(exc).__name__}
         summary = refresh_instruments(c)
         ban = refresh_ban_list()
         try:
@@ -182,7 +197,8 @@ def morning_refresh(client=None) -> dict:
         except Exception as exc:     # never block the morning refresh
             repaired = {"error": type(exc).__name__}
         return {"instruments": summary, "ban_list": {k: v for k, v in ban.items() if k != "symbols"},
-                "results_dates": results, "continuous_daily": repaired, "nifty500": n500, "surveillance": surv}
+                "results_dates": results, "continuous_daily": repaired, "nifty500": n500, "surveillance": surv,
+                "size_lists": size_lists}
     return _run("morning_refresh", body, client)
 
 

@@ -40,7 +40,7 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 
 # 7 Dec 2026: live setups first, then shadow, then retired (the order of the page's segment menu)
 SEGMENTS = ("winner_dip", "lowvol_mom", "stock_futures_proxy", "index_futures_proxy", "orb_proxy", "fhm_proxy", "rsi_fade_proxy",
-            "cash_swing", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy", "nr7_proxy")
+            "cash_swing", "sector_leaders", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy", "nr7_proxy")
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -48,7 +48,7 @@ _COMMON = [
 _SURVIVORSHIP = "Universe is today's F&O list: stocks removed from F&O in the past are missing (survivorship bias)."
 _SURVIVORSHIP_CASH = ("Universe is today's F&O list plus today's NIFTY 500: stocks that left either list in the past "
                       "are missing, so results look better than they really were (survivorship bias).")
-CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom")
+CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders")
 
 
 def _floor(stock: dict, default: float) -> float:
@@ -92,6 +92,13 @@ LIMITATIONS = {
         *_COMMON],
     "winner_dip": [
         _SURVIVORSHIP_CASH,
+        "No historical company results dates, so the results filter is not applied.",
+        "Before hourly history starts the entry uses the daily bar (shown as 'daily only').",
+        *_COMMON],
+    "sector_leaders": [
+        _SURVIVORSHIP_CASH,
+        "Sector and Midcap/Smallcap 100 membership are today's lists (industry from today's NIFTY 500 file), "
+        "so a stock is judged against the sector it is in now.",
         "No historical company results dates, so the results filter is not applied.",
         "Before hourly history starts the entry uses the daily bar (shown as 'daily only').",
         *_COMMON],
@@ -819,7 +826,7 @@ def run_wolfe(start: date, end: date, symbols: list[dict], nifty: list[dict],
 def _run_daily_pattern(segment: str, settings: dict, find: Callable[..., list[dict]],
                        pattern_keys: tuple[str, ...], start: date, end: date, symbols: list[dict],
                        nifty: list[dict], progress: Callable[[str], None], daily_only: bool,
-                       funnel: Funnel | None = None) -> list[dict]:
+                       funnel: Funnel | None = None, pass_stock: bool = False) -> list[dict]:
     """Daily cash pattern books (reversal, VCP): signals from ``find(daily, first_index, on_reject)``,
     buy limit at the signal close next session (hourly bars where stored, else the daily bar), then
     daily bars with the book's own exit; safety exit after ``max_hold_trading_days``.
@@ -850,7 +857,9 @@ def _run_daily_pattern(segment: str, settings: dict, find: Callable[..., list[di
         hourly = [] if daily_only else get_candles(stock["spot_token"], "60minute", limit=20000)
         h_index = [b["ts"] for b in hourly]
         first_i = next((i for i, b in enumerate(daily) if b["ts"][:10] >= start.isoformat()), len(daily))
-        for c in find(daily, max(first_i, settings["min_bars"]), on_reject):
+        found = (find(daily, max(first_i, settings["min_bars"]), on_reject, stock) if pass_stock
+                 else find(daily, max(first_i, settings["min_bars"]), on_reject))
+        for c in found:
             i = c["s"] + 1
             iso = daily[c["s"]]["ts"][:10]
             if iso > end.isoformat():
@@ -956,6 +965,76 @@ def run_winner_dip(start: date, end: date, symbols: list[dict], nifty: list[dict
                                                                                        on_reject=on_reject, nifty=nifty),
                               ("momentum_pct", "rs_vs_nifty_pct", "depth_atr", "trigger_volume"),
                               start, end, symbols, nifty, progress, daily_only, funnel)
+
+
+def run_sector_leaders(start: date, end: date, symbols: list[dict], nifty: list[dict],
+                       progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
+                       funnel: Funnel | None = None) -> list[dict]:
+    """Sector leaders (9 Dec 2026): sector / size-gate regimes and the in-sector strength rank
+    are rebuilt point in time for every day, then the shared daily pattern runner."""
+    from backend.marketdata import sectors
+    from backend.marketdata.cash_universe import min_turnover_for
+    from backend.signals import sector_leaders as sl
+    from backend.signals.regime import label_series, regime_at
+
+    sc = sl.settings()
+    smap = sectors.stock_map()
+    gates = [g["index"] for g in sectors._cfg()["size_gates"]]
+    idx_closes, idx_regime = {}, {}
+    for name, token in sectors.index_tokens():
+        bars = get_candles(token, "day", limit=5000)
+        labels = label_series(bars) if bars else []
+        idx_closes[name] = sl.closes_by_date(bars)
+        idx_regime[name] = {b["ts"][:10]: regime_at(labels, i) for i, b in enumerate(bars)}
+    nifty_closes = sl.closes_by_date(nifty)
+    start_iso = start.isoformat()
+    rs_sector: dict[str, dict[str, float]] = {}      # symbol -> date -> strength vs sector
+    rs_nifty: dict[str, dict[str, float]] = {}
+    per_day: dict[tuple[str, str], dict[str, float]] = {}   # (sector, date) -> symbol -> strength (liquid only)
+    for n, stock in enumerate(symbols, 1):
+        info = smap.get(stock["symbol"]) or {}
+        sector = info.get("sector_index")
+        if not sector or sector not in idx_closes:
+            continue
+        daily = get_candles(stock["spot_token"], "day", limit=5000)
+        floor = min_turnover_for(stock, sc["min_turnover"])
+        rs_s, rs_n = {}, {}
+        for t in range(sc["rs_days"], len(daily)):
+            d = daily[t]["ts"][:10]
+            if d < start_iso:
+                continue
+            v = sl.rs_at(daily, t, sc["rs_days"], idx_closes[sector])
+            if v is None:
+                continue
+            rs_s[d] = v
+            w = sl.rs_at(daily, t, sc["rs_days"], nifty_closes)
+            if w is not None:
+                rs_n[d] = w
+            if avg_turnover(daily[max(0, t - 19):t + 1]) >= floor:
+                per_day.setdefault((sector, d), {})[stock["symbol"]] = v
+        rs_sector[stock["symbol"]], rs_nifty[stock["symbol"]] = rs_s, rs_n
+        progress(f"ranking: {n}/{len(symbols)} stocks")
+    ranks = {key: sl.rank(values) for key, values in per_day.items()}
+
+    def find(daily: list[dict], first: int, on_reject=None, stock=None) -> list[dict]:
+        sym = stock["symbol"]
+        info = smap.get(sym) or {}
+        sector = info.get("sector_index")
+
+        def ctx_at(d: str) -> dict:
+            ctx = {"industry": info.get("industry"), "sector_index": sector,
+                   "size_gates": [{"index": g, "regime": idx_regime.get(g, {}).get(d)}
+                                  for g in info.get("size_indices") or [] if g in gates]}
+            if sector:
+                ctx.update(sector_regime=idx_regime.get(sector, {}).get(d),
+                           rs_sector=rs_sector.get(sym, {}).get(d), rs_nifty=rs_nifty.get(sym, {}).get(d),
+                           rank=ranks.get((sector, d), {}).get(sym))
+            return ctx
+        return sl.find_all(daily, sc, ctx_at, start=first, on_reject=on_reject)
+
+    return _run_daily_pattern("sector_leaders", sc, find,
+                              ("sector_index", "sector_regime", "sector_rank", "rs_sector_pct", "rs_nifty_pct"),
+                              start, end, symbols, nifty, progress, daily_only, funnel, pass_stock=True)
 
 
 def _cash_entry_path(daily: list[dict], hourly: list[dict], h_index: list[str], i: int, entry_day: str,
@@ -1382,6 +1461,7 @@ _SHORTLIST = {
     "rsi_fade_proxy": ("stock_futures", "ts"),
     "high52": ("high52", "ts"),
     "winner_dip": ("winner_dip", "ts"), "lowvol_mom": ("lowvol_mom", "ts"),
+    "sector_leaders": ("sector_leaders", "ts"),
     "fhm_proxy": ("index_futures", "ts"),
 }
 OPEN_FOREVER = "9999-12-31"
@@ -1870,7 +1950,8 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "stock_futures_proxy": run_futures_proxy, "index_futures_proxy": run_index_futures,
                       "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7,
                       "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm,
-                      "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom}[segment]
+                      "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom,
+                      "sector_leaders": run_sector_leaders}[segment]
             funnel = Funnel()
             trades = runner(start, end, symbols, nifty, lambda msg: _update(run_id, progress=msg),
                             daily_only=daily_only, funnel=funnel)
