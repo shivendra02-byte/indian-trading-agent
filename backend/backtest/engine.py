@@ -422,7 +422,8 @@ def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segme
     return simulate(direction=c["direction"], entry=c["entry"], stop=c["stop"], target=c["target"],
                     atr=c.get("atr"), bars=path, fill_until=fill_until, time_stop_date=time_stop.isoformat(),
                     trail_start_r=g.trailing_shadow.start_r, trail_atr=g.trailing_shadow.trail_atr,
-                    exit_rule=exit_rule_for(segment))
+                    exit_rule=exit_rule_for(segment), entry_type=c.get("entry_type", "limit"),
+                    exit_ref_field=c.get("exit_ref_field"))
 
 
 # --- segment runners ---------------------------------------------------------------------

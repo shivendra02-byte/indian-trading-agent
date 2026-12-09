@@ -28,7 +28,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from backend.decision.config import get_config
-from backend.signals.indicators import adx, ema, realized_vol
+from backend.signals.indicators import adx, atr, ema, realized_vol
 
 HIGH_VOL, STRONG_UP, STRONG_DOWN, SIDEWAYS, UNSTABLE = (
     "HIGH_VOL", "STRONG_UP", "STRONG_DOWN", "SIDEWAYS", "UNSTABLE",
@@ -80,7 +80,21 @@ def label_series(bars: Sequence[dict], confirm_days: int | None = None,
     adx14 = adx(bars, cfg.adx_period)
     rv = realized_vol(closes, 20)
     k = cfg.ema_slope_bars
+    min_slope = getattr(cfg, "ema_slope_min_atr", None)
+    atr14 = atr(list(bars), 14) if min_slope else None
     labels: list[str | None] = [None] * len(bars)
+
+    def rising(i: int) -> bool:
+        move = e50[i] - e50[i - k]
+        if not min_slope:
+            return move > 0
+        return atr14[i] is not None and move > min_slope * atr14[i]
+
+    def falling(i: int) -> bool:
+        move = e50[i - k] - e50[i]
+        if not min_slope:
+            return move > 0
+        return atr14[i] is not None and move > min_slope * atr14[i]
     for i in range(len(bars)):
         window = [v for v in rv[max(0, i - 119):i + 1] if v is not None]
         if None in (e20[i], e50[i], adx14[i], rv[i]) or len(window) < 60 or i < k or e50[i - k] is None:
@@ -90,15 +104,15 @@ def label_series(bars: Sequence[dict], confirm_days: int | None = None,
         down_min = exit_adx if (exit_adx is not None and prev == STRONG_DOWN) else cfg.adx_trend_min
         if rv[i] > cfg.high_vol_ratio * (sum(window) / len(window)):
             labels[i] = HIGH_VOL
-        elif closes[i] > e20[i] > e50[i] and e50[i] > e50[i - k] and adx14[i] >= up_min:
+        elif closes[i] > e20[i] > e50[i] and rising(i) and adx14[i] >= up_min:
             labels[i] = STRONG_UP
-        elif closes[i] < e20[i] < e50[i] and e50[i] < e50[i - k] and adx14[i] >= down_min:
+        elif closes[i] < e20[i] < e50[i] and falling(i) and adx14[i] >= down_min:
             labels[i] = STRONG_DOWN
         elif (cfg.adx_moderate_min is not None and adx14[i] >= cfg.adx_moderate_min
-              and closes[i] > e20[i] > e50[i] and e50[i] > e50[i - k]):
+              and closes[i] > e20[i] > e50[i] and rising(i)):
             labels[i] = MODERATE_UP
         elif (cfg.adx_moderate_min is not None and adx14[i] >= cfg.adx_moderate_min
-              and closes[i] < e20[i] < e50[i] and e50[i] < e50[i - k]):
+              and closes[i] < e20[i] < e50[i] and falling(i)):
             labels[i] = MODERATE_DOWN
         elif adx14[i] < cfg.adx_sideways_max:
             labels[i] = SIDEWAYS
@@ -188,6 +202,7 @@ def current_regime(bars: Sequence[dict], high_vol_trend: bool = False, confirm_d
     ``cfg`` / ``unit``: other thresholds and bar size (MCX 4H regime, 1 Dec 2026)."""
     custom = cfg is not None
     cfg = cfg or _cfg()
+    high_vol_trend = high_vol_trend or bool(getattr(cfg, "high_vol_trend_all", False))
     if len(bars) < cfg.min_daily_bars:
         return {"regime": UNSTABLE, "reason": f"only {len(bars)} {unit} bars (need {cfg.min_daily_bars})"}
     if custom:
