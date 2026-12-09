@@ -170,9 +170,13 @@ def _extra(segment: str) -> dict:
         return {}
 
 
-def is_rules_only(segment: str) -> bool:
-    """A book approved by its rules without an AI call (``rules_only: true``; low-vol momentum, 8 Dec 2026)."""
-    return bool(_extra(segment).get("rules_only"))
+def is_rules_only(segment: str, setup: str | None = None) -> bool:
+    """Approved by its rules without an AI call: a whole book (``rules_only: true``; low-vol
+    momentum, 8 Dec 2026) or a setup in ``ai_panel.rules_only_setups`` (first-half-hour
+    momentum, 9 Dec 2026)."""
+    if bool(_extra(segment).get("rules_only")):
+        return True
+    return bool(setup) and setup in get_config().global_.ai_panel.rules_only_setups
 
 
 def uncounted_segments() -> tuple[str, ...]:
@@ -246,14 +250,16 @@ def _recent_bars(rec: dict) -> dict:
     from backend.marketdata.candles import get_candles
     out = {}
     try:
-        daily = get_candles(rec["instrument_token"], "day", limit=20)
+        n_day, n_intra = (get_config().global_.ai_panel.prompt_daily_bars,
+                          get_config().global_.ai_panel.prompt_intraday_bars)
+        daily = get_candles(rec["instrument_token"], "day", limit=n_day)
         if daily:
-            out["daily_last_20"] = [[b["ts"][:10], round(b["open"], 2), round(b["high"], 2), round(b["low"], 2),
+            out[f"daily_last_{len(daily)}"] = [[b["ts"][:10], round(b["open"], 2), round(b["high"], 2), round(b["low"], 2),
                                      round(b["close"], 2)] for b in daily]
         if rec["segment"] not in CASH_SEGMENTS:
             interval = (rec.get("extra") or {}).get("bar_interval", "60minute")
-            intraday = get_candles(rec["instrument_token"], interval, limit=12)
-            out[f"{interval}_last_12"] = [[b["ts"][:16], round(b["open"], 2), round(b["high"], 2), round(b["low"], 2),
+            intraday = get_candles(rec["instrument_token"], interval, limit=n_intra)
+            out[f"{interval}_last_{len(intraday)}"] = [[b["ts"][:16], round(b["open"], 2), round(b["high"], 2), round(b["low"], 2),
                                            round(b["close"], 2), b.get("volume")] for b in intraday]
     except Exception as exc:   # price context is a help, not a requirement
         log.debug("panel bars unavailable: %s", exc)
@@ -272,21 +278,37 @@ def _trade_plan(rec: dict) -> dict:
             "stages": [{k: s.get(k) for k in ("stage", "decision", "reason")} for s in (rec.get("stages") or [])]}
 
 
+def _plain(text: str) -> str:
+    return html.unescape(text)
+
+
 def build_prompt(rec: dict) -> str:
+    """9 Dec 2026: neutral wording (was "Be strict: rejecting is fine"), what the setup is and how
+    the trade exits, a defined confidence, and more price history (``ai_panel.prompt_*_bars``)."""
+    min_conf = get_config().global_.ai_panel.min_confidence
     return (
         "You are the risk reviewer for a rules-based Indian market paper-trading system. The rules engine has "
-        "already found and shortlisted the trade below; entry, stop, target and size are fixed by the rules and "
-        "you cannot change them. Decide whether this specific trade should be taken now.\n\n"
-        "Check: does the price context support the setup; is the stop at a sensible structural level; is the "
-        "target reachable within the holding period; anything in the recent bars that argues against it "
-        "(exhaustion, a gap, a nearby level, a choppy market). Be strict: rejecting is fine. Do not invent news "
+        "already found this trade and it passed every rule; entry, stop, target and size are fixed and you "
+        "cannot change them. Decide whether this specific trade should be taken now.\n\n"
+        f"SETUP: {_setup_label(rec)}.\n"
+        f"HOW IT EXITS: {_plain(_exit_line(rec))}. Most trades of this kind end on the breakeven or trailing "
+        "stop rather than the target, so do not reject a trade only because the target is far away; judge "
+        "whether the setup is genuine and whether the stop is sensible.\n\n"
+        "Check: does the price history show the setup it claims (e.g. a real trend for a pullback, a real "
+        "breakout for a breakout); is the stop at a sensible structural level; is there something specific in "
+        "the bars that argues against it now (exhaustion after a long run, a gap into the entry, a level just "
+        "beyond the entry, a sideways range when the setup needs a trend). Reject only for a specific reason "
+        "you can point to in the prices; approve when the setup is what it says it is. Do not invent news "
         "or fundamentals you were not given.\n\n"
+        "confidence = your estimate (0-100) that this trade, managed by its exit rules, ends at or above "
+        f"breakeven. 50 = coin flip. It is not how sure you are of your decision. Approve when you judge it "
+        f"at {min_conf} or more.\n\n"
         "Answer with ONLY a JSON object, no other text:\n"
         '{"decision": "approve" | "reject", "confidence": 0-100, '
         '"reasons": ["max 3 short reasons"], "risks": ["max 2 short risks"]}\n\n'
         f"TRADE PLAN (JSON):\n{json.dumps(_trade_plan(rec), default=str)[:12000]}\n\n"
-        f"RECENT PRICES (JSON, [time, open, high, low, close(, volume)]):\n"
-        f"{json.dumps(_recent_bars(rec), default=str)[:8000]}\n"
+        f"RECENT PRICES (JSON, oldest first, [time, open, high, low, close(, volume)]):\n"
+        f"{json.dumps(_recent_bars(rec), default=str)[:14000]}\n"
     )
 
 
@@ -387,7 +409,7 @@ def build_alert(rec: dict, panel: dict, kind: str) -> str:
     arrow = "BUY" if rec["direction"] == "long" else "SELL"
     title = {"approved": "AI-approved trade", "unreviewed": "Shortlisted (rules only, AI limit reached)",
              "ai_error": "Shortlisted (rules only, AI review failed)",
-             "rules_book": "Rules-only trade (book approved by its rules, no AI review)"}[kind]
+             "rules_book": "Rules-only trade (approved by its rules, no AI review)"}[kind]
     name = extra.get("tradingsymbol") or rec["symbol"]
     until = (rec.get("fill_until") or "").replace("T", " ")[:16]
     lines = [
@@ -598,9 +620,11 @@ def review_pending(now: datetime | None = None, llm_call: Callable[[str], tuple[
     now = now or datetime.now()
     out = {"status": "ok", "approved": [], "rejected": [], "not_sent": [], "errors": [], "alerts": []}
     pending = pending_records(now, retry_errors)
-    for rec in [r for r in pending if is_rules_only(r["segment"])]:
+    rules = [r for r in pending if is_rules_only(r["segment"], r.get("setup"))]
+    for rec in sorted(rules, key=lambda r: (str(r["signal_ts"]), -(r.get("score") or 0))):
         _approve_by_rules(rec, now, cfg, out)
-    for rec in _select_for_review([r for r in pending if not is_rules_only(r["segment"])], cfg, out):
+    for rec in _select_for_review([r for r in pending if not is_rules_only(r["segment"], r.get("setup"))],
+                                  cfg, out):
         evaluated_at = now.isoformat(timespec="seconds")
         blocked = limit_block(now.date(), rec["segment"], _record_risk_pct(rec))
         if blocked:
@@ -640,7 +664,9 @@ def review_pending(now: datetime | None = None, llm_call: Callable[[str], tuple[
             continue
         approve = verdict["decision"] == "approve" and verdict["confidence"] >= cfg.ai_panel.min_confidence
         panel = {**verdict, "evaluated_at": evaluated_at, "model": model,
-                 "min_confidence": cfg.ai_panel.min_confidence, "approved": approve}
+                 "min_confidence": cfg.ai_panel.min_confidence, "approved": approve,
+                 # 9 Dec 2026: the AI said approve but below the threshold — kept apart in the journal
+                 "below_threshold": verdict["decision"] == "approve" and not approve}
         why = "; ".join(verdict["reasons"])[:300]
         if approve:
             update_record(rec["id"], {"panel": panel, "panel_decision": "approve", "decision": APPROVED,
@@ -653,7 +679,7 @@ def review_pending(now: datetime | None = None, llm_call: Callable[[str], tuple[
                                       "status": _notify(rec, panel, "approved", store=True)})
         else:
             reason = why if verdict["decision"] == "reject" else \
-                f"confidence {verdict['confidence']} < {cfg.ai_panel.min_confidence}"
+                f"AI approved at confidence {verdict['confidence']}, below {cfg.ai_panel.min_confidence}: {why}"
             update_record(rec["id"], {"panel": panel, "panel_decision": "reject", "decision": REJECTED,
                                       "reject_reason": f"AI panel: {reason}"[:300], "stages": _set_stages(
                 rec, stage("ai_panel", "fail", reason, confidence=verdict["confidence"]),
@@ -670,6 +696,12 @@ def _approve_by_rules(rec: dict, now: datetime, cfg, out: dict) -> None:
     call (``panel_decision = 'rules'``, not counted in the AI budget) and alerted."""
     from backend.signals.setups import stage
     blocked = limit_block(now.date(), rec["segment"], _record_risk_pct(rec))
+    cap = cfg.ai_panel.rules_only_setups.get(rec.get("setup") or "")
+    if not blocked and cap:
+        done = _count("panel_decision = 'rules' AND setup = ? AND substr(json_extract(panel, '$.approved_at'), 1, 10) = ?",
+                      (rec["setup"], now.date().isoformat()))
+        if done >= cap:
+            blocked = f"{_setup_label(rec)}: rules-only limit reached ({done}/{cap} today)"
     if blocked:
         update_record(rec["id"], {"panel": {"evaluated_at": None, "skipped": blocked}, "panel_decision": "not_sent",
                                   "stages": _set_stages(rec, stage("ai_panel", "not_applicable", "rules-only book"),
@@ -706,7 +738,7 @@ def shadow_reviews(now: datetime, llm_call: Callable[[str], tuple[str, str]] | N
                         "AND json_extract(panel, '$.shadow.evaluated_at') IS NULL",
                         (now.date().isoformat(),), limit=200)
     rows = [r for r in rows if (sr.include_shadow_strategies or not cfg.is_shadow(r["segment"], r.get("setup")))
-            and not is_rules_only(r["segment"])]
+            and not is_rules_only(r["segment"], r.get("setup"))]
     rows.sort(key=lambda r: -(r.get("score") or 0))
     out = {"status": "ok", "reviewed": []}
     for rec in rows[:left]:
@@ -758,6 +790,10 @@ def ai_comparison(date_from: str | None = None, date_to: str | None = None) -> d
     yes = groups["ai_approved"] + groups["shadow_approved"]
     no = groups["ai_rejected"] + groups["shadow_rejected"]
     out = {k: stats(v) for k, v in groups.items()}
+    # 9 Dec 2026: the AI's "approve" below min_confidence (recorded as rejected) and rules-only trades
+    out["ai_below_threshold"] = stats([r for r in groups["ai_rejected"]
+                                       if (r.get("panel") or {}).get("below_threshold")])
+    out["rules_only"] = stats([r for r in groups["not_reviewed"] if r.get("panel_decision") == "rules"])
     out["ai_says_yes"] = stats(yes)
     out["ai_says_no"] = stats(no)
     n_yes, n_no = len(yes), len(no)

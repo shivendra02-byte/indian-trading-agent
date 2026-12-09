@@ -216,6 +216,13 @@ class AiPanelCfg(_Strict):
     # approvals beat its rejections; it never alerts or changes a trade and is outside the live budget.
     shadow_review: ShadowReviewCfg | None = None
     shadow_ideas: ShadowIdeasCfg | None = None
+    # 9 Dec 2026: setups approved by their rules without an AI call (setup → most approvals a day,
+    # 0 = no cap). First-half-hour momentum holds a small drift into the close; the AI judged it by
+    # whether the 1.5R target could be reached, which is not how the trade is meant to work.
+    rules_only_setups: dict[str, int] = {}
+    # Price history the AI sees (9 Dec 2026: 20 daily / 12 intraday bars hid where trends started).
+    prompt_daily_bars: int = Field(default=20, ge=5, le=250)
+    prompt_intraday_bars: int = Field(default=12, ge=5, le=200)
 
     @field_validator("reviews_per_day")
     @classmethod
