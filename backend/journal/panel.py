@@ -174,9 +174,12 @@ def is_rules_only(segment: str, setup: str | None = None) -> bool:
     """Approved by its rules without an AI call: a whole book (``rules_only: true``; low-vol
     momentum, 8 Dec 2026) or a setup in ``ai_panel.rules_only_setups`` (first-half-hour
     momentum, 9 Dec 2026)."""
+    g = get_config().global_
+    if g.is_shadow(segment, setup):     # a shadow strategy is never approved, by rules or by the AI
+        return False
     if bool(_extra(segment).get("rules_only")):
         return True
-    return bool(setup) and setup in get_config().global_.ai_panel.rules_only_setups
+    return bool(setup) and setup in g.ai_panel.rules_only_setups
 
 
 def uncounted_segments() -> tuple[str, ...]:
@@ -862,6 +865,8 @@ def shadow_idea_alerts(now: datetime | None = None) -> dict:
     rows = list_records("decision = ? AND signal_date = ?", ("shortlisted", today), limit=2000)
     def wanted(r):
         if not cfg_all.global_.is_shadow(r["segment"], r.get("setup")):
+            return False
+        if r.get("setup") in cfg.exclude or r["segment"] in cfg.exclude:
             return False
         return not cfg.setups or r.get("setup") in cfg.setups or r["segment"] in cfg.setups
     rows = [r for r in rows if wanted(r)]

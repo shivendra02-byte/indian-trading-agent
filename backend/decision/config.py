@@ -189,6 +189,7 @@ class ShadowIdeasCfg(_Strict):
     max_per_day: int = Field(default=4, ge=0, le=50)
     max_per_scan: int = Field(default=1, ge=1, le=10)
     setups: list[str] = []          # empty = every setup / segment in global.shadow_strategies
+    exclude: list[str] = []         # 9 Dec 2026: shadow setups never sent as ideas (first-half-hour momentum)
 
 
 class AiPanelCfg(_Strict):
@@ -490,7 +491,7 @@ class GlobalCfg(_Strict):
                                     "index_futures", "mcx", "option_spreads", "nifty_options", "trend_pullback",
                                     "cash_reversal", "vcp", "reversal", "nr7", "rsi14_fade",
                                     "rsi2_fade", "trendline_bounce", "trendline_break",
-                                    "triangle_breakout", "sector_leaders"]] = []
+                                    "triangle_breakout", "sector_leaders", "fhm"]] = []
 
     def is_shadow(self, segment: str, setup: str | None = None) -> bool:
         names = set(self.shadow_strategies)
