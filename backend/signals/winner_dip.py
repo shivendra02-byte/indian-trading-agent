@@ -67,6 +67,10 @@ def settings() -> dict:
         "exit_ema": int(x["exit_ema"]) if x.get("exit_ema") else None,   # close below EMA(n) = exit (backtest)
         "max_dip_volume_ratio": float(x["max_dip_volume_ratio"]) if x.get("max_dip_volume_ratio") else None,
         "dryup_avg_days": int(g("dryup_avg_days", 50)),
+        # 9 Dec 2026 (AI rejections of NYKAA / RADICO: "range-bound for a month, not a dip in an uptrend"):
+        # the 20-day average must have risen at least min_ema_rise_atr ATR over ema_rise_bars bars up to the dip
+        "ema_rise_bars": int(x["ema_rise_bars"]) if x.get("ema_rise_bars") else None,
+        "min_ema_rise_atr": g("min_ema_rise_atr", 0.0),
     }
 
 
@@ -155,6 +159,14 @@ def detect_at(bars: Sequence[dict], s: dict, t: int, cfg: dict, nifty: Sequence[
     e = s["ema"][lo_i]
     if e is None or dip_low > e + cfg["touch_atr"] * a:
         return {"found": False, "reason": f"no dip to the {cfg['ema_dip']}-day average in the last {cfg['dip_bars']} bars"}
+    if cfg["ema_rise_bars"]:
+        k = lo_i - cfg["ema_rise_bars"]
+        before = s["ema"][k] if k >= 0 else None
+        rise = (e - before) / a if before is not None else None
+        if rise is None or rise < cfg["min_ema_rise_atr"]:
+            got = "n/a" if rise is None else f"{rise:+.2f}"
+            return {"found": False, "reason": f"{cfg['ema_dip']}-day average not rising: {got} ATR over "
+                                              f"{cfg['ema_rise_bars']} bars (min {cfg['min_ema_rise_atr']:g}) — a range, not an uptrend"}
     top = max(b["high"] for b in bars[max(0, lo_i - cfg["high_lookback"]):lo_i + 1])
     depth = (top - dip_low) / a
     if depth < cfg["min_depth_atr"]:

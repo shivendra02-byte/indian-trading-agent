@@ -67,7 +67,8 @@ class PanelTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
         out = review_pending(NOW, llm_call=lambda p: (next(replies), "m"))
         self.assertEqual(sorted(out["rejected"]), ["AAA", "BBB"])
         self.assertEqual(self.rec("AAA")["decision"], "rejected_panel")
-        self.assertIn("confidence 40 < 60", self.rec("BBB")["reject_reason"])
+        self.assertIn("approved at confidence 40, below 60", self.rec("BBB")["reject_reason"])
+        self.assertTrue(self.rec("BBB")["panel"]["below_threshold"])
         self.assertEqual(self.sent, [])
 
     def test_daily_ai_limit_then_rules_only_alert(self):

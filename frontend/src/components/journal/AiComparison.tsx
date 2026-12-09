@@ -13,9 +13,11 @@ const ROWS: [string, string][] = [
   ["ai_says_no", "AI says no (live rejections + shadow rejections)"],
   ["ai_approved", "  live: approved"],
   ["ai_rejected", "  live: rejected"],
+  ["ai_below_threshold", "    of which: AI said approve, below the confidence threshold"],
   ["shadow_approved", "  shadow review: would approve"],
   ["shadow_rejected", "  shadow review: would reject"],
   ["not_reviewed", "Not reviewed by any AI"],
+  ["rules_only", "  of which: approved by rules only (first-half-hour, low-vol momentum)"],
 ];
 
 export function AiComparison() {

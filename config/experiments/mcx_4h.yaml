@@ -111,6 +111,9 @@ global:
       enabled: true
       max_per_day: 10              # its own budget, outside max_ai_evaluations_day
       include_shadow_strategies: false
+    rules_only_setups: {fhm: 3}    # 9 Dec 2026: first-half-hour momentum approved by its rules (no AI), at most 3 a day, best score first
+    prompt_daily_bars: 60          # 9 Dec 2026: price history the AI sees (was 20 daily / 12 intraday)
+    prompt_intraday_bars: 30
     shadow_ideas:                  # 7 Dec 2026: shadow-strategy trades sent as labelled ideas (rules only, unproven; no limits, no stop-move messages)
       enabled: true
       max_per_day: 4
