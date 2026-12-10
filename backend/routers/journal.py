@@ -151,6 +151,20 @@ def postmortem_get(week_start: date):
     return item
 
 
+@router.get("/postmortem/{week_start}/file")
+def postmortem_file(week_start: date):
+    """The stored post-mortem of that week as an Excel file (10 Dec 2026)."""
+    import os
+    from fastapi.responses import FileResponse
+    from backend.journal.postmortem_file import write_postmortem
+    item = postmortem.get_postmortem(postmortem.week_bounds(week_start)[0].isoformat())
+    if item is None:
+        raise HTTPException(404, "no post-mortem for that week yet")
+    path = write_postmortem(item)
+    return FileResponse(path, filename=os.path.basename(path),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @router.post("/postmortem/run")
 def postmortem_run(data: PostmortemRun):
     return postmortem.run_weekly_postmortem(data.week_start, with_ai=data.with_ai)

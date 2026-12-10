@@ -210,6 +210,8 @@ export const markJournalAction = (
 export const runAiPanel = () => fetchAPI(`/api/journal/panel/run`, { method: "POST" });
 export const listPostmortems = () => fetchAPI(`/api/journal/postmortem`);
 export const getPostmortem = (weekStart: string) => fetchAPI(`/api/journal/postmortem/${weekStart}`);
+// 10 Dec 2026: the stored weekly post-mortem as an Excel file
+export const postmortemFileUrl = (weekStart: string) => `${getApiBase()}/api/journal/postmortem/${weekStart}/file`;
 export const runPostmortem = (data: { week_start?: string; with_ai?: boolean }) =>
   fetchAPI(`/api/journal/postmortem/run`, { method: "POST", body: JSON.stringify(data) });
 
@@ -800,6 +802,7 @@ export const getResearchHistory = () => fetchAPI(`/api/research/history`);
 export const downloadResearchHistory = () => fetchAPI(`/api/research/history`, { method: "POST" });
 export const getResearchPostmortems = () => fetchAPI(`/api/research/postmortem`);
 export const getResearchPostmortem = (week: string) => fetchAPI(`/api/research/postmortem/${week}`);
+export const researchPostmortemFileUrl = (week: string) => `${getApiBase()}/api/research/postmortem/${week}/file`;
 export const runResearchPostmortem = (data: { week_start?: string | null; with_ai: boolean }) =>
   fetchAPI(`/api/research/postmortem/run`, { method: "POST", body: JSON.stringify(data) });
 export const getTrendDiagnostic = (includeStocks = true) =>

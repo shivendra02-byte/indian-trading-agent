@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { Loader2, Play } from "lucide-react";
+import { Download, Loader2, Play } from "lucide-react";
 import { toast } from "sonner";
-import { getResearchPostmortem, getResearchPostmortems, runResearchPostmortem } from "@/lib/api";
+import { getResearchPostmortem, getResearchPostmortems, researchPostmortemFileUrl, runResearchPostmortem } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -91,6 +91,12 @@ export default function ResearchPostmortemPage() {
           This week so far (no AI)
         </Button>
         <Button size="sm" onClick={() => runNow(true)} disabled={running}>This week with AI review</Button>
+        {report && (
+          <a href={researchPostmortemFileUrl(report.week_start)}
+             className="inline-flex items-center gap-1 rounded border px-3 py-1.5 text-xs text-primary hover:bg-muted">
+            <Download className="h-4 w-4" /> Download (Excel)
+          </a>
+        )}
         {reports.map((r) => (
           <Button key={r.week_start} size="sm" variant={r.week_start === week ? "default" : "outline"}
                   className="h-7 px-2 text-xs" onClick={() => setWeek(r.week_start)}>

@@ -241,6 +241,29 @@ class WeeklyPostmortemTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase
         self.assertIn("too few trades", calls[0])
         self.assertEqual({t["symbol"] for t in pm["trades"]}, {"AAA", "BBB", "CCC"})
 
+    def test_download_as_excel(self):
+        """10 Dec 2026: the stored post-mortem as an .xlsx (Review text + tables), also over the API."""
+        import zipfile
+        from backend.journal.postmortem import get_postmortem
+        from backend.journal.postmortem_file import write_postmortem
+        self.run_pm(llm_call=lambda p: ("## What went right\nAAA hit its target", "fake-model"))
+        path = write_postmortem(get_postmortem("2026-11-23"))
+        self.assertTrue(path.endswith("postmortem-2026-11-23.xlsx"))
+        with zipfile.ZipFile(path) as z:
+            wb = z.read("xl/workbook.xml").decode()
+            for name in ("Review", "Books", "By setup", "Live vs backtest", "Trades"):
+                self.assertIn(f'name="{name}"', wb)
+            review = z.read("xl/worksheets/sheet1.xml").decode()
+            self.assertIn("AAA hit its target", review)
+            trades = z.read("xl/worksheets/sheet12.xml").decode()
+            self.assertIn("BBB", trades)
+        with fresh_test_client() as client:
+            login(client)
+            r = client.get("/api/journal/postmortem/2026-11-25/file")
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("spreadsheetml", r.headers["content-type"])
+            self.assertEqual(client.get("/api/journal/postmortem/2026-10-05/file").status_code, 404)
+
     def test_ai_is_skipped_while_paused_and_rerun_replaces(self):
         from backend.journal.postmortem import get_postmortem, list_postmortems
         from backend.system_state import set_paused

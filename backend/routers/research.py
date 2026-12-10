@@ -188,6 +188,21 @@ def research_postmortem_get(week: date):
     return report
 
 
+@router.get("/postmortem/{week}/file")
+def research_postmortem_file(week: date):
+    """The stored research post-mortem of that week as an Excel file (10 Dec 2026)."""
+    import os
+    from fastapi.responses import FileResponse
+    from backend.journal.postmortem_file import write_research_postmortem
+    from backend.research.postmortem import get_report, week_bounds
+    report = get_report(week_bounds(week)[0].isoformat())
+    if not report:
+        raise HTTPException(status_code=404, detail="no report for that week")
+    path = write_research_postmortem(report)
+    return FileResponse(path, filename=os.path.basename(path),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @router.post("/postmortem/run")
 def research_postmortem_run(req: PostmortemRequest):
     from backend.research.postmortem import run
