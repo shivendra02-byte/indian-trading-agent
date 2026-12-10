@@ -25,9 +25,12 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
                    now: datetime | None = None, force: bool = False,
                    results_fetch: Callable[[str], date | None] | None = None,
                    context_fn: Callable[[str], dict | None] | None = None,
-                   extra_detail: dict | None = None) -> dict:
+                   extra_detail: dict | None = None,
+                   funnel_steps: list[tuple[str, Callable[[dict], bool]]] | None = None) -> dict:
     """``context_fn(symbol)``: per-stock context passed to ``candidate_fn`` as ``context=`` (sector
-    leaders: sector regime and rank, 9 Dec 2026). ``extra_detail``: stored with the scan run."""
+    leaders: sector regime and rank, 9 Dec 2026). ``extra_detail``: stored with the scan run.
+    ``funnel_steps`` (10 Dec 2026): the book's checks in the order they run, stored as
+    ``detail.funnel`` (``ordered_funnel()``)."""
     from backend.journal.store import add_records as journal_add
     from backend.marketdata.candles import get_candles
     from backend.marketdata.instruments import spot_instrument
@@ -149,8 +152,32 @@ def run_daily_scan(segment: str, setup: str, cfg: dict, candidate_fn: Callable, 
         "top_reject_reasons": dict(sorted(rejected.items(), key=lambda kv: -kv[1])[:5]),
         "shadow": get_config().global_.is_shadow(segment, setup),
         "rule_version": get_config().rule_version,
+        **({"funnel": ordered_funnel(rows, funnel_steps)} if funnel_steps else {}),
         **(extra_detail or {}),
     })
+
+
+def ordered_funnel(rows: list[dict], steps: list[tuple[str, Callable[[dict], bool]]]) -> list[dict]:
+    """Stocks left after each check, in the order the checks run (10 Dec 2026). A scan stores only the
+    first check each stock failed, so a reason list sorted by count hides how far stocks got. Each
+    step is (label, matcher(row) → True when the row was dropped there). Valid rows pass every step;
+    a rejected row no step matches is counted under "other checks" at the end."""
+    left = len(rows)
+    taken: set[int] = set()
+    out = [{"step": "checked", "dropped": 0, "left": left}]
+    for label, dropped_here in steps:
+        n = 0
+        for i, r in enumerate(rows):
+            if i not in taken and not r.get("valid") and dropped_here(r):
+                taken.add(i)
+                n += 1
+        left -= n
+        out.append({"step": label, "dropped": n, "left": left})
+    other = sum(1 for i, r in enumerate(rows) if i not in taken and not r.get("valid"))
+    if other:
+        left -= other
+        out.append({"step": "other checks", "dropped": other, "left": left})
+    return out
 
 
 def journal_row(r: dict, segment: str, setup: str, signal_date: date, first: date, last: date,
