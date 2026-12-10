@@ -402,7 +402,7 @@ export const startSpreadTriggerBacktest = (data: {
   end_date: string;
   split_date?: string | null;
   variants?: { name: string; pullback_touch_atr: number; pullback_bars: number }[];
-  preset?: "pullback" | "research";
+  preset?: "pullback" | "research" | "trade_count";
 }) => fetchAPI(`/api/options/spreads/trigger-backtest`, { method: "POST", body: JSON.stringify(data) });
 export const getSpreadTriggerBacktest = () => fetchAPI(`/api/options/spreads/trigger-backtest`);
 

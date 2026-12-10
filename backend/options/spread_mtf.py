@@ -34,6 +34,7 @@ DEFAULTS = {
     "first_signal": "09:30", "last_signal": "14:45", "ema_fast": 20, "ema_slow": 50, "h4_structure": True,
     "pullback_bars": 6, "pullback_touch_atr": 0.25, "trigger_lookback": 3, "range_bars": 30,
     "range_edge_pct": 20, "strike_range_pct": 8, "max_leg_spread_pct": 5.0, "min_leg_spread_points": 1.0,
+    "h4_check": True, "h1_trend_check": False, "trigger_tf": "15m",
 }
 
 
@@ -74,6 +75,20 @@ def h4_confirm(h4: Sequence[dict], d: str, cfg: dict) -> tuple[bool, str]:
     return True, "4H agrees"
 
 
+def h1_trend(h1: Sequence[dict], d: str, cfg: dict) -> tuple[bool, str]:
+    """1H trend in the trade's direction: EMA20 beyond EMA50 on the last completed 1H bar
+    (``h1_trend_check``, 10 Dec 2026 — the trend check for holds of hours to ~6 days)."""
+    if len(h1) < cfg["ema_slow"] + 1:
+        return False, f"only {len(h1)} completed 1H bars"
+    closes = [b["close"] for b in h1]
+    e20, e50 = ema(closes, cfg["ema_fast"])[-1], ema(closes, cfg["ema_slow"])[-1]
+    s = _sign(d)
+    if s * (e20 - e50) > 0:
+        return True, "1H trend agrees"
+    side = "above" if s > 0 else "below"
+    return False, f"1H EMA{cfg['ema_fast']} {e20:.0f} not {side} EMA{cfg['ema_slow']} {e50:.0f}"
+
+
 def h1_setup(h1: Sequence[dict], d: str, cfg: dict) -> tuple[dict | None, str]:
     """``{"kind": "pullback" | "breakout", "invalid": level}`` or why not."""
     n = cfg["pullback_bars"]
@@ -108,10 +123,13 @@ def h1_setup(h1: Sequence[dict], d: str, cfg: dict) -> tuple[dict | None, str]:
     return None, f"no 1H pullback to EMA{cfg['ema_fast']} or breakout in the last {n} bars"
 
 
-def m15_trigger(m15: Sequence[dict], d: str, cfg: dict) -> tuple[bool, str]:
+def m15_trigger(m15: Sequence[dict], d: str, cfg: dict, label: str = "15m") -> tuple[bool, str]:
+    """First close beyond the last ``trigger_lookback`` bars' high (low), a candle in the trade's
+    direction, beyond the EMA20 of the same bars. ``label`` "1H" when it runs on 1H bars
+    (``trigger_tf: 1h``, 10 Dec 2026)."""
     k = cfg["trigger_lookback"]
     if len(m15) < max(cfg["ema_fast"], k) + 2:
-        return False, f"only {len(m15)} completed 15m bars"
+        return False, f"only {len(m15)} completed {label} bars"
     s = _sign(d)
     closes = [b["close"] for b in m15]
     e20 = ema(closes, cfg["ema_fast"])
@@ -125,10 +143,10 @@ def m15_trigger(m15: Sequence[dict], d: str, cfg: dict) -> tuple[bool, str]:
 
     last = len(m15) - 1
     if not fires(last):
-        return False, "waiting for the 15m trigger"
+        return False, f"waiting for the {label} trigger"
     if fires(last - 1):
-        return False, "15m trigger already fired on the previous bar"
-    return True, f"15m close {closes[-1]:.0f} beyond the last {k} bars"
+        return False, f"{label} trigger already fired on the previous bar"
+    return True, f"{label} close {closes[-1]:.0f} beyond the last {k} bars"
 
 
 def range_rejection(h1: Sequence[dict], cfg: dict) -> tuple[dict | None, str]:
@@ -186,11 +204,20 @@ def evaluate(regime: str, h1: Sequence[dict], h4: Sequence[dict], m15: Sequence[
     if not d:
         out["reason"] = f"no spread in a {regime} regime"
         return out
-    ok4, why4 = h4_confirm(h4, d, cfg)
+    # 10 Dec 2026 switches (live: both off): ``h4_check: false`` skips the 4H check; ``trigger_tf: 1h``
+    # takes the trigger on 1H closes instead of 15-minute ones.
+    if cfg.get("h4_check", True):
+        ok4, why4 = h4_confirm(h4, d, cfg)
+    else:
+        ok4, why4 = True, "4H not checked"
+    if ok4 and cfg.get("h1_trend_check", False):     # 10 Dec 2026: the 1H trend as the trend check
+        ok4, why4 = h1_trend(h1, d, cfg)
     out["h4"] = {"ok": ok4, "note": why4}
     setup, why1 = h1_setup(h1, d, cfg)
     out["h1"] = {"ok": bool(setup), "note": why1}
-    ok15, why15 = m15_trigger(m15, d, cfg)
+    hourly_trigger = cfg.get("trigger_tf", "15m") == "1h"
+    trig_bars, trig_minutes = (h1, 60) if hourly_trigger else (m15, 15)
+    ok15, why15 = m15_trigger(trig_bars, d, cfg, "1H" if hourly_trigger else "15m")
     out["m15"] = {"ok": ok15, "note": why15}
     if not ok4:
         out["reason"] = why4
@@ -198,10 +225,11 @@ def evaluate(regime: str, h1: Sequence[dict], h4: Sequence[dict], m15: Sequence[
         out["reason"] = why1
     elif not ok15:
         out["reason"] = why15
-    elif not in_window(m15, 15):
+    elif not in_window(trig_bars, trig_minutes):
         out["reason"] = f"outside the entry window ({cfg['first_signal']}–{cfg['last_signal']} bar end)"
     else:
-        out["signal"] = {"direction": d, **setup, "signal_ts": m15[-1]["ts"], "trigger_close": m15[-1]["close"]}
+        out["signal"] = {"direction": d, **setup, "signal_ts": trig_bars[-1]["ts"],
+                         "trigger_close": trig_bars[-1]["close"]}
     return out
 
 

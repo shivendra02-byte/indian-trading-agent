@@ -51,7 +51,45 @@ VARIANTS_RESEARCH = [
     {"name": "all three", "pullback_touch_atr": 0.25, "pullback_bars": 6, "regime_confirm_days": 2,
      "adx_trend_exit": 22, "slow_trend_filter": True, "use_invalidation": False},
 ]
-PRESETS = {"pullback": VARIANTS_DEFAULT, "research": VARIANTS_RESEARCH}
+# Trade count preset (10 Dec 2026): NIFTY / SENSEX held from a few hours up to ~6 days. Variant 1 is
+# live; the rest enter 2–6 calendar days before the weekly expiry (any weekday) and change one thing
+# at a time: the 4H higher-lows rule off, the 1H trend in place of the 4H check, a 1H trigger, HIGH_VOL rules.
+NEAR = [2, 6]
+VARIANTS_TRADE_COUNT = [
+    {"name": "1 live (4H, 15m, 7–13 days)", "pullback_touch_atr": 0.25, "pullback_bars": 6},
+    {"name": "2 live rules, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6, "expiry_days": NEAR},
+    {"name": "3 4H without higher-lows, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6,
+     "expiry_days": NEAR, "h4_structure": False},
+    {"name": "4 1H trend instead of 4H, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6,
+     "expiry_days": NEAR, "h4_check": False, "h1_trend_check": True},
+    {"name": "5 1H trend + 1H trigger, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6,
+     "expiry_days": NEAR, "h4_check": False, "h1_trend_check": True, "trigger_tf": "1h"},
+    {"name": "6 1H trend + HIGH_VOL rules, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6,
+     "expiry_days": NEAR, "h4_check": False, "h1_trend_check": True, "high_vol": True},
+]
+PRESETS = {"pullback": VARIANTS_DEFAULT, "research": VARIANTS_RESEARCH, "trade_count": VARIANTS_TRADE_COUNT}
+PRESET_SYMBOLS = {"trade_count": ["NIFTY", "SENSEX"]}
+MTF_KEYS = ("h4_check", "h4_structure", "h1_trend_check", "trigger_tf")   # variant keys passed to spread_mtf
+OPTION_KEYS = ("regime_confirm_days", "adx_trend_exit", "slow_trend_filter", "use_invalidation", "expiry_days",
+               "high_vol", *MTF_KEYS)
+
+
+def variant_cfg(cfg: dict, var: dict, symbols: list[str]) -> dict:
+    """The spread settings for one variant: ``expiry_days`` [min, max] replaces each index's entry
+    window (any weekday)."""
+    if not var.get("expiry_days"):
+        return cfg
+    lo, hi = (int(x) for x in var["expiry_days"])
+    rules = {s: ({**cfg["symbols"][s], "min_days": lo, "max_days": hi, "weekdays": [0, 1, 2, 3, 4]}
+                 if s in symbols else cfg["symbols"][s]) for s in cfg["symbols"]}
+    return {**cfg, "symbols": rules}
+
+
+def _trend_before(daily: list[dict], day: str) -> str | None:
+    """HIGH_VOL's own trend ("up" / "down" / None) from the daily bars before ``day``."""
+    from backend.signals.regime import current_regime
+    i = bisect.bisect_left([b["ts"][:10] for b in daily], day)
+    return current_regime(daily[max(0, i - 300):i], high_vol_trend=True).get("trend") if i else None
 
 _state = {"status": "idle", "progress": None, "result": None, "error": None}
 _lock = threading.Lock()
@@ -166,11 +204,16 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
         for b in d["h1"]:
             h1_by_day[src][b["ts"][:10]].append(b)
 
+    from backend.options.spreads import (HIGH_VOL_EFFECTIVE, _vix_sessions_before, high_vol_cfg,
+                                         high_vol_sizing, high_vol_state)
     results = []
     for vi, var in enumerate(variants):
         mcfg = {**base_mtf, "pullback_touch_atr": float(var["pullback_touch_atr"]),
-                "pullback_bars": int(var["pullback_bars"])}
+                "pullback_bars": int(var["pullback_bars"]), **{k: var[k] for k in MTF_KEYS if k in var}}
+        vcfg = variant_cfg(cfg, var, symbols)
+        hv_days = int(high_vol_cfg(cfg)["vix_rise_days"])
         trades, signals, skipped = [], 0, defaultdict(int)
+        first_day: dict[str, date] = {}
         for symbol in symbols:
             src = trend_of[symbol]
             vh1, vh4, vm15 = views[src]
@@ -180,6 +223,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 continue
             book: dict | None = None
             d = max(start, date.fromisoformat(m15[0]["ts"][:10]))
+            first_day.setdefault(symbol, d)
             while d <= end:
                 iso = d.isoformat()
                 if not is_trading_day(d):
@@ -190,14 +234,14 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 if book:            # follow the open spread on this day's close and 1H closes
                     chain = store.chain(symbol, iso, book["expiry"])
                     val = sp_mod.value(book["legs"], sp_mod._prices(chain), sp_mod.is_debit(book["strategy"]))
-                    reason = sp_mod.exit_check(book, val, iso, book["exit_by"], cfg)
+                    reason = sp_mod.exit_check(book, val, iso, book["exit_by"], vcfg)
                     if not reason and val is not None and var.get("use_invalidation", True) and any(
                             invalidated(book["invalid"], book["direction"], b["close"]) for b in h1_by_day[src][iso]):
                         reason = "invalidated"
                     if reason and val is not None:
                         cost = cost_points(book, sp_mod._prices(chain), costs)
-                        res = sp_mod.pnl(book, val, cfg)
-                        one_r = sp_mod.one_r_points(book, cfg)
+                        res = sp_mod.pnl(book, val, vcfg)
+                        one_r = sp_mod.one_r_points(book, vcfg)
                         net = res["pnl_points"] - cost
                         trades.append({**book, "exit_date": iso, "exit_value": round(val, 2), "exit_reason": reason,
                                        "pnl_points": round(net, 2), "pnl_r": round(net / one_r, 3) if one_r else 0.0,
@@ -207,15 +251,27 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     d += timedelta(days=1)
                     continue
                 regime = _regime_before(data[src]["daily"], iso, var)
+                hv_trend = _trend_before(data[src]["daily"], iso) if regime == "HIGH_VOL" and var.get("high_vol") else None
+                vix_now = store.vix_on(iso) if regime == "HIGH_VOL" and var.get("high_vol") else None
+                vix_before = _vix_sessions_before(d, hv_days) if regime == "HIGH_VOL" and var.get("high_vol") else None
                 lo = bisect.bisect_left(vm15.ends, datetime.combine(d, time(0, 0)))
                 hi = bisect.bisect_right(vm15.ends, datetime.combine(d, time(23, 59)))
-                fired = None
+                fired, eff, hv_state = None, regime, None
                 for k in range(lo, hi):
                     now = vm15.ends[k] + timedelta(minutes=2)
-                    out = evaluate(regime, vh1.upto(now, 400), vh4.upto(now, 150), vm15.upto(now, 120), now, mcfg)
+                    h1_now = vh1.upto(now, 400)
+                    eff, hv_state = regime, None
+                    if regime == "HIGH_VOL" and var.get("high_vol"):   # 4 Dec 2026 HIGH_VOL split, as live
+                        hv_state, _ = high_vol_state(hv_trend, h1_now, vix_now, vix_before, None, cfg)
+                        eff = HIGH_VOL_EFFECTIVE.get(hv_state)
+                        if not eff:
+                            continue
+                    out = evaluate(eff, h1_now, vh4.upto(now, 150), vm15.upto(now, 120), now, mcfg)
                     if out.get("signal"):
                         fired = out["signal"]
                         break
+                if regime == "HIGH_VOL" and var.get("high_vol") and not fired and hv_state:
+                    skipped[f"HIGH_VOL {hv_state.replace('_', ' ')}: no signal"] += 1
                 if not fired:
                     d += timedelta(days=1)
                     continue
@@ -231,19 +287,23 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     skipped["no option file that day"] += 1
                     d += timedelta(days=1)
                     continue
-                c = sp_mod.candidate(symbol, d, cfg, lambda day, e: store.chain(symbol, day, e), lambda day: exps,
-                                     regime, store.vix_on(iso))
+                ccfg = {**vcfg, **high_vol_sizing(hv_state, cfg)} if hv_state else vcfg
+                c = sp_mod.candidate(symbol, d, ccfg, lambda day, e: store.chain(symbol, day, e), lambda day: exps,
+                                     eff, store.vix_on(iso))
                 if not c["ok"]:
                     skipped[sp_mod._skip_key(c["reason"], c.get("strategy"))] += 1
                     d += timedelta(days=1)
                     continue
                 book = {k: c[k] for k in ("symbol", "signal_date", "expiry", "strategy", "legs", "credit", "width",
                                           "lot_size", "lots", "regime", "vix", "exit_by")}
-                book.update(direction=fired["direction"], invalid=fired.get("invalid"), signal_ts=fired["signal_ts"])
+                book.update(direction=fired["direction"], invalid=fired.get("invalid"), signal_ts=fired["signal_ts"],
+                            regime=f"HIGH_VOL {hv_state.replace('_', ' ')}" if hv_state else regime,
+                            days_to_expiry=(date.fromisoformat(c["expiry"]) - d).days)
                 d += timedelta(days=1)
             if book:
                 skipped["still open at the end"] += 1
-        results.append({"variant": var, "signals": signals, "trades": trades, "skipped": dict(skipped)})
+        results.append({"variant": var, "signals": signals, "trades": trades, "skipped": dict(skipped),
+                        "first_day": first_day})
 
     def stats(rows: list[dict]) -> dict:
         s = sp_mod._stats(rows)
@@ -255,20 +315,35 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 "total_inr": round(sum(x["pnl_inr"] for x in rows), 0),
                 "avg_inr": round(sum(x["pnl_inr"] for x in rows) / len(rows), 0)}
 
+    def per_week(n: int, first: date | None, last: date) -> float | None:
+        """Trades per week over the days the variant could trade (10 Dec 2026)."""
+        if first is None or last < first:
+            return None
+        return round(n / max(((last - first).days + 1) / 7, 1e-9), 2)
+
     out_rows = []
     for r in results:
         t = r["trades"]
+        firsts = r["first_day"]
+        first_all = min(firsts.values()) if firsts else None
+        sym_stats = {}
+        for s_ in symbols:
+            rows_s = [x for x in t if x["symbol"] == s_]
+            sym_stats[s_] = {**stats(rows_s), "per_week": per_week(len(rows_s), firsts.get(s_), end)}
         row = {"name": r["variant"]["name"], "pullback_touch_atr": r["variant"]["pullback_touch_atr"],
                "pullback_bars": r["variant"]["pullback_bars"],
-               "options": {k: r["variant"][k] for k in ("regime_confirm_days", "adx_trend_exit", "slow_trend_filter",
-                                                        "use_invalidation") if k in r["variant"]},
-               "signal_days": r["signals"], "all": stats(t),
-               "by_symbol": {s: stats([x for x in t if x["symbol"] == s]) for s in symbols},
+               "options": {k: r["variant"][k] for k in OPTION_KEYS if k in r["variant"]},
+               "signal_days": r["signals"], "all": {**stats(t), "per_week": per_week(len(t), first_all, end)},
+               "by_symbol": sym_stats,
+               "by_regime": {k: stats([x for x in t if x.get("regime") == k])
+                             for k in sorted({x.get("regime") or "?" for x in t})},
+               "by_days_to_expiry": {str(k): stats([x for x in t if x.get("days_to_expiry") == k])
+                                     for k in sorted({x.get("days_to_expiry") for x in t if x.get("days_to_expiry") is not None})},
                "by_exit": {k: stats([x for x in t if x["exit_reason"] == k])
                            for k in sorted({x["exit_reason"] for x in t})},
                "skipped": dict(sorted(r["skipped"].items(), key=lambda kv: -kv[1])),
-               "trades": [{k: x.get(k) for k in ("symbol", "signal_ts", "strategy", "credit", "width", "exit_date",
-                                                 "exit_reason", "pnl_r", "pnl_inr")} for x in t][-60:]}
+               "trades": [{k: x.get(k) for k in ("symbol", "signal_ts", "strategy", "regime", "days_to_expiry", "credit",
+                                                 "width", "exit_date", "exit_reason", "pnl_r", "pnl_inr")} for x in t][-60:]}
         if split_date:
             cut = split_date.isoformat()
             row["by_period"] = {"train": stats([x for x in t if x["signal_date"] < cut]),
@@ -284,6 +359,8 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 "Only days with stored 1H and 15-minute (or 5-minute) index bars can signal — see coverage.",
                 "RBI/Budget before expiry blocks the spread here (live opens it at half size).",
                 "SENSEX uses NIFTY's bars and regime; BANKNIFTY needs its own 15-minute/5-minute history.",
+                "Days to expiry are calendar days; the trade-count preset tests NIFTY and SENSEX only.",
+                "HIGH_VOL rules: VIX is that day's close; an RBI/Budget before expiry blocks the spread here.",
                 "Costs: the research cost model."]}
 
 
@@ -294,7 +371,8 @@ def status() -> dict:
         return dict(_state)
 
 
-def start_job(start: date, end: date, variants: list[dict] | None, split_date: date | None) -> dict:
+def start_job(start: date, end: date, variants: list[dict] | None, split_date: date | None,
+              symbols: list[str] | None = None) -> dict:
     with _lock:
         if _state["status"] == "running":
             return {"status": "busy"}
@@ -306,7 +384,7 @@ def start_job(start: date, end: date, variants: list[dict] | None, split_date: d
 
     def body() -> None:
         try:
-            res = run(start, end, variants, split_date, progress=progress)
+            res = run(start, end, variants, split_date, symbols=symbols, progress=progress)
             with _lock:
                 _state.update(status="done", result=res, progress=None)
         except Exception as exc:  # report, don't crash the server
