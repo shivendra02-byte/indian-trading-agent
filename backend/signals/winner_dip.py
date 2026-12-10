@@ -282,9 +282,36 @@ def find_all(bars: Sequence[dict], cfg: dict | None = None, start: int = 0,
     return out
 
 
+def _why(r: dict) -> str:
+    return r.get("reject_reason") or ""
+
+
+def _data_fail(r: dict) -> bool:
+    st = r.get("stages") or []
+    eligibility = bool(st) and st[0].get("stage") == "eligibility" and st[0].get("decision") == "fail"
+    return (eligibility and not _why(r).startswith(("turnover", "on NSE surveillance"))) or _why(r).startswith("only ")
+
+
+# 10 Dec 2026: the scan's checks in the order they run (daily_cash_scan, then detect_at / _build).
+FUNNEL_STEPS = [
+    ("not on NSE surveillance", lambda r: _why(r).startswith("on NSE surveillance")),
+    ("enough clean daily data", _data_fail),
+    ("turnover above the floor", lambda r: _why(r).startswith("turnover")),
+    ("closed above the previous day's high", lambda r: _why(r) == "no close above the previous bar's high"),
+    ("NIFTY filter", lambda r: "NIFTY" in _why(r) and not _why(r).startswith("strength vs NIFTY")),
+    ("12-1 momentum at or above the minimum", lambda r: _why(r).startswith("12-1 momentum")),
+    ("stock in an uptrend", lambda r: _why(r).startswith("not in an uptrend")),
+    ("dip to the 20-day average", lambda r: _why(r).startswith((
+        "no dip", "ATR not", "dip only", "dip closed below", "already triggered", "pullback volume"))
+        or "average not rising" in _why(r)),
+    ("stronger than NIFTY", lambda r: _why(r).startswith("strength vs NIFTY")),
+    ("stop within limits", lambda r: _why(r).startswith("stop ")),
+]
+
+
 def run_scan(now: datetime | None = None, force: bool = False,
              results_fetch: Callable[[str], date | None] | None = None) -> dict:
     """Daily scan after the NSE close (with the other cash scans)."""
     from backend.signals.daily_cash_scan import run_daily_scan
     return run_daily_scan(SEGMENT, SETUP, settings(), candidate, "Dip-in-a-winner scan", now=now, force=force,
-                          results_fetch=results_fetch)
+                          results_fetch=results_fetch, funnel_steps=FUNNEL_STEPS)

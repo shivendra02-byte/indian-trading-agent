@@ -97,6 +97,17 @@ class HourlyScanTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertTrue(blk.call_args_list)
         self.assertEqual(blk.call_args.args[1], [{"setup": "breakout", "directions": ["long"], "regimes": ["SIDEWAYS"]}])
 
+    def test_scan_stores_a_funnel(self):
+        """10 Dec 2026: instruments left after each check, in order (``detail.funnel``)."""
+        from backend.signals.cash_swing import latest_run
+        self.assertEqual(self.scan()["status"], "ok")
+        f = (latest_run(segment="fno_1h") or {}).get("detail", {}).get("funnel")
+        self.assertTrue(f)
+        self.assertEqual(f[0]["step"], "checked")
+        self.assertEqual(f[-1]["step"], "shortlisted")
+        lefts = [x["left"] for x in f]
+        self.assertEqual(lefts, sorted(lefts, reverse=True))
+
     def test_breakout_recorded_with_lots_and_expiry_safe_time_stop(self):
         from backend.journal.store import list_records
         result = self.scan()
