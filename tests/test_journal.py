@@ -108,6 +108,35 @@ class TrackerAndLearningTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertGreater(rec["pnl_rupees"], 19_000)
         self.assertLess(rec["pnl_rupees"], 20_000)  # ₹20k gross minus charges
 
+    def test_stock_without_hourly_bars_fills_on_the_daily_bar(self):
+        """10 Dec 2026: a NIFTY 500 stock outside F&O has daily bars only (SAILIFE stayed
+        "waiting for the limit entry" for days). The entry day's daily bar is the entry bar."""
+        from backend.marketdata.candles import save_candles
+        from backend.journal.store import add_records, list_records
+        from backend.journal.tracker import track_open_records
+        save_candles(777, "day", [
+            {"date": "2026-11-23T00:00:00", "open": 101, "high": 102, "low": 99.5, "close": 101.5, "volume": 1},
+            {"date": "2026-11-24T00:00:00", "open": 101.5, "high": 103, "low": 101, "close": 102.5, "volume": 1},
+            {"date": "2026-11-25T00:00:00", "open": 103, "high": 108.4, "low": 102.5, "close": 108, "volume": 1}])
+        add_records([dict(segment="high52", instrument_token=777, exchange="NSE", signal_date="2026-11-20",
+                          symbol="NOFNO", setup="high52", direction="long", regime="STRONG_UP", score=70,
+                          decision="approved", entry=100.0, stop=96.0, target=108.0, rr=2.0, atr=2.0,
+                          entry_date="2026-11-23", fill_until="2026-11-23T11:00", time_stop_date="2026-12-02")])
+        track_open_records()
+        rec = list_records("symbol = 'NOFNO'")[0]
+        self.assertEqual(rec["fill_price"], 100.0)
+        self.assertEqual((rec["track_status"], rec["exit_reason"]), ("closed", "target"))
+
+    def test_no_daily_bar_yet_stays_pending(self):
+        from backend.journal.store import add_records, list_records
+        from backend.journal.tracker import track_open_records
+        add_records([dict(segment="high52", instrument_token=778, exchange="NSE", signal_date="2026-11-20",
+                          symbol="NOBARS", setup="high52", direction="long", regime="STRONG_UP", score=70,
+                          decision="approved", entry=100.0, stop=96.0, target=108.0, rr=2.0, atr=2.0,
+                          entry_date="2026-11-23", fill_until="2026-11-23T11:00", time_stop_date="2026-12-02")])
+        track_open_records()
+        self.assertEqual(list_records("symbol = 'NOBARS'")[0]["track_status"], "pending")
+
     def test_learning_report_answers_questions_and_flags_small_samples(self):
         from backend.journal.learning import report
         from backend.journal.tracker import track_open_records

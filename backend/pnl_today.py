@@ -170,16 +170,22 @@ def taken_rows(today: date) -> list[dict]:
     from backend.journal.store import list_records
     iso = today.isoformat()
     out = []
-    recs = list_records("user_action = 'taken' AND user_fill_price IS NOT NULL AND (track_status = 'open' OR "
-                        "(track_status = 'closed' AND substr(exit_ts, 1, 10) = ?))", (iso,), limit=1000)
+    # 10 Dec 2026: a trade marked Taken without your fill price (SWIGGY ORB, 9 Dec) used to drop out of
+    # "Your trades" while the total also left it out of the system book, so it counted nowhere.
+    # Without your fill the rules' fill is used, and the row says so.
+    recs = list_records("user_action = 'taken' AND (user_fill_price IS NOT NULL OR fill_price IS NOT NULL) AND "
+                        "(track_status = 'open' OR (track_status = 'closed' AND substr(exit_ts, 1, 10) = ?))",
+                        (iso,), limit=1000)
     for rec in recs:
         s = 1 if rec["direction"] == "long" else -1
         risk = abs(rec["entry"] - rec["stop"])
-        fill, exit_price = rec["user_fill_price"], rec.get("user_exit_price")
+        own_fill = rec.get("user_fill_price") is not None
+        fill, exit_price = (rec["user_fill_price"] if own_fill else rec["fill_price"]), rec.get("user_exit_price")
         qty, per_point = _qty(rec)
-        base = {"book": "mine", "id": rec["id"], "name": rec["symbol"], "direction": rec["direction"],
+        base = {"book": "mine", "id": rec["id"], "journal_id": rec["id"], "name": rec["symbol"],
+                "direction": rec["direction"],
                 "segment": f"{SEGMENT_LABELS.get(rec['segment'], rec['segment'])} (journal)", "setup": rec["setup"],
-                "entry": fill}
+                "entry": fill, **({} if own_fill else {"fill_note": "your fill not entered: the rules' fill is used"})}
         if exit_price:
             out.append({**base, "state": "closed", "at": rec.get("exit_ts"), "price": exit_price,
                         "r": _r(s * (exit_price - fill) / risk) if risk else None,
@@ -200,6 +206,8 @@ def taken_rows(today: date) -> list[dict]:
                         "price": last, "r": _r(s * (last - fill) / risk) if risk and last is not None else None,
                         "pnl": _r(s * (last - fill) * qty * per_point) if last is not None else None,
                         "note": None if last is not None else "no bars yet"})
+        if base.get("fill_note"):
+            out[-1]["note"] = "; ".join(x for x in (base["fill_note"], out[-1].get("note")) if x)
     return out
 
 
@@ -302,7 +310,9 @@ def today_summary(today: date | None = None) -> dict:
     order = {"closed": 0, "awaiting_exit": 1, "open": 2, "pending": 3}
     for rows in (mine, system):
         rows.sort(key=lambda x: (order[x["state"]], str(x.get("at") or "")))
-    both = _totals(mine + [x for x in system if not x.get("taken")])     # a trade you took counts once
+    counted = {x["journal_id"] for x in mine if x.get("journal_id") is not None}
+    # a trade you took counts once, as yours — only when it is in "Your trades" (10 Dec 2026)
+    both = _totals(mine + [x for x in system if not (x.get("taken") and x["id"] in counted)])
     for row in mine + system:      # an open trade still priced at an earlier day's bar
         row["stale"] = row["state"] == "open" and not row.get("live") and bool(row.get("at")) and str(row["at"])[:10] < today.isoformat()
     from backend.marketdata.live import feed, settings as live_settings

@@ -262,6 +262,22 @@ class TodayPnlTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertTrue(system[0]["taken"])
         self.assertEqual(out["total"]["realised_pnl"], 5_000.0)           # counted once, as yours
 
+    def test_taken_without_your_fill_still_counts(self):
+        """10 Dec 2026: SWIGGY ORB marked Taken with no fill price showed under the system book only,
+        "Your trades" was empty and the total said ₹0."""
+        from backend.journal.store import list_records, set_user_action
+        from backend.pnl_today import today_summary
+        self._journal("SWIGGY", "approved", "closed", exit_ts=f"{self.DAY}T10:25:00", exit_price=98.0,
+                      pnl_r=-1.0, pnl_rupees=-5_000.0, fill_price=100.0, qty=5)
+        set_user_action(list_records("symbol = 'SWIGGY'")[0]["id"], "taken")
+        out = today_summary(datetime.fromisoformat(self.DAY).date())
+        mine = out["mine"]["rows"]
+        self.assertEqual([r["name"] for r in mine], ["SWIGGY"])
+        self.assertEqual(mine[0]["entry"], 100.0)                         # the rules' fill
+        self.assertIn("your fill not entered", mine[0]["note"])
+        self.assertEqual(mine[0]["r"], -1.0)
+        self.assertEqual(out["total"]["realised_r"], -1.0)                # counted once, not zero times
+
     def test_api(self):
         from tests._support import fresh_test_client, login
         with fresh_test_client() as client:
