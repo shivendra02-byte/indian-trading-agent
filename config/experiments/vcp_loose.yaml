@@ -238,6 +238,7 @@ global:
 
 instruments:
   stock_futures:
+    min_stop_daily_atr: null       # 10 Dec 2026 experiment (off live): no stop closer than this many daily ATR(14) (hourly-ATR stops held overnight are gapped through); sizing keeps 1% risk
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
     orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
@@ -296,6 +297,7 @@ instruments:
       short_stages: [3, 4]         # ... no shorts in Stage 1/2
       require_stage: true
   index_futures:
+    min_stop_daily_atr: null       # 10 Dec 2026 experiment (off live): no stop closer than this many daily ATR(14) (hourly-ATR stops held overnight are gapped through); sizing keeps 1% risk
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
     primary_tf: 60minute

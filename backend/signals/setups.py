@@ -250,6 +250,10 @@ def _pullback(bars, ctx, s) -> tuple[bool, str, int, dict]:
         return False, "no confirmed swing to define trend structure", 0, {}
     if any(s * (b["close"] - before[-1]) <= 0 for b in bars[last_peak_i:]):
         return False, "pullback broke trend structure", 0, {}
+    # 10 Dec 2026 experiment (``stop: pullback_low``): the stop goes under the pullback's own low
+    # (the last ``touch_bars`` bars, signal bar included) instead of the last confirmed swing, which is often older and further.
+    if _extra(st, "stop", "swing") == "pullback_low":
+        ctx["stop_anchor"] = min(b["low"] for b in recent) if s > 0 else max(b["high"] for b in recent)
     return True, "", 5 if band_ok else 0, {"rsi_turn": band_ok,
                                            "volume": ctx["vol_ratio"] >= st.volume_multiplier}
 
@@ -471,8 +475,13 @@ def _range_reversal(bars, ctx, s) -> tuple[bool, str, int, dict]:
 # --- Stage 5: trade construction (stop / target) ----------------------------------
 
 def geometry(bars, ctx, s, max_stop_pct: float | None = None, min_rr: float | None = None,
-             cap_stop_atr: float | None = None, max_target_atr: float | None = None) -> dict:
-    """``cap_stop_atr``: a structural stop wider than ``max_stop_atr`` is placed at this many ATR
+             cap_stop_atr: float | None = None, max_target_atr: float | None = None,
+             min_stop_points: float | None = None) -> dict:
+    """``min_stop_points`` (10 Dec 2026 experiment, per book ``min_stop_daily_atr`` × daily ATR): a stop
+    closer than this to the entry is widened to it (an hourly-ATR stop held overnight is often taken out
+    by the next open); sizing keeps 1% risk, so fewer lots. A widened stop skips the ``max_stop_atr``
+    check (the width is by design) but not ``max_stop_pct``.
+    ``cap_stop_atr``: a structural stop wider than ``max_stop_atr`` is placed at this many ATR
     from the entry instead of rejecting the trade (MCX breakdown shorts, agreed 25 Nov 2026).
     ``max_target_atr`` (3 Dec 2026, per book): a level/no-level target further than this many ATR
     from the entry is pulled in to it, but never below ``min_rr`` R (the trade is not rejected)."""
@@ -491,6 +500,14 @@ def geometry(bars, ctx, s, max_stop_pct: float | None = None, min_rr: float | No
         stop = entry - s * g.min_stop_atr * a
     risk = s * (entry - stop)
     stop_type = None
+    floored = False
+    if min_stop_points and risk < min_stop_points:
+        floored_from = risk / a if a else None
+        stop = entry - s * min_stop_points
+        risk = min_stop_points
+        floored = True
+        stop_type = (f"widened to the daily-ATR floor (was {floored_from:.1f} ATR)"
+                     if floored_from is not None else "widened to the daily-ATR floor")
     if cap_stop_atr is not None and a and risk > cap_stop_atr * a:
         structural = risk / a
         stop = entry - s * cap_stop_atr * a
@@ -500,7 +517,7 @@ def geometry(bars, ctx, s, max_stop_pct: float | None = None, min_rr: float | No
               "stop_atr": round(risk / a, 2) if a else None}
     if stop_type:
         result["stop_type"] = stop_type
-    if risk > g.max_stop_atr * a + 1e-9:
+    if not floored and risk > g.max_stop_atr * a + 1e-9:
         return {**result, "ok": False, "reason": f"stop too wide ({risk / a:.1f} ATR > {g.max_stop_atr})"}
     if max_stop_pct is not None and risk / entry > max_stop_pct:
         return {**result, "ok": False, "reason": f"stop too wide ({100 * risk / entry:.1f}% of price)"}
@@ -613,8 +630,12 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
              volume_available: bool = True, stock_regime: str | None = None,
              breakdown_shorts: dict | None = None, selection_mode: str | None = None,
              max_target_atr: float | None = None, require_permission: bool = False,
-             htf_mode: str | None = None, book: str | None = None) -> list[dict]:
+             htf_mode: str | None = None, book: str | None = None,
+             daily_atr: float | None = None) -> list[dict]:
     """Check every setup for each direction.
+
+    ``daily_atr`` (10 Dec 2026): the instrument's daily ATR(14); with the book's
+    ``min_stop_daily_atr`` (experiment, off live) no stop is placed closer than that many daily ATR.
 
     ``book`` (7 Dec 2026): the journal segment scanned; variant setups (``VARIANT_SETUPS``) run only
     for the books their strategy lists. A variant may name ``scored_confirmations`` (e.g. ``[2h]``):
@@ -664,6 +685,9 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
         return {k: v.model_dump() for k, v in cfg.global_.permissions.get(r, {}).items()}
 
     min_shortlist = cfg.global_.scoring.min_shortlist_score
+    book_cfg = cfg.instruments.get(book) if book else None
+    floor_k = ((getattr(book_cfg, "model_extra", None) or {}).get("min_stop_daily_atr") if book_cfg else None)
+    stop_floor = float(floor_k) * daily_atr if floor_k and daily_atr else None
     out = []
     for setup in setups:
         ctx = dict(contexts[setup])    # per-direction copies below: setups write stop/target hints into it
@@ -747,7 +771,7 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
             # Stage 5 (trade construction) runs before scoring: the score uses R:R and stop quality.
             geo = geometry(bars, ctx, s, max_stop_pct,
                            cap_stop_atr=breakdown_shorts.get("cap_stop_atr") if breakdown else None,
-                           max_target_atr=max_target_atr)
+                           max_target_atr=max_target_atr, min_stop_points=stop_floor)
             cand.update({k: v for k, v in geo.items() if k not in ("ok", "reason")})
             if not geo["ok"]:
                 cand["reject_reason"] = geo["reason"]

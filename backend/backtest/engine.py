@@ -51,6 +51,14 @@ _SURVIVORSHIP_CASH = ("Universe is today's F&O list plus today's NIFTY 500: stoc
 CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders")
 
 
+def _daily_atr_of(daily: list[dict] | None) -> float | None:
+    """Daily ATR(14) of the last completed daily bar (``min_stop_daily_atr`` experiments)."""
+    if not daily or len(daily) < 15:
+        return None
+    from backend.signals.indicators import atr
+    return atr(daily, 14)[-1]
+
+
 def _floor(stock: dict, default: float) -> float:
     """₹ turnover floor: the strategy's own for F&O stocks, the NIFTY 500 floor for the others."""
     from backend.marketdata.cash_universe import min_turnover_for
@@ -616,6 +624,8 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
         own_vol = _vol_states(daily, instrument)
         views = {tf: hours_view(hourly, int(tf[0])) for tf in ("2h", "4h")}
         daily_cache: dict[str, tuple] = {}
+        daily_atr_cache: dict[str, float | None] = {}
+        floor_on = bool((inst.model_extra or {}).get("min_stop_daily_atr"))
         for j, bar in enumerate(hourly):
             day = bar["ts"][:10]
             if day not in days:
@@ -638,6 +648,9 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                                  else {"regime": "UNSTABLE"}, htf_trend(ctx_daily) or 0.0 if ctx_daily else 0.0)
                 daily_cache[day] = (ctx_daily, rs, regime_at(stock_labels, k - 1) if k else None, own_trend, k - 1)
             ctx_daily, rs, own_regime, own_trend, own_k = daily_cache[day]
+            if day not in daily_atr_cache:
+                daily_atr_cache[day] = _daily_atr_of(ctx_daily) if floor_on else None
+            d_atr = daily_atr_cache[day]
 
             def view(tf: str) -> list[dict]:
                 if tf == "day":
@@ -655,7 +668,7 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                              min_primary_bars=inst.min_primary_bars, volume_available=volume_available,
                              stock_regime=own_regime, selection_mode=(inst.model_extra or {}).get("selection_mode"),
                              require_permission=bool((inst.model_extra or {}).get("shortlist_requires_permission")),
-                             book=instrument)
+                             book=instrument, daily_atr=d_atr)
             apply_blocked_setups(cands, (inst.model_extra or {}).get("blocked_setups"), regime)
             drop_duplicate_levels(cands)
             if trend_cfg and own_trend:

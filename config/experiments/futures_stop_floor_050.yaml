@@ -1,0 +1,1130 @@
+# Experiment (10 Dec 2026): the live rules with no stock/index-futures stop closer than 0.5 daily ATR(14).
+# Backtest #53 lost -80R over 55 gap stops: hourly-ATR stops held overnight sit inside the normal
+# overnight gap. A wider stop means fewer lots (1% risk kept); one lot over the risk limit is still rejected.
+# Judge on the test half of a split stock_futures_proxy run (split 2026-06-01) against `current`.
+# Regenerate from the live YAML if the live rules change before it is decided.
+# Decision engine configuration — the single source of trading parameters.
+#
+# Principle: Python makes the trading decisions with these deterministic rules.
+# The AI panel analyses, challenges and validates them; the Risk Manager has veto.
+#
+# Layers (later layers refine earlier ones):
+#   1. global       — risk, limits, AI limits, scoring, system controls
+#   2. instruments  — per instrument type (timeframes, direction, holding, liquidity)
+#   3. strategies   — per setup (pullback, breakout, range_reversal)
+#
+# Every journal record stores the rule_version (hash of this file) it was made
+# under, so results can be compared across versions and any change rolled back.
+# Values are initial paper-trading parameters, not proven optimal thresholds.
+# Changes go through: learning recommendation → backtest → out-of-sample paper
+# validation → your approval → edit here → `sudo ita-update`.
+
+version: 1
+
+global:
+  capital: 1000000                 # ₹10,00,000 starting capital (paper)
+  system:
+    paper_trading_only: true       # must stay true
+    live_order_execution: false    # must stay false — the app never places orders
+    averaging_down: false          # never add to a losing position
+    forced_trades: false           # no trade is a valid outcome; never fill a quota
+  risk:
+    risk_per_trade_pct: 1.0
+    max_open_positions: 10         # F&O book (stock/index futures, options, MCX); raised from 3 on 22 Nov 2026
+    max_open_risk_pct: 10.0        # 10 positions x 1% risk (raised from 3% with the position limit)
+    max_margin_blocked_pct: 60
+    max_total_deployed_pct: 85     # F&O margin + cash swing holdings
+  limits:
+    max_new_trades_day: 5
+    max_new_trades_week: 15
+    max_ai_evaluations_day: 13     # total cap; per-book shares in ai_panel.reviews_per_day (9 → 13 on 7 Dec 2026 for the new live setups)
+    one_open_trade_per_instrument: true   # agreed 22 Nov 2026: no stacking signals on an open position
+  drawdown:
+    daily_loss_pct: 2.0            # stop new trades for the day
+    weekly_loss_pct: 4.0           # half size next week
+    peak_drawdown_pct: 10.0        # pause everything; manual review
+  scoring:
+    min_shortlist_score: 60
+    min_rr: 2.0
+    weights:                       # must add up to 100
+      htf_trend: 25
+      setup_quality: 25
+      volume_oi: 15
+      rr_stop: 15
+      regime_fit: 10
+      relative_strength: 10        # stocks only; others are scored out of 90 and scaled to 100
+  geometry:
+    stop_buffer_atr: 0.25          # beyond the latest confirmed swing
+    min_stop_atr: 1.0
+    max_stop_atr: 3.0
+    max_rr: 4.0                    # target cap
+    no_level_rr: 3.0               # target when there is no level ahead
+    swing_fractal_bars: 2          # 5-bar fractal
+  regime:
+    high_vol_ratio: 1.5            # 20d realised vol vs its 120d average
+    adx_period: 14
+    adx_trend_min: 25
+    adx_sideways_max: 20
+    adx_moderate_min: 20           # agreed 24 Nov 2026: EMAs aligned + sloping with ADX 20-25 → MODERATE_UP / MODERATE_DOWN (was UNSTABLE); null = off
+    ema_slope_bars: 10
+    instability_changes: 3         # label changes within the window → UNSTABLE
+    instability_window: 10
+    min_daily_bars: 200
+  permissions:                     # setup × regime → allowed directions (+ options)
+    STRONG_UP:
+      pullback: {directions: [long], risk_mult: 1.0, preferred: true}
+      breakout: {directions: [long], risk_mult: 1.0, preferred: true}
+    STRONG_DOWN:
+      pullback: {directions: [short], risk_mult: 1.0, preferred: true}
+      breakout: {directions: [short], risk_mult: 1.0, preferred: true}
+    MODERATE_UP:                   # 27 Nov 2026: longs allowed in a moderate uptrend (was {} = none since 24 Nov)
+      pullback: {directions: [long], risk_mult: 1.0, preferred: true}
+      breakout: {directions: [long], risk_mult: 1.0, preferred: true}
+    MODERATE_DOWN:                 # agreed 24 Nov 2026: futures may short a moderate downtrend (cash swing is long-only)
+      pullback: {directions: [short], risk_mult: 1.0, preferred: true}
+      breakout: {directions: [short], risk_mult: 1.0, preferred: true}
+    SIDEWAYS:
+      range_reversal: {directions: [long, short], risk_mult: 1.0, preferred: true}
+      breakout: {directions: [long, short], risk_mult: 1.0, preferred: false, min_volume_ratio: 2.0}
+    HIGH_VOL:
+      pullback: {directions: [long, short], risk_mult: 0.5, preferred: false, with_trend_only: true}
+    UNSTABLE: {}
+  trailing_shadow:                 # recorded next to the fixed exit; not used for exits
+    start_r: 1.5
+    trail_atr: 2.0
+  ai_panel:                        # agreed 22 Nov 2026: AI reviews every shortlisted trade
+    enabled: true
+    min_confidence: 60             # approve only at 60+ confidence
+    notify_telegram: true          # Telegram alert for every approved trade
+    notify_unreviewed: true        # ...and for shortlisted trades past the daily AI limit (marked "rules only")
+    notify_limit_blocks: true      # one note a day per portfolio limit that blocks a shortlisted trade (23 Nov 2026)
+    timeout_seconds: 90
+    reviews_per_day:               # agreed 23 Nov 2026: each book has its own share of the daily reviews
+      futures: 6                   # stock + index futures; 7 Dec 2026: 3 → 6 (ORB on stocks in play, RSI fades, first-half-hour momentum and the wide/10-bar setups went live)
+      mcx: 3                       # 25 Nov 2026: 1 → 2; 7 Dec 2026: 2 → 3 (first-half-hour momentum, wide/10-bar setups)
+      cash: 2                      # 52-week-high breakouts (7 Dec 2026); cash swing, reversal and VCP are shadow / retired
+      option_spreads: 2            # 30 Nov 2026: 1 → 2 (a later signal the same day, or the other index)
+    top_per_scan: 1                # only the top-scoring shortlisted trade of each scan goes to the AI
+    top_per_scan_books: {mcx: 2, cash: 2, futures: 2}   # 25 Nov 2026: MCX best 2 per scan; 3 Dec: cash too; 7 Dec: futures too (more live setups per bar)
+    reserved_after:
+      futures: {after: "13:15", reviews: 2}   # 7 Dec 2026: 2 futures reviews kept for scans from 13:15 (incl. the 15:05 first-half-hour trade)
+    shadow_review:                 # 4 Dec 2026: also review trades the live panel skipped; verdict stored only (no alert, no change)
+      enabled: true
+      max_per_day: 10              # its own budget, outside max_ai_evaluations_day
+      include_shadow_strategies: false
+    rules_only_setups: {}          # 9 Dec 2026: was {fhm: 3}; first-half-hour momentum moved to shadow the same day
+    prompt_daily_bars: 60          # 9 Dec 2026: price history the AI sees (was 20 daily / 12 intraday)
+    prompt_intraday_bars: 30
+    shadow_ideas:                  # 7 Dec 2026: shadow-strategy trades sent as labelled ideas (rules only, unproven; no limits, no stop-move messages)
+      enabled: true
+      max_per_day: 4
+      max_per_scan: 1
+      exclude: [fhm]               # 9 Dec 2026: first-half-hour momentum is shadow but not sent as an idea
+  volatility:                      # 9 Dec 2026: volatility state per instrument + its market, separate from the direction regime (backend/signals/volatility.py). OFF live — rule sets vol_states*
+    enabled: false
+    books: [cash_swing, winner_dip, sector_leaders, high52, stock_futures, index_futures, mcx, option_spreads]
+    rv_days: 20                    # realised volatility of 20 bars ...
+    rv_base_days: 120              # ... against its own average over 120 bars
+    enter_ratio: 1.5               # HIGH after enter_bars bars in a row at or above this ratio
+    enter_bars: 2
+    exit_ratio: 1.2                # HIGH ends only after exit_bars bars below this ratio AND ATR expansion below exit_atr_ratio
+    exit_atr_ratio: 1.1
+    exit_bars: 3
+    require_atr_confirm: false     # true: HIGH also needs ATR expansion >= atr_expansion or ATR percentile >= atr_pct_high
+    atr_period: 14
+    atr_avg_bars: 50               # ATR expansion = ATR / its 50-bar average (ATR as % of the close)
+    atr_expansion: 1.3
+    atr_pct_bars: 252
+    atr_pct_high: 85
+    extreme_rv_ratio: 2.0          # EXTREME at once: ratio >= 2.0 ...
+    extreme_atr_pct: 95            # ... or ATR percentile >= 95 while the ratio is above enter_ratio
+    extreme_pct_needs_rv: true
+    shock_tr_atr: 2.0              # notes only: a bar's range >= 2 ATR, or a gap >= 2% from the previous close
+    shock_gap_pct: 2.0
+    size: {both_high: 0.5, one_high: 0.75, extreme: 0.25}   # risk multiplier (instrument / market); extreme 0 = no new trade
+  shadow_strategies:               # agreed 23 Nov 2026: scanned + journal-tracked, no AI review, no Telegram
+    - fhm                          # 9 Dec 2026: first-half-hour momentum back to shadow (time-stop exits ~-0.1R, edge unproven)
+    - cup_handle
+    - wolfe
+    - nifty_options                # NIFTY option buying: RETIRED 7 Dec 2026 (instruments.nifty_options.enabled: false)
+    - trend_pullback               # NSE futures 4H → 2H → 1H trend pullback (25 Nov 2026), shadow until compared
+    - trendline_bounce             # chart-pattern trades (7 Dec 2026): shadow until the study and the live record agree
+    - trendline_break
+    - triangle_breakout
+    - reversal                     # trend reversal (stretch → exhaustion → structure break) on futures/MCX + cash (25 Nov 2026)
+    - cash_reversal                # the cash reversal book (replaces Wolfe Wave)
+    - vcp                          # Minervini VCP breakouts (cash), shadow until backtested
+    - nr7                          # NR7 breakouts (stock futures), shadow until its backtest shows an edge (4 Dec 2026)
+                                   # 7 Dec 2026: orb (stocks in play), rsi14_fade and rsi2_fade (200-day filter) are LIVE
+    - sector_leaders               # 9 Dec 2026: strongest stocks of trending sectors (cash), shadow until its backtest's test half shows an edge
+    - cash_swing                   # 4 Dec 2026 trim: flat before costs (batch #1: 45 trades, 0.00R) → shadow until a trimmed version proves itself
+  my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
+    interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
+    atr_period: 14
+    breakeven_at_r: 1.0            # stop to entry once a bar closes 1R in favour...
+    breakeven_lock_r: 0.0          # ...locking this many R
+    trail_start_r: 1.0             # then trail 2 ATR behind the best close
+    trail_atr: 2.0
+    notify_telegram: true          # Telegram when the stop moves or is hit
+  divergence:                      # RSI divergence alerts on daily bars, information only (asked 22 Nov 2026)
+    enabled: true
+    rsi_period: 14
+    swing_bars: 2                  # 5-bar fractal swings
+    min_bars_apart: 5              # the two swing points are 5-60 daily bars apart
+    max_bars_apart: 60
+    bullish_rsi_max: 40            # bullish: price lower low, RSI higher low, first RSI low <= 40
+    bearish_rsi_min: 60            # bearish: price higher high, RSI lower high, first RSI high >= 60
+    min_rsi_gap: 2.0
+    trend_ema: 50                  # needs a trend to reverse: bullish below the 50 EMA, bearish above
+    require_trend: true
+    uptrend_sma: 200               # "pullback in an uptrend" = close above the 200-day SMA (studied, see bullish_context)
+    bullish_context: below_uptrend_sma   # agreed 23 Nov 2026: study showed bullish divergence below the 200 SMA +0.12R/PF 1.22 in both halves, above it -0.39R train (any | pullback_in_uptrend | below_uptrend_sma)
+    bearish_alert: open_longs      # agreed 22 Nov 2026: bearish = exit warning, only for symbols with an open long (all | open_longs | off)
+    study_split_date: "2025-06-01" # history study reports train (before) and test (from) separately
+    stop_atr: 0.25                 # outcome tracking: risk = beyond the second swing + 0.25 ATR
+    track_bars: 20
+    min_turnover_cr: 50
+    include_stocks: true
+    include_indices: true
+    include_mcx: true
+    notify_telegram: true
+    max_alerts_per_message: 25
+  chart_patterns:                  # trendline / channel / triangle alerts on daily bars, information only (asked 22 Nov 2026)
+    enabled: true
+    patterns: [trendline_bounce, trendline_break, triangle_breakout]
+    swing_bars: 2
+    max_swings: 6                  # the last 6 confirmed swings are tried as line anchors
+    min_touches: 3                 # a line needs 3 swings on it (within 0.3 ATR) before the signal bar
+    touch_atr: 0.3
+    break_atr: 0.25                # a close 0.25 ATR through the line breaks it
+    min_span: 20                   # first to last anchor 20-250 daily bars
+    max_span: 250
+    flat_tol_pct: 1.5              # triangles: flat side = swing highs/lows within 1.5%
+    triangle_lookback: 60
+    volume_mult: 1.5               # breakouts need 1.5x the 50-day average volume
+    volume_lookback: 50
+    stop_atr: 0.25
+    max_stop_atr: 3.0
+    target_r: 2.0
+    min_channel_rr: 1.5            # channel bounces aim at the other channel line when it is >= 1.5R away
+    near_sma: 200                  # recorded per signal: within 3% of the 200-day SMA
+    near_sma_pct: 3.0
+    cooldown_bars: 10
+    track_bars: 30
+    min_turnover_cr: 50
+    include_stocks: true
+    include_indices: true
+    include_mcx: true
+    notify_telegram: true
+    max_alerts_per_message: 25
+    trades:                        # asked 7 Dec 2026: every new pattern is also a journal trade (shadow, see shadow_strategies)
+      enabled: true
+      books: [cash, stock_futures, mcx]   # cash = delivery (segment cash_swing), stock futures, MCX minis
+      cash_directions: [long]
+      entry_sessions: 1            # limit at the signal close, valid for the next session
+      max_hold_trading_days: 30    # same as the alert tracking; futures/MCX also exit before expiry
+      score: 70                    # patterns are not ranked against each other
+  stop_alerts:                     # Telegram "move your stop-loss" for trades you were alerted on (23 Nov 2026)
+    enabled: true
+    min_move_r: 0.25               # first move off the initial stop, then every further 0.25R
+  live_feed:                       # Kite WebSocket last price for open trades, live P&L only (24 Nov 2026)
+    enabled: true                  # never closes or moves a trade: stops/targets still run on completed bars
+    max_age_seconds: 120           # an older live price falls back to the last bar close
+    refresh_tokens_seconds: 30
+    max_instruments: 500
+    pnl_refresh_seconds: 5         # Today card refresh while live prices arrive
+    quote_fallback: true           # feed down: the Today card asks Kite for the last price once (display only, 8 Dec 2026)
+    quote_cache_seconds: 30        # and reuses it this long
+  option_data:                     # end-of-day NSE/BSE option files for the spread strategy (data only, asked 22 Nov 2026)
+    enabled: true
+    symbols: {NSE: [NIFTY, BANKNIFTY], BSE: [SENSEX]}
+    risk_free_rate: 0.065          # annual, used for Black-76 implied volatility and Greeks
+    update_after: "19:00"          # daily download on trading days from this time (IST)...
+    update_until: "23:30"          # ...retrying every retry_minutes until this time
+    retry_minutes: 30
+    recent_days: 7                 # each daily update also fills gaps in the last 7 trading days
+    max_history_days: 800
+    request_pause_seconds: 1.0
+  stage_analysis:                  # Weinstein / Minervini stages on daily bars (agreed 25 Nov 2026)
+    sma_fast: 50
+    sma_mid: 150
+    sma_slow: 200
+    slope_days: 21                 # SMA200 change over ~1 month ...
+    flat_slope_pct: 0.5            # ... within ±0.5% = flat
+    trend_days: 84                 # a flat SMA200 after this earlier rise = Stage 3, after a fall = Stage 1
+    year_days: 250                 # 52-week high / low
+    template_rising_days: 21       # trend template: SMA200 rising for at least a month
+    template_above_low_pct: 25     # ... at least 25% above the 52-week low (Minervini 25–30%; not yet tuned for Indian large caps)
+    template_below_high_pct: 25    # ... within 25% of the 52-week high
+    top_warnings:                  # Minervini top signals for longs you hold: stored daily, information only
+      enabled: true
+      alert: false                 # Telegram off until the warnings are studied (shadow)
+      climax_window: 5             # largest 1-day gain of the last 120 days within the last 5 days ...
+      climax_lookback: 120
+      climax_extension_pct: 25     # ... with the close 25%+ above the 50-day SMA
+      churn_volume_lookback: 60    # churning: highest volume of 60 days at a new high, close in the bottom 30% of the range
+      churn_close_max: 0.3
+      break_volume_mult: 1.5       # close below the 50-day SMA on 1.5x average volume
+      volume_avg_days: 50
+      distribution_window: 25      # heavy-volume down days outnumber up days by 3+ in 25 sessions
+      distribution_excess: 3
+  selection:                       # strict: technical checks reject; scored: two-stage (see config/experiments/two_stage.yaml)
+    mode: strict
+    htf_against_penalty: 20
+    confirmation_against_penalty: 10
+    required_regime_penalty: 15
+    hard_permission_regimes: [UNSTABLE]   # 30 Nov 2026: no trades in an UNSTABLE regime even in scored mode (cash swing)
+
+instruments:
+  stock_futures:
+    min_stop_daily_atr: 0.5       # 10 Dec 2026 experiment (off live): no stop closer than this many daily ATR(14) (hourly-ATR stops held overnight are gapped through); sizing keeps 1% risk
+    shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
+    event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
+    enabled: true
+    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+                                   # checks is journaled as near_miss and alerted as a watch idea (rules only)
+    blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
+    selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
+    orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
+    orb_universe_size: 25          # top F&O stocks by 20-day turnover
+    nr7_enabled: false             # retired 4 Dec 2026: −0.02R over 1,368 trades before costs, 88R drawdown (batch #1)
+    primary_tf: 60minute
+    confirmation_tfs: [2h, 4h]     # must not be against the trade; the highest is scored
+    context_tfs: [day]             # passed to the AI panel
+    context_must_not_oppose: [day]
+    directions: [long, short]
+    shortlist_per_scan: 2          # agreed 22 Nov 2026 (was 5): keeps AI reviews within the daily limit
+    entry_valid_bars: 2
+    hold_trading_days: 3           # RBI/Budget/results checked for these days after entry (no time exit, see time_stop)
+    time_stop: false               # agreed 23 Nov 2026: no 3-day time stop; exit = target, stop or trailing stop
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 1.5}   # 30 Nov 2026: trail 2.0 → 1.5 ATR (NSE + MCX futures)
+                                   # stop to breakeven after 1R, then 2 ATR behind the best close; futures exit by the session before expiry
+    no_entry_first_minutes: 15
+    no_entry_last_minutes: 30
+    max_spread_pct: 0.1
+    min_primary_bars: 60
+    results_check: false           # agreed 25 Nov 2026: no results-date check for futures; the date is shown in the alert
+    trend_pullback:                # agreed 25 Nov 2026: same 4H → 2H → 1H rules as MCX, setup "trend_pullback", SHADOW
+      enabled: true                # (tracked in the journal, no AI review, no alert — global.shadow_strategies)
+      setup_name: trend_pullback
+      structure_bars: 30
+      pullback_bars: 6
+      cap_stop_atr: 3.0
+      short_regimes: [STRONG_DOWN, MODERATE_DOWN, HIGH_VOL]   # the stock's / index's own daily regime
+      long_regimes: [STRONG_UP, MODERATE_UP, HIGH_VOL]
+    reversal: &reversal_intraday   # trend reversal on 1H bars of the contract, SHADOW (agreed 25 Nov 2026, replaces Wolfe)
+      enabled: true
+      context_ema: 200             # the extreme came below (above) the 1H 200 EMA
+      mean_ema: 20                 # stretch is measured from this EMA; also the first objective (recorded)
+      z_lookback: 20
+      z_stretch: 2.5               # a close at least 2.5 SD beyond the 20 EMA ...
+      stretch_bars: 10             # ... within the last 10 bars
+      rsi_period: 14
+      swing_bars: 2                # confirmed 5-bar swings only (no repainting)
+      div_min_apart: 5             # divergence: earlier swing 5–40 bars before the extreme ...
+      div_max_apart: 40
+      rsi_oversold: 30             # ... whose RSI was oversold (overbought for tops)
+      rsi_overbought: 70
+      min_rsi_gap: 2.0
+      sfp_lookback: 50             # swing failure: took out a swing of the last 50 bars and closed back inside
+      volume_lookback: 20
+      effort_volume_mult: 1.5      # Wyckoff effort vs result: extreme-bar volume 1.5x average (scored)
+      adx_period: 14
+      adx_strong: 30               # no trade while ADX >= 30 and still rising
+      trigger_bars: 8              # the trigger must come within 8 bars of the extreme
+      trigger: candle_high         # first close beyond the reversal bar's high/low (swing_high = the last swing before it)
+      trigger_ema: 9               # ... and beyond the 9 EMA
+      stop_buffer_atr: 0.5         # stop beyond the extreme + 0.5 ATR (at least 1 ATR, max 3 ATR)
+      min_stop_atr: 1.0
+      max_stop_atr: 3.0
+      target_r: 2.0                # then breakeven at 1R and the 2 ATR trail (instrument exit)
+      long_stages: [1, 2]          # daily stage: no longs in Stage 3/4 (no falling knives) ...
+      short_stages: [3, 4]         # ... no shorts in Stage 1/2
+      require_stage: true
+    rsi_extreme: &rsi_extreme      # RSI overbought/oversold fade (asked 6 Dec 2026; backend/signals/rsi_extreme.py), LIVE from 7 Dec 2026
+      enabled: true                # daily RSI picks the extreme, a 1H reversal times the entry; both sides
+      trend_sma: 200               # 7 Dec 2026: fade only with the long trend — longs above the 200-day average, shorts below (Connors)
+      variants:                    # each its own setup, compared side by side
+        - {setup: rsi14_fade, rsi_period: 14, oversold: 30, overbought: 70, target_ema: 20, trigger_ema: 20, max_hold_trading_days: 5}
+        - {setup: rsi2_fade, rsi_period: 2, oversold: 10, overbought: 90, target_ema: 5, trigger_ema: 9, max_hold_trading_days: 3}
+      watch_sessions: 2            # the extreme on one of the last 2 completed daily bars
+      trigger_lookback: 3          # 1H trigger: first close beyond the last 3 bars' high (low for shorts) ...
+                                   # ... and beyond the variant's 1H trigger_ema (20 / 9); only the first trigger per extreme
+      atr_period: 14
+      stop_buffer_atr: 0.25        # stop beyond the move's extreme + 0.25 1H ATR (at least 1 1H ATR)
+      min_stop_atr: 1.0
+      max_stop_daily_atr: 1.5      # wider than 1.5 daily ATR → rejected
+      min_rr: 1.0                  # target = the daily mean (target_ema); rejected when it is under 1R away
+      max_rr: 3.0
+      min_daily_bars: 210          # the 200-day average needs them
+  index_futures:
+    min_stop_daily_atr: 0.5       # 10 Dec 2026 experiment (off live): no stop closer than this many daily ATR(14) (hourly-ATR stops held overnight are gapped through); sizing keeps 1% risk
+    shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
+    event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
+    enabled: true
+    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+                                   # checks is journaled as near_miss and alerted as a watch idea (rules only)
+    blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
+    selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
+    primary_tf: 60minute
+    confirmation_tfs: [2h, 4h]
+    context_tfs: [day]
+    context_must_not_oppose: [day]
+    directions: [long, short]
+    shortlist_per_scan: 5
+    entry_valid_bars: 2
+    hold_trading_days: 3           # RBI/Budget/results checked for these days after entry (no time exit, see time_stop)
+    time_stop: false               # agreed 23 Nov 2026: no 3-day time stop; exit = target, stop or trailing stop
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 1.5}   # 30 Nov 2026: trail 2.0 → 1.5 ATR (NSE + MCX futures)
+                                   # stop to breakeven after 1R, then 2 ATR behind the best close; futures exit by the session before expiry
+    no_entry_first_minutes: 15
+    no_entry_last_minutes: 30
+    max_spread_pct: 0.1
+    min_primary_bars: 60
+    trend_pullback:                # agreed 25 Nov 2026: same 4H → 2H → 1H rules as MCX, setup "trend_pullback", SHADOW
+      enabled: true                # (tracked in the journal, no AI review, no alert — global.shadow_strategies)
+      setup_name: trend_pullback
+      structure_bars: 30
+      pullback_bars: 6
+      cap_stop_atr: 3.0
+      short_regimes: [STRONG_DOWN, MODERATE_DOWN, HIGH_VOL]   # the stock's / index's own daily regime
+      long_regimes: [STRONG_UP, MODERATE_UP, HIGH_VOL]
+    reversal: *reversal_intraday
+  mcx:
+    enabled: true
+    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+                                   # checks is journaled as near_miss and alerted as a watch idea (rules only)
+    add_after_breakeven: true      # 7 Dec 2026: a 2nd trade on the same commodity once the 1st trade's stop is at breakeven or better
+    second_trade: {enabled: true, size_mult: 0.5}   # 10 Dec 2026 (live): one more trade on a commodity before the first reaches breakeven, at half risk; max 2 open per commodity
+    primary_tf: 60minute
+    confirmation_tfs: [2h, 4h]
+    context_tfs: [day]
+    context_must_not_oppose: []    # 7 Dec 2026: the daily chart is no longer a hard veto (4H regime + daily_context below)
+    directions: [long, short]
+    shortlist_per_scan: 5
+    entry_valid_bars: 2
+    hold_trading_days: 3           # RBI/Budget/results checked for these days after entry (no time exit, see time_stop)
+    time_stop: true                # 2 Dec 2026: MCX trades held at most 3 trading days (replay: no change in R, matches the few-hours-to-3-days plan)
+    regime_timeframe: 4h           # 7 Dec 2026 (live, asked: gold/silver/gas sat in daily-down / 4H-up conflicts for days): regime from completed 4H bars
+    regime_4h: {min_daily_bars: 100, ema_slope_bars: 6, instability_window: 12, instability_changes: 4, confirm_days: 2}
+                                   # 4H bars: 100 ≈ 25 sessions; a new label must hold 2 completed 4H bars
+    daily_context: {enabled: true, strong_adx: 30, against_risk_mult: 0.5}   # strong daily trend against (ADX ≥ 30) = no trade; other daily trend against = half risk
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 1.5}   # 30 Nov 2026: trail 2.0 → 1.5 ATR (NSE + MCX futures)
+                                   # stop to breakeven after 1R, then 2 ATR behind the best close; futures exit by the session before expiry
+    no_entry_first_minutes: 15
+    no_entry_last_minutes: 30
+    max_spread_pct: 0.1
+    min_primary_bars: 60
+    value_per_point: {GOLDM: 10, SILVERM: 5, CRUDEOILM: 10, NATGASMINI: 250,
+                      COPPER: 2500, ZINC: 5000, ZINCMINI: 1000}   # ₹ per ₹1/kg; ZINCMINI scanned from 3 Dec 2026, COPPER/ZINC only for My futures trades
+    one_lot_max_risk_pct: 3.5      # agreed 25 Nov 2026: sizing stays 1%, but when even 1 lot risks more, take 1 lot
+    max_lot_risk_rupees: {}        # 7 Dec 2026: SILVERM ₹25,000 cap removed (replay: it blocked 3 silver signals, +2.2R); the 3.5% one-lot rule still applies
+                                   # if it risks ≤ 3.5% (₹35,000) — lets gold/silver trade with wide stops; crude isn't sized up
+    breakdown_shorts:              # agreed 25 Nov 2026: short breakdowns below the 20-bar low (gold, silver, crude, gas)
+      enabled: true
+      extra_regimes: [HIGH_VOL]    # also allowed here, with the 4H trend fully down (STRONG_DOWN / MODERATE_DOWN already allow them)
+      cap_stop_atr: 3.0            # swing stop wider than this → stop placed at 3 ATR from entry instead of rejecting
+    regime_high_vol_trend: true    # agreed 25 Nov 2026: HIGH_VOL with the daily close/EMAs aligned counts as that trend
+    trend_pullback:                # agreed 25 Nov 2026: setup mcx_trend (backend/signals/mcx_trend.py), live with alerts
+      enabled: true
+      ema_fast: 20                 # 2H / 4H / 1H trigger EMAs
+      ema_slow: 50
+      h4_structure: true           # 4H: last confirmed swing high below the high of the structure_bars before it (mirror for longs)
+      structure_bars: 30           # 4H bars (~1 week) that define "lower high": the pullback must stay below their high
+      pullback_bars: 6             # 2H bars searched for the touch of the 2H EMA20 ...
+      pullback_touch_atr: 0.25     # ... within this many 2H ATR; the pullback high must stay under the 4H structure high
+      hold_2h_ema_slow: false      # true = also every 2H close below the 2H EMA50 (too tight in a fast fall)
+      trigger_lookback: 3          # 1H close beyond the last 3 bars' low (high for longs), bearish (bullish) candle ...
+      trigger_ema: true            # ... and beyond the 1H EMA20; one signal per pullback
+      cap_stop_atr: 3.0            # stop above the pullback high wider than this → placed at 3 ATR from the entry
+      short_regimes: [STRONG_DOWN, MODERATE_DOWN, HIGH_VOL]   # HIGH_VOL only with the daily trend down
+      long_regimes: [STRONG_UP, MODERATE_UP, HIGH_VOL]        # moderate uptrend allowed since 27 Nov 2026
+    reversal: *reversal_intraday     # each commodity's own daily stage (continuous daily bars)
+    rsi_extreme: *rsi_extreme        # RSI fade on each commodity's continuous daily + stitched 1H (shadow, 6 Dec 2026)
+  fhm:                             # first-half-hour momentum (asked 7 Dec 2026; backend/signals/fhm.py), LIVE — journal segments index_futures / mcx
+    enabled: true                  # Gao, Han, Li & Zhou (JFE 2018): the first half hour's move from the previous close predicts the last half hour
+    nse_enabled: true
+    mcx_enabled: true
+    nse_symbols: [NIFTY, BANKNIFTY]   # index move from the spot; traded on the active future
+    mcx_symbols: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI]   # move to the close of the first hourly bar (09:00–10:00)
+    nse_first_minutes: 30          # 09:15–09:45 (three 10-minute bars)
+    nse_signal_end: "15:05"        # entry: limit at the future's 10-minute close at 15:05, out at the 15:30 close
+                                   # MCX: limit at the hourly close before the session's last bar (23:00), out at the close
+    min_move_atr: 0.2              # opening move at least 0.2 daily ATR (smaller = no signal)
+    full_score_move_atr: 1.0       # score 60 at the minimum, 100 at a 1 ATR opening move
+    atr_period: 14
+    entry_buffer_atr: 0.05         # entry limit 0.05 daily ATR beyond the signal close (fills if the move carries on)
+    stop_atr: 0.3                  # stop 0.3 daily ATR away; target 1.5R; otherwise out at the close
+    target_r: 1.5
+  index_options:                   # NIFTY / BANKNIFTY — built in a later step
+    enabled: false
+    primary_tf: 10minute
+    confirmation_tfs: [30m, 1h]
+    context_tfs: [4h, day]
+    context_must_not_oppose: []
+    directions: [long_options]
+    shortlist_per_scan: 2
+    entry_valid_bars: 2
+    hold_trading_days: 1
+    no_entry_first_minutes: 15
+    no_entry_last_minutes: 30
+    max_spread_pct: 2.0            # % of premium
+    min_primary_bars: 60
+  stock_options:
+    enabled: false                 # excluded from the initial version
+  nifty_options:                   # NIFTY option buying on 5-minute bars (asked 23 Nov 2026) — RETIRED 7 Dec 2026
+    enabled: false                 # buyers pay the volatility premium the spread book collects (SEBI: ~91% of individual F&O traders lost money in FY25)
+    primary_tf: 5minute
+    directions: [long, short]      # long = buy the ATM call, short = buy the ATM put
+    setups: [opt_vwap_ema, opt_orb, opt_supertrend]   # all tracked side by side; the backtest/shadow record picks
+    first_signal: "09:30"          # signal bar end
+    last_signal: "14:30"
+    exit_time: "15:15"             # everything out with the bar ending at/after this time
+    expiry_day_cutoff: "13:00"     # no new trade on the weekly expiry day from this time
+    max_signals_per_setup_day: 2
+    ema_fast: 9
+    ema_slow: 21                   # also the 15-minute trend filter (close vs EMA21 of 15-minute bars)
+    structure_bars: 3              # opt_vwap_ema: first close beyond the last 3 bars' extreme
+    orb_minutes: 15                # opt_orb: opening range
+    supertrend_period: 10
+    supertrend_mult: 3.0
+    stop_lookback: 3               # stop beyond the extreme of the last 3 bars ...
+    stop_buffer_atr: 0.1           # ... plus 0.1 ATR (5-minute ATR14)
+    min_stop_atr: 0.5
+    max_stop_atr: 2.0
+    target_r: 2.0
+    entry_valid_bars: 2            # limit at the signal close for the next 2 bars
+    strike_step: 50                # ATM strike rounding
+    lot_size: 65                   # fallback when the instrument master has none
+    assumed_delta: 0.5             # option P&L estimate: index points x lot x delta
+    underlying: NIFTY
+    premium_recording:             # 4 Dec 2026: store real 5-minute option premiums daily (expired options can't be downloaded later)
+      enabled: true
+      symbols: [NIFTY]             # add BANKNIFTY / SENSEX later if wanted
+      strikes_each_side: 6         # every strike within 6 steps of the day's index low/high
+      expiries: 2                  # nearest two weekly expiries
+      after: "15:45"               # once a day after the close (needs today's Kite login; runs while paused)
+      retry_minutes: 30
+      catchup_days: 5              # missed days are recorded while their contracts are still listed
+    time_stop: false
+    exit_management:               # breakeven at 1R, then 2 ATR behind the best close; out at 15:15
+      mode: breakeven_trail
+      breakeven_at_r: 1.0
+      breakeven_lock_r: 0.0
+      trail_start_r: 1.0
+      trail_atr: 2.0
+  option_spreads:                  # index option spreads (agreed 22 Nov 2026; intraday entries 24 Nov 2026) — paper, AI-reviewed
+    enabled: true
+    event_size_mult: 0.5           # agreed 25 Nov 2026: RBI/Budget before expiry → open at half size (was: no spread)
+    short_delta: [0.15, 0.20]      # short leg |delta| band (closest to the middle)
+    min_oi: 0                      # open interest of the short leg (contracts)
+    min_credit_ratio: 0.15         # credit at least 15% of the width
+    take_profit_pct: 50            # buy back at 50% of the credit
+    stop_multiple: 1.5             # 4 Dec 2026 (research run #6: better in train and test than 2x): stop when the spread costs 1.5x the credit (1R = half a credit)
+    max_vix: 25.0                  # no new spread above this India VIX
+    min_credit_ratio_single: 0.15  # 4 Dec 2026: back to 15% (12% added 46 trades, PF 0.87, −₹14,232 after costs); null = min_credit_ratio
+    blocked_strategies:            # 4 Dec 2026: NIFTY bear call in STRONG_DOWN lost in train and test (research #6: −0.45R n16, −0.25R n13)
+      - {strategy: bear_call, regimes: [STRONG_DOWN], symbols: [NIFTY]}
+    moderate_up_credit_only: true  # 10 Dec 2026, live (was built off 4 Dec): MODERATE_UP never buys a bull call (research #7: 17 trades, 12% wins, −14.5R); no bull put ≥ min credit = no spread
+    high_vol_rules:                # 4 Dec 2026, built OFF: HIGH_VOL split instead of standing aside (switch on only after the corrected backtest)
+      enabled: false
+      trend: {size_mult: 0.5, short_delta: [0.10, 0.15]}      # HIGH_VOL with a trend: credit spread that way, half size, further-out short leg
+      cooling: {max_vix: 13.0, atr_falling_bars: 3, atr_period: 14, range_bars: 30, size_mult: 0.5, short_delta: [0.10, 0.15]}   # ATR falling + back in range + VIX ≤ 13: wide iron condor
+      vix_rise_days: 5             # India VIX above its close 5 sessions ago (or RBI/Budget before expiry) = expanding: no trade
+    mode: intraday                 # agreed 24 Nov 2026 (replaces the evening run): daily regime → 4H confirms → 1H setup → 15m trigger, live chain; exits on 1H closes. eod = the old evening rules
+    hold_entry_day: true           # 7 Dec 2026: no invalidation exit on the entry day, only take profit / stop (sellers earn the premium overnight; Bhat, Pandey & Rao 2024)
+    intraday:                      # backend/options/spread_mtf.py
+      first_signal: "09:30"        # 15-minute bar ends from which a trigger counts
+      last_signal: "14:45"         # ...and the last one
+      ema_fast: 20                 # EMAs on 4H / 1H / 15m closes
+      ema_slow: 50
+      h4_structure: true           # 4H: last two confirmed swing lows rising (highs falling for bearish)
+      h4_check: true               # 10 Dec 2026: false = no 4H check at all (daily regime + 1H setup only); Entry trigger test "trade count" preset
+      h1_trend_check: false        # 10 Dec 2026: true = the 1H EMA20 must be beyond the 1H EMA50 in the trade's direction (used with h4_check: false)
+      trigger_tf: "15m"            # 10 Dec 2026: "1h" = trigger on 1H closes instead of 15-minute ones (same rule: close beyond the last 3 bars)
+      pullback_bars: 6             # 1H setup window: a touch of EMA20 (pullback) or a swing break (breakout)
+      pullback_touch_atr: 0.25     # "touch" = within 0.25 1H ATR of EMA20
+      trigger_lookback: 3          # 15m trigger: first close beyond the last 3 bars' high (low)
+      range_bars: 30               # sideways: 1H range of the previous 30 bars...
+      range_edge_pct: 20           # ...a bar reaching its outer 20% and closing back inside = rejection (iron condor)
+      strike_range_pct: 8          # live chain: strikes within 8% of spot are quoted
+      max_leg_spread_pct: 5.0      # every leg's bid-ask at most 5% of its mid...
+      min_leg_spread_points: 1.0   # ...or 1 point, whichever is larger
+    debit_below_iv_pct: 30         # agreed 24 Nov 2026: in a trend, ATM IV percentile below 30 → debit spread, at/above → credit spread
+    iv_lookback: 252               # stored days the IV percentile compares with
+    iv_min_history: 60             # fewer days of IV history → the India VIX switch below
+    debit_below_vix: 11            # asked 24 Nov 2026: in a strong trend, India VIX below this → buy a debit spread (bull call / bear put); at or above → sell a credit spread (bull put / bear call); null = credit only
+    research:                      # /option-spreads research runs (asked 24 Nov 2026) — backtest only, never changes live rules
+      min_trades: 10               # a strategy × index × regime cell needs this many train trades to be eligible
+      min_profit_factor: 1.1
+      min_consistency: 0.5         # share of quarters with a positive total
+      shrink_trades: 20            # expectancy × n / (n + 20) before ranking (small samples count for less)
+      drawdown_weight: 0.5         # score − 0.5 × max drawdown (R) per trade
+      costs:                       # model only — check current rates
+        slippage_points_per_leg: {NIFTY: 0.5, BANKNIFTY: 1.0, SENSEX: 1.0}   # each order, each side
+        brokerage_per_order: 20.0
+        stt_sell_pct: [{from: "2024-10-01", pct: 0.1}, {from: "2026-04-01", pct: 0.15}]   # options, on sell premium
+        stt_sell_pct_before: 0.0625
+        exchange_pct: {NSE: 0.03503, BSE: 0.0325}   # on premium turnover
+        gst_pct: 18.0              # on brokerage + exchange + SEBI
+        stamp_buy_pct: 0.003
+        sebi_per_crore: 10.0
+    debit:                         # bull call / bear put debit spreads
+      long_delta: [0.40, 0.60]     # bought leg near the money; sold leg `wing` points further out
+      max_debit_ratio: 0.5         # pay at most half the width, so the most you can make >= the most you can lose
+      take_profit_pct: 100         # sell when the spread is worth 2x the debit (capped at 90% of the width)
+      stop_pct: 50                 # stop when it has lost half the debit (1R)
+    v2:                            # agreed 4 Dec 2026: SHADOW multi-timeframe spreads (backend/options/spread_v2.py)
+      enabled: true                # own table option_spreads_shadow: never alerted, never in the live limits / P&L
+      variants: ["2h", "2h_daily"]   # 4 Dec 2026 trim: 1h book dropped (flat condors, worst losers); 2h_daily = 2h + daily-regime veto; 2h = 2H regime → 1H confirm → 15m entry (each its own book)
+      no_debit: [bull_call]        # 4 Dec 2026 trim: bull calls lost in every v2 book (batch #1: 7 trades ≈ −1.4R each) → keep the bull put instead
+      symbols: [NIFTY, SENSEX]     # SENSEX is timed on NIFTY's bars (as live)
+      regime:                      # label of each completed regime-timeframe bar
+        ema_fast: 20
+        ema_slow: 50
+        slope_bars: 5              # EMA50 slope measured over 5 bars
+        adx_period: 14
+        adx_trend: 22              # ADX >= 22 with EMAs aligned = TREND_UP / TREND_DOWN
+        adx_range: 18              # ADX < 18 = RANGE; in between = TRANSITION (no trade)
+        atr_period: 14
+        atr_pct_lookback: 120      # ATR percentile over the last 120 bars ...
+        atr_pct_volatile: 90       # ... >= 90 and ATR >= 1.3x its median = VOLATILE (no trade)
+        atr_vs_median: 1.3
+      confirm_bars: {"2h": 1, "1h": 2}   # the label must hold this many bars (1H regime: 2-bar buffer against flip-flops)
+      first_signal: "09:30"        # entry-bar end window
+      last_signal: "14:45"
+      pullback_bars: 6             # entry timeframe: a touch of EMA20 within the last 6 bars ...
+      pullback_touch_atr: 0.25
+      trigger_lookback: 3          # ... then the first close beyond the last 3 bars (candle and EMA20 agree)
+      range_bars: 30               # RANGE: iron condor on a range rejection on the confirmation timeframe
+      range_edge_pct: 20
+      swing_bars: 2
+      min_dte: 2                   # trading days to expiry (holidays skipped): credit / condor take the furthest
+      max_dte: 13                  # expiry in 2-13, debit spreads the nearest; exit the day before expiry
+      short_delta: [0.16, 0.20]    # short legs by delta
+      wing_pct: 0.75               # wing = 0.75% of spot, rounded to the strike step (NIFTY ~200, SENSEX ~600)
+      min_credit_ratio: 0.15       # iron condor
+      min_credit_ratio_single: 0.15   # 4 Dec 2026: aligned with live (was 0.12)
+      take_profit_pct: 50
+      stop_multiple: 1.5           # 4 Dec 2026: aligned with live (was 2x the credit)
+      debit: {long_delta: [0.40, 0.60], max_debit_ratio: 0.6, take_profit_pct: 100, stop_pct: 50}
+      debit_below_iv_pct: 30       # ATM IV percentile below 30 → debit spread (no IV history: India VIX below 11)
+      debit_below_vix: 11
+      iv_lookback: 252
+      iv_min_history: 60
+      max_vix: 24
+      max_loss_pct: 3.0            # worst case (full width) at most 3% of capital; 1R at the stop = 1%
+      event_size_mult: 0.5         # RBI/Budget before expiry → half size (as live)
+      max_leg_spread_pct: 5.0      # every leg's bid-ask <= 5% of mid (or 1 point)
+      min_leg_spread_points: 1.0
+      strike_range_pct: 8
+      regime_flip_exit: true       # close when the regime turns against the trade (trend → other trend / VOLATILE;
+                                   # condor → any trend / VOLATILE); TRANSITION does not close
+      ai_reviews_per_day: 2        # own budget, on top of global.limits.max_ai_evaluations_day; no Telegram
+      daily_veto:                  # books *_daily and v3: the index's daily engine regime (4 Dec 2026)
+        block_condor_in: [HIGH_VOL, UNSTABLE]   # no iron condor while daily is one of these
+        trend_needs_daily: true    # trend spreads only when daily is STRONG/MODERATE in the same direction
+    v3:                            # shadow book on top of 2h_daily (4 Dec 2026; backend/options/spread_v2.py). Never alerted
+      enabled: true                # adds the "v3" book to the v2 scan
+      filters: [premium, size]     # 4 Dec 2026 ablation: term (dropped every bear call), late and skew (too few trades) off; any of premium, term, late, skew, size
+      rv_days: 15                  # realised vol of the index's daily closes (10-20), annualised
+      min_iv_rv_ratio: 1.2         # premium filter (Goyal & Saretto 2009): ATM IV >= 1.2x realised vol
+      min_iv_rv_points: null       # and/or ATM IV - realised vol >= this many vol points (null = off)
+      full_size_ratio: 1.4         # size by premium: full size at IV/RV >= 1.4, half size below
+      max_term_inversion: 1.0      # skip when near ATM IV > next month's ATM IV x this (inverted term structure)
+      term_min_days: 20            # "next month" = first expiry at least 20 calendar days out
+      entry_window: ["14:30", "15:20"]   # entry bar end; held overnight (Muravyev & Ni 2020; Bhat, Pandey & Rao 2024)
+      skew_top_pct: 66.7           # 25-delta put-call skew in its top third → bull put instead of an iron condor
+      skew_lookback: 252
+      skew_min_history: 40
+      wing_pct: null               # null = v2's wing_pct; set after the condor width comparison
+      ai_reviews_per_day: 0        # rules only: v3 uses none of the AI budget
+    max_open: 3                    # approved spreads open at once (one per index)
+    max_loss_pct: 3.0              # worst case (width - credit) of the position, % of capital
+    regime_strategy: {STRONG_UP: bull_put, STRONG_DOWN: bear_call, SIDEWAYS: iron_condor}   # none in HIGH_VOL / UNSTABLE
+    regime_source: {SENSEX: NIFTY} # SENSEX has no stored daily candles
+    symbols:                       # weekdays Mon=0; calendar days to expiry; wing in index points
+      NIFTY: {wing: 200, lot_size: 65, weekdays: [0, 1, 2, 3, 4], min_days: 7, max_days: 13}   # agreed 24 Nov 2026: the next weekly, always 7+ days out (was Wed-Fri, 4-6 days)
+      BANKNIFTY: {wing: 500, lot_size: 30, weekdays: [0, 1, 2, 3, 4], min_days: 10, max_days: 20}   # monthly, 10-20 days out
+      SENSEX: {wing: 500, lot_size: 20, weekdays: [0, 1, 2, 3, 4], min_days: 7, max_days: 13}  # agreed 25 Nov 2026: like NIFTY, the next weekly, always 7+ days out (was Fri-Mon, 3-6 days)
+  cash_swing:
+    shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
+    cash_universe:                 # agreed 26 Nov 2026: cash swing, VCP and cash reversal scan F&O stocks + the NIFTY 500
+      nifty500: true
+      min_turnover_cr_non_fno: 20  # NIFTY 500 stocks outside F&O (F&O stocks keep each book's own floor)
+      refresh_days: 28             # NIFTY 500 list re-downloaded about monthly (upload on the Swing Scan page if blocked)
+      skip_surveillance: true      # skip stocks on an NSE ASM/GSM stage (daily file; unknown → not skipped, noted)
+    event_block: false             # agreed 25 Nov 2026: RBI/Budget in the hold no longer blocks the scan (named in the alert)
+    results_check: false           # 30 Nov 2026: no results-date rejection (unknown Yahoo dates blocked every stock); next date shown in the alert
+    selection_mode: scored         # 30 Nov 2026: HTF/confirmation/regime misses cost score points instead of rejecting (NSE futures too since 2 Dec; MCX strict = global.selection.mode)
+    enabled: true
+    primary_tf: day
+    confirmation_tfs: [4h]         # must not be against the trade
+    context_tfs: [week, day]
+    htf_score_tf: week             # higher timeframe scored for pullback/breakout
+    context_must_not_oppose: []
+    directions: [long]
+    shortlist_per_scan: 2          # recommendations per day
+    hold_trading_days: 7           # RBI/Budget/results checked for these days (no time exit, see time_stop)
+    time_stop: false               # agreed 23 Nov 2026: exit = target, stop or trailing stop
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    max_hold_trading_days: 60      # safety exit only (shares have no expiry), ~3 months
+    entry_window: ["09:30", "11:00"]
+    scan_after: "15:45"
+    min_turnover_cr: 50
+    max_stop_pct: 8.0
+    max_target_atr: 5.0            # 3 Dec 2026: target at most 5 daily ATR away (3R on a wide stop was ~7 ATR); never below min_rr
+    max_position_value: 250000
+    max_invested: 400000           # own book
+    max_open_positions: 2
+    max_new_trades_day: 2
+    max_open_risk_pct: 2.0
+    min_primary_bars: 250
+
+  cup_handle:                      # William O'Neil cup and handle — RETIRED 26 Nov 2026 (VCP covers it); kept for old records and backtests
+    enabled: false
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 2
+    hold_trading_days: 40          # was the ~8-week time stop; now unused for exits (see time_stop)
+    time_stop: false               # agreed 23 Nov 2026: exit = target, stop or trailing stop
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    max_hold_trading_days: 120     # safety exit only, ~6 months
+    min_primary_bars: 300
+    entry_window: ["09:15", "15:15"]   # buy limit at pivot + 5% (buy zone), next session
+    stop_pct: 8.0                  # O'Neil: cut losses at 7–8%
+    target_pct: 20.0               # O'Neil: take profits around 20–25%
+    event_block_days: 5            # results/RBI/Budget checked for the first days of the hold only
+    min_turnover_cr: 50
+    prior_uptrend_pct: 30
+    prior_lookback_days: 130
+    cup_min_weeks: 7
+    cup_max_weeks: 65
+    cup_min_depth_pct: 12
+    cup_max_depth_pct: 33
+    rounded_bottom_min_fraction: 0.30  # share of cup bars closing in its lowest quarter; a straight V spends 25% there
+    rim_tolerance_pct: 10          # right rim within 10% below (5% above) the left rim
+    handle_min_days: 5
+    handle_max_days: 25
+    handle_max_depth_pct: 12
+    breakout_volume_ratio: 1.5     # vs the 50-day average
+    volume_avg_days: 50
+    max_extended_pct: 5            # no entry more than 5% above the pivot
+    rs_lookback_days: 126          # must outperform NIFTY over ~6 months
+    max_position_value: 200000     # proposed: own book, to be confirmed
+    max_open_positions: 3          # proposed: own book, to be confirmed
+  wolfe:                           # bullish Wolfe Wave — RETIRED 25 Nov 2026 (replaced by cash_reversal); kept for old records and backtests
+    enabled: false
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 2
+    hold_trading_days: 20          # window for the event checks; no time exit (see time_stop)
+    time_stop: false               # 23 Nov 2026: exit = target, stop or trailing stop (as cash swing / cup & handle)
+    max_hold_trading_days: 120     # safety exit only, ~6 months
+    min_primary_bars: 120
+    entry_window: ["09:15", "15:15"]   # buy limit at the signal close, next session
+    event_block_days: 5            # results/RBI/Budget checked for the first days of the hold
+    min_turnover_cr: 50
+    swing_bars: 2                  # 5-bar fractal swings for points 1-5
+    min_span_bars: 15              # point 1 to point 5
+    max_span_bars: 150
+    min_time_ratio: 0.5            # bars 3->5 vs bars 1->3 (symmetry)
+    max_time_ratio: 2.0
+    line_tolerance_atr: 0.25       # point 5 may stop this close above the 1-3 line
+    max_overshoot_atr: 1.0         # ...or overshoot below it by at most this ("sweet zone")
+    require_convergence: true      # 2-4 line falls faster than the 1-3 line
+    stop_atr: 0.25                 # stop this far under point 5
+    max_stop_pct: 8
+    min_rr: 2.0                    # target = the 1-4 line on the signal day, at least 2R away
+    max_position_value: 200000
+    max_open_positions: 3
+    exit_management:               # this book's exit (the global one stays fixed): breakeven at 1R, then 2 ATR trail
+      mode: breakeven_trail
+      breakeven_at_r: 1.0
+      breakeven_lock_r: 0.0
+      trail_start_r: 1.0
+      trail_atr: 2.0
+  cash_reversal:                   # trend reversal on daily bars — cash, long only, own book, SHADOW (agreed 25 Nov 2026, replaces Wolfe)
+    enabled: false                 # retired 4 Dec 2026: −0.25R over 40 trades (batch #1)
+    results_check: false           # 30 Nov 2026: as cash swing
+    event_block: false             # 30 Nov 2026: RBI/Budget in the first event_block_days is named, not blocking
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 2
+    hold_trading_days: 20          # window for the event checks; no time exit (see time_stop)
+    time_stop: false               # exit = target, stop or trailing stop
+    max_hold_trading_days: 120     # safety exit only
+    min_primary_bars: 250          # 200 EMA context + the daily stage need a year of bars
+    entry_window: ["09:15", "15:15"]   # buy limit at the signal close, next session
+    event_block_days: 5            # results/RBI/Budget checked for the first days of the hold
+    min_turnover_cr: 50
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    max_position_value: 200000
+    max_open_positions: 3
+    context_ema: 50                # daily bars: below the 50 EMA (a 200 EMA would contradict the Stage 1/2 filter); rest as the 1H version
+    mean_ema: 20
+    z_lookback: 20
+    z_stretch: 2.5
+    stretch_bars: 10
+    rsi_period: 14
+    swing_bars: 2
+    div_min_apart: 5
+    div_max_apart: 40
+    rsi_oversold: 30
+    rsi_overbought: 70
+    min_rsi_gap: 2.0
+    sfp_lookback: 50
+    volume_lookback: 20
+    effort_volume_mult: 1.5
+    adx_period: 14
+    adx_strong: 30
+    trigger_bars: 8
+    trigger: candle_high
+    trigger_ema: 9
+    stop_buffer_atr: 0.5
+    min_stop_atr: 1.0
+    max_stop_atr: 3.0
+    max_stop_pct: 8                # cash: never more than 8% below the entry
+    target_r: 2.0
+    long_stages: [1, 2]            # a daily bottom only in Stage 1 (basing) or Stage 2 (pullback in an advance)
+    short_stages: [3, 4]
+    require_stage: true
+  vcp:                             # Minervini volatility contraction pattern — cash, long only, own book, SHADOW (agreed 25 Nov 2026)
+    enabled: false                 # retired 4 Dec 2026: −0.20R, fires about once in two months (batch #1)
+    results_check: false           # 30 Nov 2026: as cash swing
+    event_block: false             # 30 Nov 2026: RBI/Budget in the first event_block_days is named, not blocking
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 2
+    hold_trading_days: 20
+    time_stop: false
+    max_hold_trading_days: 120
+    min_primary_bars: 260          # trend template needs the 200-day SMA rising for a month
+    entry_window: ["09:15", "15:15"]
+    event_block_days: 5
+    min_turnover_cr: 50
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    max_position_value: 200000
+    max_open_positions: 3
+    swing_bars: 2
+    base_min_days: 15              # base: highest swing high of the last 65 days, at least 15 days old
+    base_max_days: 65
+    min_contractions: 2
+    max_first_depth_pct: 35        # first pullback at most 35% ...
+    contraction_ratio: 0.8         # ... each one at most 0.8x the one before ...
+    max_last_depth_pct: 10         # ... the last at most 10%
+    require_dryup: true
+    dryup_ratio: 0.8               # last contraction's volume <= 0.8x the 50-day average before the base
+    volume_avg_days: 50
+    breakout_volume_ratio: 1.5     # first close above the pivot on 1.5x average volume ...
+    max_extended_pct: 5            # ... at most 5% above it
+    stop_buffer_atr: 0.25          # stop under the last contraction low ...
+    max_stop_pct: 8                # ... at most 8%
+    target_pct: 20                 # Minervini/O'Neil: 20-25%; at least min_rr
+    min_rr: 2.0
+  high52:                          # 52-week-high breakout — cash buying, NIFTY 500 + F&O stocks, long only, own book (asked 7 Dec 2026)
+    enabled: false                 # RETIRED 8 Dec 2026 (replaced by winner_dip + lowvol_mom); code, page and backtest kept
+    results_check: false           # as the other cash books: the results date is not checked
+    event_block: false             # RBI/Budget in the first event_block_days is named on the alert, not blocking
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 2          # best 2 per evening scan go to the AI (cash review share)
+    hold_trading_days: 20          # event window only
+    time_stop: false               # exit = target, stop, breakeven or trailing stop
+    max_hold_trading_days: 120     # safety exit
+    min_primary_bars: 260          # 250-day high + 200-day average
+    entry_window: ["09:15", "15:15"]   # limit at the signal close, next session
+    event_block_days: 5
+    min_turnover_cr: 50            # 20-day average turnover (NIFTY 500 stocks outside F&O: their own floor, ₹20 cr)
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    max_position_value: 200000     # 1% risk per trade, at most 20% of capital (₹2L) in one stock
+    max_open_positions: 5
+    lookback_days: 250             # 52 weeks of daily bars: first close above their highest high ...
+    max_extended_pct: 4            # ... at most 4% above it
+    volume_ratio: 1.5              # ... on 1.5x the 50-day average volume
+    volume_avg_days: 50
+    sma_fast: 50                   # close > SMA50 > SMA200, SMA200 rising over 20 days
+    sma_slow: 200
+    slow_rising_days: 20
+    rs_days: 126                   # beat NIFTY over the last ~6 months
+    min_rs_pct: 0.0
+    stop_atr: 2.0                  # stop 2 ATR below the entry (rejected if wider than 8%)
+    max_stop_pct: 8
+    target_r: 3.0                  # target 3R, then breakeven at 1R and a 2 ATR trail
+  winner_dip:                      # dip in a winner — cash swing buying, NIFTY 500 + F&O stocks, long only, own book, LIVE (asked 8 Dec 2026)
+    enabled: true                  # 12-month winner, stronger than NIFTY, dips to its 20-day average, buy the turn; backend/signals/winner_dip.py
+    results_check: false           # as the other cash books: the results date is not checked
+    event_block: false             # RBI/Budget in the first event_block_days is named on the alert, not blocking
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 2          # best 2 per evening scan go to the AI (cash review share)
+    hold_trading_days: 10          # event window only
+    time_stop: false               # exit = target, stop, breakeven or trailing stop
+    max_hold_trading_days: 20      # safety exit
+    min_primary_bars: 260          # 252-day momentum + 200-day average
+    entry_window: ["09:15", "15:15"]   # limit at the signal close, next session
+    event_block_days: 5
+    min_turnover_cr: 50            # 20-day average turnover (NIFTY 500 stocks outside F&O: their own floor, ₹20 cr)
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    max_position_value: 200000     # 1% risk per trade, at most ₹2L in one stock
+    max_open_positions: 5
+    mom_days: 252                  # 12-1 momentum: close 21 days ago ÷ close 252 days ago − 1 ...
+    skip_days: 21
+    min_momentum_pct: 20           # ... at least +20%
+    rs_days: 126                   # stronger than NIFTY by 10 percentage points over ~6 months
+    min_rs_pct: 10
+    sma_fast: 50                   # close > SMA200 and SMA50 > SMA200; no close under SMA50 during the dip
+    sma_slow: 200
+    hold_sma_fast: true
+    ema_dip: 20                    # dip: a low within 0.25 ATR of the 20-day EMA in the last 5 bars ...
+    dip_bars: 5
+    touch_atr: 0.25
+    high_lookback: 20              # ... at least 1 ATR under the 20-bar high before it
+    min_depth_atr: 1.0
+    stop_buffer_atr: 0.25          # trigger: first close above the previous bar's high; stop dip low − 0.25 ATR
+    min_stop_atr: 1.0              # (at least 1 ATR, at most 3 ATR and 8%)
+    max_stop_atr: 3.0
+    max_stop_pct: 8
+    target_r: 2.5                  # target 2.5R, then breakeven at 1R and a 2 ATR trail
+    volume_avg_days: 20
+  lowvol_mom:                      # low-volatility momentum — monthly cash portfolio, NIFTY 500 + F&O stocks, own book, LIVE, rules only (asked 8 Dec 2026)
+    enabled: true                  # top 20% by 12-1 momentum, then the 10 with the lowest 1-year volatility; backend/signals/lowvol_mom.py
+    rules_only: true               # approved by the rules (no AI review), Telegram alert; not counted in the daily/weekly trade limits
+    count_in_trade_limits: false
+    results_check: false
+    event_block: false
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 10         # portfolio size
+    hold_trading_days: 25          # event window only
+    time_stop: true                # held to the day after the next rebalance; kept (extended) while still picked
+    max_hold_trading_days: 250     # safety exit
+    min_primary_bars: 260
+    entry_window: ["09:15", "15:15"]   # marketable limit next session
+    entry_buffer_pct: 1.0          # limit 1% above the signal close
+    event_block_days: 5
+    min_turnover_cr: 50            # 20-day average turnover (non-F&O NIFTY 500: ₹20 cr)
+    exit_management: {mode: fixed}
+    max_position_value: 100000     # ≈ equal weight: ₹1L a stock, 10 stocks
+    max_open_positions: 10
+    max_open_risk_pct: 15          # 10 positions with wide (3 ATR) stops
+    mom_days: 252                  # 12-1 momentum
+    skip_days: 21
+    top_pct: 20                    # keep the top 20% with momentum > 0 ...
+    vol_days: 252                  # ... and of those the 10 with the lowest 1-year daily volatility
+    stop_atr: 3.0                  # disaster stop 3 ATR (at most 15%)
+    max_stop_pct: 15
+    target_r: 6.0                  # rarely hit; the month-end rebalance is the usual exit
+  sector_leaders:                  # strongest stocks of trending sectors — cash swing, NIFTY 500 + F&O, long only, own book, SHADOW (asked 9 Dec 2026)
+    enabled: true                  # backend/signals/sector_leaders.py; sector data backend/marketdata/sectors.py
+    results_check: false           # as the other cash books
+    event_block: false             # RBI/Budget in the first event_block_days is named, not blocking
+    primary_tf: day
+    directions: [long]
+    shortlist_per_scan: 3          # best 3 per evening scan (shadow: tracked only, no AI review)
+    hold_trading_days: 10          # event window only
+    time_stop: false               # exit = target, stop, breakeven or trailing stop ...
+    max_hold_trading_days: 30      # ... and out after 30 trading days at the latest (asked: 1-30 day holds)
+    min_primary_bars: 120
+    entry_window: ["09:15", "15:15"]   # limit at the signal close, next session
+    event_block_days: 5
+    min_turnover_cr: 50            # 20-day average turnover (NIFTY 500 stocks outside F&O: ₹20 cr); also the ranking floor
+    exit_management: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+    max_position_value: 200000
+    max_open_positions: 5
+    trend_regimes: [STRONG_UP, MODERATE_UP]   # sector (and size gate) index regime on the engine classifier (EMA20/50 + ADX, daily)
+    rs_days: 63                    # strength = stock return over ~3 months minus its sector index's
+    min_rs_sector_pct: 0           # must beat its sector ...
+    top_per_sector: 3              # ... and rank in its sector's top 3 (liquid stocks only, re-ranked daily)
+    ema_fast: 20                   # own trend: close > EMA50 and EMA20 > EMA50
+    ema_slow: 50
+    dip_bars: 5                    # pullback: a low within 0.5 ATR of EMA20 in the last 5 bars, no close under EMA50
+    touch_atr: 0.5
+    stop_buffer_atr: 0.25          # trigger: first close above the previous bar's high; stop dip low − 0.25 ATR
+    min_stop_atr: 1.0              # (1–3 ATR, at most 8%)
+    max_stop_atr: 3.0
+    max_stop_pct: 8
+    target_r: 2.5                  # then breakeven at 1R and a 2 ATR trail
+    volume_avg_days: 20
+    list_refresh_days: 28          # size-gate member lists re-downloaded about monthly
+    sectors:                       # NIFTY 500 "Industry" → NSE index (Kite tradingsymbol; the first one found is used)
+      "Information Technology": ["NIFTY IT"]
+      "Automobile and Auto Components": ["NIFTY AUTO"]
+      "Healthcare": ["NIFTY PHARMA"]
+      "Fast Moving Consumer Goods": ["NIFTY FMCG"]
+      "Metals & Mining": ["NIFTY METAL"]
+      "Financial Services": ["NIFTY FIN SERVICE", "NIFTY BANK"]
+      "Oil Gas & Consumable Fuels": ["NIFTY ENERGY", "NIFTY OIL AND GAS"]
+      "Power": ["NIFTY ENERGY"]
+      "Realty": ["NIFTY REALTY"]
+      "Construction": ["NIFTY INFRA"]
+      "Construction Materials": ["NIFTY INFRA"]
+      "Telecommunication": ["NIFTY INFRA"]
+      "Services": ["NIFTY SERV SECTOR", "NIFTY INFRA"]
+      "Capital Goods": ["NIFTY INDIA MFG", "NIFTY INFRA"]
+      "Chemicals": ["NIFTY CHEMICALS", "NIFTY COMMODITIES"]
+      "Forest Materials": ["NIFTY COMMODITIES"]
+      "Consumer Durables": ["NIFTY CONSR DURBL", "NIFTY CONSUMPTION"]
+      "Consumer Services": ["NIFTY CONSUMPTION"]
+      "Textiles": ["NIFTY CONSUMPTION"]
+      "Media Entertainment & Publication": ["NIFTY MEDIA"]
+      "Diversified": ["NIFTY 500"]
+    size_gates:                    # a member of one of these lists also needs that index trending up
+      - index: "NIFTY MIDCAP 100"
+        min_symbols: 90
+        urls: ["https://nsearchives.nseindia.com/content/indices/ind_niftymidcap100list.csv",
+               "https://niftyindices.com/IndexConstituent/ind_niftymidcap100list.csv"]
+      - index: "NIFTY SMLCAP 100"
+        min_symbols: 90
+        urls: ["https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap100list.csv",
+               "https://niftyindices.com/IndexConstituent/ind_niftysmallcap100list.csv"]
+  momentum:                        # momentum book on NSE stock futures (asked 23 Nov 2026) — paper, rules only, own book
+    enabled: true
+    long_enabled: true             # the long and short sides switch on separately
+    short_enabled: false           # conservative default: off until the backtest supports it
+    risk_per_trade_pct: 0.5        # 10 Dec 2026: live (was shadow) at half the usual 1% risk until the live record supports full size
+    lookbacks_days: [63, 126]      # 3- and 6-month relative strength vs NIFTY ...
+    skip_days: 21                  # ... ending one month ago
+    min_turnover_cr: 100           # 20-day average traded value
+    min_oi_value_cr: 0             # open interest × price of the future (0 = not checked)
+    top_n: 10                      # long group = 10 strongest, short group = 10 weakest
+    buffer_n: 20                   # a held stock stays while ranked within 20 of its end
+    max_positions_per_side: 3
+    ema_fast: 20                   # daily trend: fast EMA beyond slow EMA, close beyond slow EMA
+    ema_slow: 50
+    return_days: [20, 60]          # ... and 20- and 60-day returns in the trade direction
+    pullback_bars: 8               # hourly: a touch of the 20 EMA within the last 8 bars
+    pullback_touch_atr: 0.25
+    structure_bars: 5              # ... then the first close beyond the last 5 bars' extreme
+    stop_atr: 2.0                  # initial stop, daily ATR
+    trail_atr: 3.0                 # trail behind the best close, daily ATR
+    max_hold_days: 60
+    results_block_days: 3          # no entry with company results in the next 3 trading days
+    rerank_weekday: 0              # re-rank after the first close of each week
+
+strategies:
+  pullback:
+    ema_fast: 20
+    ema_slow: 50
+    rsi_period: 14
+    rsi_band_long: [40, 50]
+    rsi_band_short: [50, 60]
+    volume_multiplier: 1.0         # soft check
+    atr_period: 14
+    min_rr: 2.0
+    lookback: 20                   # bars searched for the stop swing and trend structure
+    touch_tolerance_atr: 0.25
+    max_close_from_ema_atr: null   # 3 Dec 2026 experiment (off live): reject when the signal close is more than this many ATR beyond the fast EMA (a recovered dip = chasing)
+    reject_new_extreme: true       # 3 Dec 2026: a close beyond the prior lookback-bar high/low is a breakout, not a pullback
+    stop: swing                    # 10 Dec 2026: swing = last confirmed swing (live); pullback_low = the pullback's own low/high (experiment)
+  breakout:
+    volume_hard: true              # 4 Dec 2026: the breakout volume minimum is hard in every mode (AUROPHARMA fired at 1.28x in scored cash swing)
+    ema_fast: 20
+    ema_slow: 50
+    rsi_period: 14
+    volume_multiplier: 1.5         # soft check; vs the average of the previous completed bars
+    atr_period: 14
+    min_rr: 2.0
+    lookback: 20                   # breakout level = highest high / lowest low of these bars
+    strong_close_atr: 0.25
+  pullback_wide:                   # 7 Dec 2026 (live): looser pullback, its own setup next to "pullback" (futures + MCX)
+    base: pullback                 # same detector as pullback ...
+    books: [stock_futures, index_futures, mcx]
+    stop: swing                    # as pullback (10 Dec 2026)
+    ema_fast: 20
+    ema_slow: 50
+    rsi_period: 14
+    rsi_band_long: [40, 50]
+    rsi_band_short: [50, 60]
+    volume_multiplier: 1.0
+    atr_period: 14
+    min_rr: 1.5                    # ... with 1.5R room to the next level (pullback: 2R)
+    lookback: 20
+    touch_tolerance_atr: 0.5       # ... a touch within 0.5 ATR of the fast EMA (pullback: 0.25)
+    touch_bars: 5                  # ... in the last 5 bars (pullback: 3)
+    reject_new_extreme: true
+    scored_confirmations: [2h]     # a 2H trend against costs points instead of rejecting (MCX is strict otherwise)
+  breakout_10:                     # 7 Dec 2026 (live): 10-bar breakout, its own setup next to the 20-bar "breakout"
+    base: breakout
+    books: [stock_futures, index_futures, mcx]
+    volume_hard: true
+    ema_fast: 20
+    ema_slow: 50
+    rsi_period: 14
+    volume_multiplier: 1.2         # same time-of-day volume ≥ 1.2x (breakout: 1.5x)
+    atr_period: 14
+    min_rr: 1.5                    # (breakout: 2R)
+    lookback: 10                   # close beyond the 10-bar high / low (breakout: 20)
+    strong_close_atr: 0.25
+    scored_confirmations: [2h]
+  range_reversal:
+    ema_fast: 20
+    ema_slow: 50
+    rsi_period: 14
+    volume_multiplier: 1.2         # soft check
+    atr_period: 14
+    min_rr: 2.0
+    lookback: 20                   # bars that define the range
+    min_reactions: 2
+    level_tolerance_atr: 0.5
+    edge_fraction: 0.25            # entries only in the outer 25% of the range
+    min_range_atr: 2.0
+    requires_regime: SIDEWAYS      # hard: candidates only when the classifier says sideways
+    requires_regime_hard: true     # 30 Nov 2026: stays hard in scored mode too (cash swing)
+  mcx_trend:                       # MCX trend pullback: 4H trend → 2H pullback → 1H trigger (agreed 25 Nov 2026)
+    ema_fast: 20                   # 1H indicators for the stop/target/score; the 2H/4H EMAs are in instruments.mcx.trend_pullback
+    ema_slow: 50
+    rsi_period: 14
+    volume_multiplier: 0.0         # no volume requirement (recorded and scored only)
+    atr_period: 14
+    min_rr: 2.0
+    lookback: 20
+  nr7:                             # NR7 breakout — daily shortlist, 1H trigger, stock futures (asked 4 Dec 2026; backend/signals/nr7.py)
+    ema_fast: 20                   # daily trend (scored): close beyond EMA50 and EMA20 beyond EMA50
+    ema_slow: 50
+    rsi_period: 14                 # (unused; required field)
+    volume_multiplier: 0.0         # (unused; volume dry-up is scored instead)
+    atr_period: 14                 # daily ATR
+    min_rr: 2.0                    # target = 2R
+    lookback: 7                    # narrowest high–low range of the last 7 daily bars
+    shortlist_size: 10             # best NR7 stocks watched each evening
+    min_score: 50                  # minimum NR7 score to be watched
+    watch_sessions: 2              # watched on 1H for the next 2 sessions, then dropped
+    min_turnover_cr: 50            # 20-day average spot turnover
+    full_liquidity_cr: 500         # liquidity factor full at this turnover
+    max_range_atr: 1.0             # an NR7 wider than 1 daily ATR is not a squeeze (rejected)
+    tight_range_atr: 0.35          # tightness factor full at ≤ 0.35 ATR …
+    loose_range_atr: 0.8           # … zero at ≥ 0.8 ATR
+    volume_days: 20                # volume dry-up: NR7-day volume vs the 20-day average (full ≤ 0.6×, zero ≥ 1.0×)
+    stop_buffer_atr: 0.1           # stop = other side of the NR7 bar ± 0.1 daily ATR
+    max_stop_atr: 1.5              # reject when the stop is further than this × daily ATR from the trigger close
+    max_extension_atr: 0.75        # reject a trigger close more than this × daily ATR beyond the level (chasing)
+    entry_valid_bars: 2            # limit at the future's trigger-bar close, valid for 2 hourly bars
+    max_hold_trading_days: 5       # time stop (never past the session before expiry); exits otherwise as stock futures
+    alert_watchlist: true          # Telegram the evening watchlist (the trade alert comes at the 1H trigger)
+    score_weights: {tightness: 30, inside_bar: 20, volume_dryup: 15, trend: 20, liquidity: 15}
+  orb:                             # opening range breakout — intraday, stock futures (agreed 21 Nov 2026)
+    ranking: relative_volume       # 7 Dec 2026, LIVE (Zarattini, Barbon & Aziz 2024): only the day's stocks in play (turnover = the old top-25 list)
+    candidate_pool: 120            # of the 120 most liquid F&O stocks (20-day turnover) ...
+    rv_days: 14                    # ... opening-range volume vs its average over the previous 14 sessions ...
+    min_rel_volume: 1.0            # ... at least 1.0x ...
+    in_play_size: 20               # ... the top 20 are watched for a breakout
+    direction_from_open: true      # only in the direction the opening range moved
+    results_check: false           # results / news days are what puts a stock in play
+    volume_required: false         # the in-play ranking is the volume test; breakout-bar volume is scored only
+    ema_fast: 20                   # (unused by ORB; required fields)
+    ema_slow: 50
+    rsi_period: 14
+    volume_multiplier: 1.5         # breakout bar vs the same 10-minute slot on previous days (scored)
+    atr_period: 14                 # daily ATR
+    min_rr: 2.0                    # target = 2R
+    lookback: 20                   # days of same-slot volume
+    range_minutes: 30              # opening range 09:15–09:45
+    bar_minutes: 10
+    wide_range_atr: 0.6            # range wider than this × daily ATR → stop at the range midpoint (proposed)
+    min_range_atr: 0.15            # skip a range narrower than this × daily ATR (proposed)
+    max_range_atr: 2.0             # skip a range wider than this × daily ATR (7 Dec 2026: 1.2 → 2.0, in-play stocks open wide; the midpoint stop applies)
+    max_gap_pct: 8.0               # skip after an opening gap bigger than this (7 Dec 2026: 3 → 8, in-play stocks gap on news)
+    entry_valid_bars: 2            # limit at the breakout close, valid for 2 bars
+    exit_time: "15:15"             # exit with the bar ending at/after 15:15 the same day
+    score_weights: {volume: 30, nifty_alignment: 25, relative_strength: 15, range_quality: 15, close_strength: 15}
