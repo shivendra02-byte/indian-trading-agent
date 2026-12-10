@@ -267,6 +267,17 @@ function SpreadRow({ s }: { s: Spread }) {
   );
 }
 
+type Tool = "backtest" | "trigger" | "v2" | "research" | "credit" | "width";
+const TOOL_KEY = "optionSpreads.tool";
+const TOOLS: { key: Tool; label: string; hint: string }[] = [
+  { key: "trigger", label: "Entry trigger test", hint: "intraday 4H/1H/15m entry replayed, incl. the trade-count variants" },
+  { key: "backtest", label: "Backtest (end-of-day)", hint: "live strategies on the stored option files, or compare strategies" },
+  { key: "v2", label: "Shadow v2 / v3 backtest", hint: "the shadow books and the v3 filter ablation" },
+  { key: "research", label: "Research run", hint: "exit grid, strategy by regime, walk-forward, with costs" },
+  { key: "credit", label: "Minimum credit", hint: "the live rules at several minimum credits" },
+  { key: "width", label: "Condor width", hint: "iron condor wing widths compared" },
+];
+
 export default function OptionSpreadsPage() {
   const [data, setData] = useState<Status | null>(null);
   const [align, setAlign] = useState<AlignmentResponse | null>(null);
@@ -280,6 +291,23 @@ export default function OptionSpreadsPage() {
   const [condorUnstable, setCondorUnstable] = useState(false);
   const [minSingle, setMinSingle] = useState("");
   const [vixSwitch, setVixSwitch] = useState("11");
+  // 10 Dec 2026: the backtest / research cards sit behind one selector (closed by default)
+  const [tool, setToolState] = useState<Tool | "">(() => {
+    try {
+      const saved = typeof window !== "undefined" ? window.localStorage.getItem(TOOL_KEY) : null;
+      return (TOOLS.some((t) => t.key === saved) ? saved : "") as Tool | "";
+    } catch {
+      return "";
+    }
+  });
+  const setTool = (t: Tool | "") => {
+    setToolState(t);
+    try {
+      window.localStorage.setItem(TOOL_KEY, t);
+    } catch {
+      /* storage unavailable: the choice just isn't remembered */
+    }
+  };
 
   const fetchData = useCallback(() => {
     getOptionSpreads()
@@ -406,6 +434,26 @@ export default function OptionSpreadsPage() {
         </Card>
       )}
 
+      <ShadowSpreadsV2 part="live" />
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <FlaskConical className="h-4 w-4" /> Backtests and research
+          </CardTitle>
+          <CardDescription>Pick one. Nothing here changes the live rules.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          {TOOLS.map((t) => (
+            <Button key={t.key} size="sm" variant={tool === t.key ? "default" : "outline"} title={t.hint}
+                    onClick={() => setTool(tool === t.key ? "" : t.key)}>
+              {t.label}
+            </Button>
+          ))}
+        </CardContent>
+      </Card>
+      {tool === "trigger" && <TriggerBacktest />}
+      {tool === "backtest" && (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
@@ -513,13 +561,15 @@ export default function OptionSpreadsPage() {
           )}
         </CardContent>
       </Card>
-      <ShadowSpreadsV2 />
-      <TriggerBacktest />
-      <CreditCompare />
-      <WidthCompare />
-      <SpreadResearch
-        defaults={{ start_date: form.start_date, end_date: form.end_date, split_date: form.split_date || "2025-12-01", minSingle: minSingle || "15" }}
-      />
+      )}
+      {tool === "v2" && <ShadowSpreadsV2 part="backtest" />}
+      {tool === "research" && (
+        <SpreadResearch
+          defaults={{ start_date: form.start_date, end_date: form.end_date, split_date: form.split_date || "2025-12-01", minSingle: minSingle || "15" }}
+        />
+      )}
+      {tool === "credit" && <CreditCompare />}
+      {tool === "width" && <WidthCompare />}
     </div>
   );
 }

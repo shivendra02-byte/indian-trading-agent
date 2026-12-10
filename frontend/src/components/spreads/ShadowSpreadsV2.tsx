@@ -149,7 +149,9 @@ function StatTable({ rows }: { rows: [string, S | undefined][] }) {
   );
 }
 
-export function ShadowSpreadsV2() {
+// 10 Dec 2026 (page clean-up): ``part="live"`` = the shadow books' record; ``part="backtest"`` = only the
+// books / ablation backtest, shown under "Backtests and research".
+export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" }) {
   const [st, setSt] = useState<Status | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [running, setRunning] = useState(false);
@@ -210,6 +212,105 @@ export function ShadowSpreadsV2() {
 
   const rows = st ? [...st.open, ...st.closed] : [];
   const btRunning = job?.status === "running";
+  if (part === "backtest") {
+    return (
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Shadow spreads v2 / v3: books and filter ablation</CardTitle>
+          <CardDescription>Replays the shadow books on stored bars, priced on the end-of-day chains, after costs and the overnight-gap model.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4 text-xs">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-end gap-3">
+            {(["start_date", "end_date", "split_date"] as const).map((k) => (
+              <label key={k} className="space-y-1">
+                <span className="block text-muted-foreground">{k === "split_date" ? "Train/test split" : k.replace("_", " ")}</span>
+                <Input type="date" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className="w-40" />
+              </label>
+            ))}
+            <label className="flex items-center gap-1">
+              <input type="checkbox" checked={ablation} onChange={(e) => setAblation(e.target.checked)} />
+              Ablation (2H, 2H + daily veto, each v3 filter alone, the v3 book)
+            </label>
+            <label className="space-y-1">
+              <span className="block text-muted-foreground">Min credit (bull put / bear call)</span>
+              <select
+                value={minCredit}
+                onChange={(e) => setMinCredit(e.target.value)}
+                className="h-9 rounded-md border bg-background px-2"
+              >
+                {["10", "12", "15"].map((v) => (
+                  <option key={v} value={v}>
+                    {v}% of width
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-1" title="Untraded strikes at their settlement price, unpriced strikes from the neighbours' IV, wing at the nearest listed strike">
+              <input type="checkbox" checked={repair} onChange={(e) => setRepair(e.target.checked)} />
+              Repair missing option prices
+            </label>
+            <Button size="sm" disabled={btRunning} onClick={startBt}>
+              {btRunning ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />} Run backtest
+            </Button>
+          </div>
+          {btRunning && <p className="text-muted-foreground">Running… {job?.progress}</p>}
+          {job?.status === "error" && <p className="text-red-600">{job.error}</p>}
+          {job?.result && (
+            <div className="space-y-3">
+              {job.result.settings && (
+                <p className="text-muted-foreground">
+                  Run with minimum credit {Math.round(job.result.settings.min_credit_ratio_single * 100)}% ·{" "}
+                  {job.result.settings.repair_prices ? "missing prices repaired" : "prices as stored"}
+                </p>
+              )}
+              <StatTable rows={job.result.variants.map((v) => [`${VARIANT_LABEL[v.variant] ?? v.label} · ${v.signal_days} signal days`, v.all])} />
+              {job.result.ablation && (
+                <div>
+                  <p className="mb-1 text-muted-foreground">Ablation, test period only (after costs and the gap model)</p>
+                  <StatTable rows={job.result.ablation.map((a) => [VARIANT_LABEL[a.variant] ?? a.label, a.test] as [string, S | undefined])} />
+                </div>
+              )}
+              {job.result.variants.map((v) => (
+                <details key={v.variant} className="rounded border p-2">
+                  <summary className="cursor-pointer">{VARIANT_LABEL[v.variant] ?? v.label}: by index, spread, regime, exit</summary>
+                  <StatTable
+                    rows={[
+                      ...Object.entries(v.by_symbol),
+                      ...(v.by_spread_type
+                        ? ([["condor", v.by_spread_type.condor], ["directional", v.by_spread_type.directional]] as [string, S][])
+                        : []),
+                      ...Object.entries(v.by_strategy).map(([k, s]) => [k.replace(/_/g, " "), s] as [string, S]),
+                      ...Object.entries(v.by_regime),
+                      ...Object.entries(v.by_exit).map(([k, s]) => [`exit: ${k.replace(/_/g, " ")}`, s] as [string, S]),
+                      ...(v.by_period ? ([["train", v.by_period.train], ["test", v.by_period.test]] as [string, S][]) : []),
+                    ]}
+                  />
+                  {v.pricing && (
+                    <p className="mt-1 text-muted-foreground">
+                      Entry pricing: {v.pricing.all_traded} all legs traded · {v.pricing.with_settle_leg} with a settlement-priced
+                      leg · {v.pricing.with_model_leg} with a model-priced leg
+                    </p>
+                  )}
+                  {Object.keys(v.skipped).length > 0 && (
+                    <p className="mt-1 text-muted-foreground">
+                      Skipped: {Object.entries(v.skipped).map(([k, c]) => `${k} (${c})`).join(" · ")}
+                    </p>
+                  )}
+                </details>
+              ))}
+              <ul className="list-disc pl-5 text-muted-foreground">
+                {job.result.limitations.map((l) => (
+                  <li key={l}>{l}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+        </CardContent>
+      </Card>
+    );
+  }
   return (
     <Card>
       <CardHeader>
@@ -325,94 +426,6 @@ export function ShadowSpreadsV2() {
           </>
         )}
 
-        <div className="space-y-2 border-t pt-3">
-          <p className="font-medium">Backtest: books and v3 filter ablation</p>
-          <div className="flex flex-wrap items-end gap-3">
-            {(["start_date", "end_date", "split_date"] as const).map((k) => (
-              <label key={k} className="space-y-1">
-                <span className="block text-muted-foreground">{k === "split_date" ? "Train/test split" : k.replace("_", " ")}</span>
-                <Input type="date" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className="w-40" />
-              </label>
-            ))}
-            <label className="flex items-center gap-1">
-              <input type="checkbox" checked={ablation} onChange={(e) => setAblation(e.target.checked)} />
-              Ablation (2H, 2H + daily veto, each v3 filter alone, the v3 book)
-            </label>
-            <label className="space-y-1">
-              <span className="block text-muted-foreground">Min credit (bull put / bear call)</span>
-              <select
-                value={minCredit}
-                onChange={(e) => setMinCredit(e.target.value)}
-                className="h-9 rounded-md border bg-background px-2"
-              >
-                {["10", "12", "15"].map((v) => (
-                  <option key={v} value={v}>
-                    {v}% of width
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex items-center gap-1" title="Untraded strikes at their settlement price, unpriced strikes from the neighbours' IV, wing at the nearest listed strike">
-              <input type="checkbox" checked={repair} onChange={(e) => setRepair(e.target.checked)} />
-              Repair missing option prices
-            </label>
-            <Button size="sm" disabled={btRunning} onClick={startBt}>
-              {btRunning ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />} Run backtest
-            </Button>
-          </div>
-          {btRunning && <p className="text-muted-foreground">Running… {job?.progress}</p>}
-          {job?.status === "error" && <p className="text-red-600">{job.error}</p>}
-          {job?.result && (
-            <div className="space-y-3">
-              {job.result.settings && (
-                <p className="text-muted-foreground">
-                  Run with minimum credit {Math.round(job.result.settings.min_credit_ratio_single * 100)}% ·{" "}
-                  {job.result.settings.repair_prices ? "missing prices repaired" : "prices as stored"}
-                </p>
-              )}
-              <StatTable rows={job.result.variants.map((v) => [`${VARIANT_LABEL[v.variant] ?? v.label} · ${v.signal_days} signal days`, v.all])} />
-              {job.result.ablation && (
-                <div>
-                  <p className="mb-1 text-muted-foreground">Ablation, test period only (after costs and the gap model)</p>
-                  <StatTable rows={job.result.ablation.map((a) => [VARIANT_LABEL[a.variant] ?? a.label, a.test] as [string, S | undefined])} />
-                </div>
-              )}
-              {job.result.variants.map((v) => (
-                <details key={v.variant} className="rounded border p-2">
-                  <summary className="cursor-pointer">{VARIANT_LABEL[v.variant] ?? v.label}: by index, spread, regime, exit</summary>
-                  <StatTable
-                    rows={[
-                      ...Object.entries(v.by_symbol),
-                      ...(v.by_spread_type
-                        ? ([["condor", v.by_spread_type.condor], ["directional", v.by_spread_type.directional]] as [string, S][])
-                        : []),
-                      ...Object.entries(v.by_strategy).map(([k, s]) => [k.replace(/_/g, " "), s] as [string, S]),
-                      ...Object.entries(v.by_regime),
-                      ...Object.entries(v.by_exit).map(([k, s]) => [`exit: ${k.replace(/_/g, " ")}`, s] as [string, S]),
-                      ...(v.by_period ? ([["train", v.by_period.train], ["test", v.by_period.test]] as [string, S][]) : []),
-                    ]}
-                  />
-                  {v.pricing && (
-                    <p className="mt-1 text-muted-foreground">
-                      Entry pricing: {v.pricing.all_traded} all legs traded · {v.pricing.with_settle_leg} with a settlement-priced
-                      leg · {v.pricing.with_model_leg} with a model-priced leg
-                    </p>
-                  )}
-                  {Object.keys(v.skipped).length > 0 && (
-                    <p className="mt-1 text-muted-foreground">
-                      Skipped: {Object.entries(v.skipped).map(([k, c]) => `${k} (${c})`).join(" · ")}
-                    </p>
-                  )}
-                </details>
-              ))}
-              <ul className="list-disc pl-5 text-muted-foreground">
-                {job.result.limitations.map((l) => (
-                  <li key={l}>{l}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
       </CardContent>
     </Card>
   );
