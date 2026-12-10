@@ -65,8 +65,10 @@ class AddAfterBreakevenTests(IsolatedStateTestCase, unittest.TestCase):
         def body(path):
             return [ln for ln in Path(path).read_text().splitlines() if not ln.startswith("#")]
         live, exp = body("config/decision_engine.yaml"), body("config/experiments/mcx_single_trade.yaml")
-        self.assertEqual([ln for ln in exp if "add_after_breakeven" not in ln],
-                         [ln for ln in live if "add_after_breakeven" not in ln])
+        # 10 Dec 2026: the half-size second trade (``second_trade``) is off there too: one trade per commodity
+        skip = ("add_after_breakeven", "second_trade:")
+        self.assertEqual([ln for ln in exp if not any(k in ln for k in skip)],
+                         [ln for ln in live if not any(k in ln for k in skip)])
 
 
 class NearMissTests(IsolatedStateTestCase, unittest.TestCase):

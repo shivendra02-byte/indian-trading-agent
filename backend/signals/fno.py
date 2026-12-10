@@ -35,7 +35,7 @@ from backend.signals.cash_swing import (
 )
 from backend.signals.regime import current_regime
 from backend.signals import near_miss
-from backend.signals.selection import choose_shortlist, open_positions
+from backend.signals.selection import choose_shortlist, open_counts, second_trade
 from backend.signals.setups import (
     _relative_strength_points, apply_blocked_setups, drop_duplicate_levels, evaluate, htf_trend, labelled_reasons, min_score, stage,
 )
@@ -502,9 +502,24 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
     shadow = [r for r in ranked if g.is_shadow(r["segment"], r.get("setup"))]
     live = [r for r in ranked if not g.is_shadow(r["segment"], r.get("setup"))]
     seg_of = lambda r: r["segment"]   # noqa: E731
-    busy = (open_positions({r["segment"] for r in live}, live_only=True)
-            if g.limits.one_open_trade_per_instrument else set())
+    busy = (open_counts({r["segment"] for r in live}, live_only=True)
+            if g.limits.one_open_trade_per_instrument else {})
+    for r in live:   # 10 Dec 2026: a second trade on a symbol before the first reaches breakeven, smaller
+        st = second_trade(r["segment"])
+        if st and busy.get((r["segment"], r["symbol"])) == 1:
+            mult = (r.get("size_mult") or 1.0) * st["size_mult"]
+            lot_risk = r["risk_per_unit"] * r["value_per_point"]
+            r["second_trade_lots"] = lots_within_risk(r["segment"], lot_risk / mult, r["symbol"])[0]
+            r["second_trade_mult"] = mult
     shortlist = choose_shortlist(live, shortlist_n, seg_of, busy=busy)
+    for r in shortlist:
+        if r.get("second_trade"):
+            r["lots"] = r["second_trade_lots"]
+            r["size_mult"] = r["second_trade_mult"]
+            note = f"second trade on {r['symbol']} at {second_trade(r['segment'])['size_mult']:g}x size (first not yet at breakeven)"
+            r["size_note"] = "; ".join(x for x in (r.get("size_note"), note) if x)
+            r["event_note"] = "; ".join(x for x in (r.get("event_note"), note) if x)
+            r["stages"].append(stage("selection", "pass", note))
     choose_shortlist(shadow, None, seg_of)
     for r in rows:
         if r.get("trackable"):
@@ -577,6 +592,6 @@ def _journal_row(r: dict, day: date, bar_start: datetime, fill_until: datetime, 
                                          "rs_vs_nifty_pct", "risk_mult", "confirmations", "context", "pattern", "daily_stage",
                                          "daily_context", "context_risk_mult", "regime_timeframe",
                                          "vol", "vol_size_mult", "size_mult",
-                                         "near_miss", "penalties", "score_before_penalties")},
+                                         "near_miss", "penalties", "score_before_penalties", "second_trade")},
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }

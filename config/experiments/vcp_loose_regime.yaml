@@ -110,7 +110,6 @@ global:
     - cup_handle
     - wolfe
     - orb
-    - momentum
     - nifty_options                # NIFTY option buying: shadow until it shows an edge
     - trend_pullback               # NSE futures 4H → 2H → 1H trend pullback (25 Nov 2026), shadow until compared
     - trendline_bounce             # chart-pattern trades (7 Dec 2026): shadow until the study and the live record agree
@@ -716,6 +715,7 @@ instruments:
     enabled: true
     long_enabled: true             # the long and short sides switch on separately
     short_enabled: false           # conservative default: off until the backtest supports it
+    risk_per_trade_pct: 0.5        # 10 Dec 2026: live (was shadow) at half the usual 1% risk until the live record supports full size
     lookbacks_days: [63, 126]      # 3- and 6-month relative strength vs NIFTY ...
     skip_days: 21                  # ... ending one month ago
     min_turnover_cr: 100           # 20-day average traded value
