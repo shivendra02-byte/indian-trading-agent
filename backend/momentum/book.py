@@ -189,7 +189,7 @@ def _close(pos: dict, ts: str, price: float, reason: str) -> dict:
 
 
 def _alert(text: str) -> str:
-    if get_config().global_.is_shadow("momentum"):     # shadow book: tracked, no Telegram (23 Nov 2026)
+    if get_config().global_.is_shadow("momentum"):     # shadow: tracked, no Telegram (23 Nov – 10 Dec 2026)
         return "off: shadow strategy"
     try:
         from backend.notifications.telegram import send_message
@@ -202,7 +202,8 @@ def _alert(text: str) -> str:
 def entry_alert(p: dict) -> str:
     arrow = "LONG" if p["side"] == "long" else "SHORT"
     return (f"📈 Momentum book — {arrow} {p['tradingsymbol']} (paper, rules only)\n"
-            f"Entry ≈ {p['entry']:.2f} · stop {p['stop']:.2f} · {p['lots']} lot(s) × {p['lot_size']}\n"
+            f"Entry ≈ {p['entry']:.2f} · stop {p['stop']:.2f} · {p['lots']} lot(s) × {p['lot_size']} "
+            f"(risk {settings()['risk_per_trade_pct']:g}% of capital)\n"
             f"Trail {settings()['trail_atr']:g} ATR behind the best close; exits on EMA reversal, leaving the "
             f"top-{settings()['buffer_n']} group or after {settings()['max_hold_days']} days.\n"
             f"Rank #{p['extra'].get('rank')} · score {p['extra'].get('score')}")

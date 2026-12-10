@@ -53,7 +53,7 @@ class QuotaTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
                          ("13:15", 1))
         self.assertEqual(g.limits.max_ai_evaluations_day, 9)
         self.assertEqual(sorted(g.shadow_strategies),
-                         ["cash_reversal", "cash_swing", "cup_handle", "momentum", "nifty_options", "nr7", "orb",
+                         ["cash_reversal", "cash_swing", "cup_handle", "nifty_options", "nr7", "orb",
                           "reversal", "rsi14_fade", "rsi2_fade", "trend_pullback", "trendline_bounce",
                           "trendline_break", "triangle_breakout", "vcp", "wolfe"])
 
@@ -131,9 +131,14 @@ class QuotaTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual(self.rec(s)["panel"]["skipped"], "shadow strategy: tracked, not reviewed")
         self.assertEqual(self.sent, [])
 
-    def test_momentum_shadow_sends_nothing(self):
-        from backend.momentum.book import _alert
-        self.assertEqual(_alert("hello"), "off: shadow strategy")
+    def test_momentum_is_live_at_half_risk(self):
+        # 10 Dec 2026: the momentum book left shadow (Telegram on) at 0.5% risk per trade
+        from unittest import mock
+        from backend.momentum.book import _alert, settings
+        with mock.patch("backend.notifications.telegram.send_message") as send:
+            self.assertEqual(_alert("hello"), "sent")
+        send.assert_called_once_with("hello")
+        self.assertEqual(settings()["risk_per_trade_pct"], 0.5)
 
     def test_reserve_cannot_exceed_share(self):
         from pydantic import ValidationError

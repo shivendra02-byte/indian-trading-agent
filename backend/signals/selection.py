@@ -17,6 +17,12 @@ whose managed stop has already moved to its fill or beyond (``extra.stop_now.sta
 trailing) no longer blocks its symbol, so a second trade can open while the first can't lose. The
 commodity's open risk stays one trade's worth. In the replay the same rule uses the simulator's
 ``risk_free_ts``.
+
+Second trade at half size (10 Dec 2026, ``instruments.<book>.second_trade: {enabled, size_mult}``; live on
+MCX): a symbol with exactly one blocking record may take one more trade before the first reaches
+breakeven, sized at ``size_mult`` (0.5) of the normal risk. The scan works out the half-size lots
+(``second_trade_lots``); a row that can't be traded at half size (under one lot) stays skipped.
+Never more than two open trades per symbol.
 """
 
 from __future__ import annotations
@@ -50,6 +56,15 @@ def is_risk_free(row) -> bool:
     return state in ("breakeven", "trailing")
 
 
+def second_trade(segment: str) -> dict | None:
+    """``instruments.<segment>.second_trade`` when enabled: {"enabled": True, "size_mult": x}."""
+    inst = get_config().instruments.get(segment)
+    cfg = (inst.model_extra or {}).get("second_trade") if inst is not None else None
+    if not cfg or not cfg.get("enabled"):
+        return None
+    return {"enabled": True, "size_mult": float(cfg.get("size_mult", 0.5))}
+
+
 def _blocks(row, now_iso: str) -> bool:
     """A record you were told about, or one still waiting for its review in its entry window."""
     import json
@@ -68,6 +83,12 @@ def _blocks(row, now_iso: str) -> bool:
 
 def open_positions(segments: Iterable[str], live_only: bool = False, now: datetime | None = None
                    ) -> set[tuple[str, str]]:
+    """See ``open_counts``: the (segment, symbol) pairs with at least one blocking record."""
+    return set(open_counts(segments, live_only, now))
+
+
+def open_counts(segments: Iterable[str], live_only: bool = False, now: datetime | None = None
+                ) -> dict[tuple[str, str], int]:
     """(segment, symbol) pairs with a shortlisted/approved record still pending or open that
     blocks the symbol (``_blocks``: approved, alerted, or awaiting its review — 2 Dec 2026).
     ``live_only`` (25 Nov 2026): ignore records of shadow strategies/setups (e.g. ORB, the NSE
@@ -84,15 +105,22 @@ def open_positions(segments: Iterable[str], live_only: bool = False, now: dateti
         rows = conn.execute(q, (*segments, *POSITION_DECISIONS, *LIVE_STATUSES)).fetchall()
     g = get_config().global_
     now_iso = (now or datetime.now()).isoformat(timespec="seconds")
-    return {(r["segment"], r["symbol"]) for r in rows
-            if _blocks(r, now_iso) and not (live_only and g.is_shadow(r["segment"], r["setup"]))}
+    counts: dict[tuple[str, str], int] = {}
+    for r in rows:
+        if _blocks(r, now_iso) and not (live_only and g.is_shadow(r["segment"], r["setup"])):
+            key = (r["segment"], r["symbol"])
+            counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def choose_shortlist(ranked: list[dict], limit: int | None, segment_of: Callable[[dict], str],
-                     busy: set[tuple[str, str]] | None = None) -> list[dict]:
+                     busy: set[tuple[str, str]] | dict[tuple[str, str], int] | None = None) -> list[dict]:
     """Mark ``shortlisted`` on the best ``limit`` rows of ``ranked`` (already sorted
     best first; None = no limit), skipping symbols already in a trade and repeats of
-    a symbol within this scan. Skipped rows get a ``selection`` stage and a reason."""
+    a symbol within this scan. Skipped rows get a ``selection`` stage and a reason.
+    ``busy`` may be a count per symbol (``open_counts``): with the book's ``second_trade`` on, a
+    symbol with one open trade takes one more if the row carries ``second_trade_lots`` ≥ 1
+    (marked ``second_trade``; the caller resizes it)."""
     enabled = get_config().global_.limits.one_open_trade_per_instrument
     if busy is None:
         busy = open_positions({segment_of(r) for r in ranked}) if enabled else set()
@@ -103,7 +131,18 @@ def choose_shortlist(ranked: list[dict], limit: int | None, segment_of: Callable
         if limit is not None and len(chosen) >= limit:
             break
         if enabled and key in busy:
-            _skip(r, f"already in a trade on {r['symbol']}")
+            n_open = busy.get(key, 1) if isinstance(busy, dict) else 1
+            if (n_open == 1 and key not in picked and second_trade(key[0])
+                    and (r.get("second_trade_lots") or 0) >= 1):
+                r["shortlisted"] = True
+                r["second_trade"] = True
+                picked.add(key)
+                chosen.append(r)
+                continue
+            why = f"already in a trade on {r['symbol']}"
+            if n_open == 1 and second_trade(key[0]):
+                why += " (a second trade at half size would be under one lot)"
+            _skip(r, why)
             continue
         if enabled and key in picked:
             _skip(r, f"another setup on {r['symbol']} ranked higher in this scan")

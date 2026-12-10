@@ -52,7 +52,7 @@ from backend.signals.fno import (
     risk_per_trade,
 )
 from backend.signals.regime import current_regime
-from backend.signals.selection import add_after_breakeven
+from backend.signals.selection import add_after_breakeven, second_trade
 from backend.signals.setups import evaluate, htf_trend, min_score
 from tradingagents.utils.market_calendar import MCX, session_windows
 
@@ -168,6 +168,7 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                 busy_until = {rs: "", f"{rs}:blocked": ""}
                 open_until: dict[str, str] = {}   # real exit of the book's latest trade (add-on detection)
                 add_on = add_after_breakeven("mcx") and rs != "before"
+                second = second_trade("mcx") if rs != "before" else None   # 10 Dec 2026: half-size second trade
                 # 9 Dec 2026: own 4H volatility state (last completed 4H bar) + the daily state as market
                 vol_on = rs != "before" and volatility.applies("mcx")
                 if vol_on:
@@ -233,6 +234,7 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                         lot_risk = c["risk_per_unit"] * vpp[name]
                         row["lot_risk"] = round(lot_risk)
                         cap_note = None
+                        is_second = False
                         if rs == "before":
                             lots = int(budget // lot_risk) if lot_risk else 0
                         else:
@@ -247,9 +249,18 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                                   (" with half risk (daily trend against)" if c.get("context_risk_mult") else "")
                         elif bar["ts"] < busy_until.get(key, ""):
                             why = "open trade on this symbol"
+                            if second and not shadow and bar["ts"] >= busy_until.get(f"{key}:second", ""):
+                                mult = (volatility.combined_size_mult(c) or 1.0) * second["size_mult"]
+                                half = lots_within_risk("mcx", lot_risk / mult, name)[0]
+                                if half >= 1:
+                                    why, lots, is_second = None, half, True
+                                    row["size_mult"] = round(mult, 3)
+                                    row["second_trade"] = True
+                                else:
+                                    why = "open trade on this symbol (half size under one lot)"
                         else:
                             why = None
-                        book = key if why is None else f"{key}:blocked"
+                        book = (f"{key}:second" if is_second else key) if why is None else f"{key}:blocked"
                         if why and bar["ts"] < busy_until.get(book, ""):
                             row["result"] = f"{why} · (blocked book already in a trade)"
                             signals.append(row)
@@ -276,7 +287,8 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                             outcome = status + (f" ({out.get('reason')})" if out.get("reason") else "")
                         filled = status in ("closed", "open")
                         if why is None:
-                            row.update(lots=max(1, lots), result=outcome + (" · add-on" if is_add_on else ""),
+                            row.update(lots=max(1, lots), result=outcome + (" · add-on" if is_add_on else "")
+                                       + (" · second trade, half size" if is_second else ""),
                                        taken=filled, pnl_r=out.get("pnl_r"), add_on=is_add_on,
                                        exit_reason=out.get("exit_reason"), exit_ts=out.get("exit_ts"))
                         else:
@@ -313,7 +325,9 @@ def summary(res: dict) -> dict:
                  for r in closed if r.get("exit_ts")]
         blocked = [r["blocked_r"] for r in rows if r.get("blocked_taken") and r.get("blocked_r") is not None]
         add_ons = [r["pnl_r"] for r in closed if r.get("add_on")]
-        sized = [r["pnl_r"] * float(r["size_mult"]) for r in closed if r.get("size_mult") is not None]
+        sized = ([r["pnl_r"] * float(r.get("size_mult") or 1.0) for r in closed]
+                 if any(r.get("size_mult") is not None for r in closed) else [])
+        seconds = [r["pnl_r"] for r in closed if r.get("second_trade")]
         for r in closed:
             if r.get("vol"):
                 groups["vol_state"][f"own {r['vol']} | daily {r.get('vol_market') or '?'}"].append(r["pnl_r"])
@@ -321,7 +335,7 @@ def summary(res: dict) -> dict:
                    "closed": stats([r["pnl_r"] for r in closed]),
                    **({"closed_sized": stats(sized)} if sized else {}),
                    "avg_hold_hours": round(sum(holds) / len(holds), 1) if holds else None,
-                   "blocked": stats(blocked), "add_ons": stats(add_ons),
+                   "blocked": stats(blocked), "add_ons": stats(add_ons), "second_trades": stats(seconds),
                    "shadow_by_setup": {k: stats(v) for k, v in sorted(shadow.items())},
                    **{f"by_{k}": {g: stats(v) for g, v in sorted(groups[k].items())} for k in
                       ("symbol", "session", "regime", "exit_reason", "vol_state")}}
@@ -345,8 +359,9 @@ def _print(res: dict, show_rejects: bool, show_signals: bool = False) -> None:
               f"{_fmt(s['closed'])} · avg hold {s['avg_hold_hours']} h ===")
         print(f"    blocked signals followed anyway: {_fmt(s['blocked'])}")
         print(f"    of the trades, add-ons after breakeven: {_fmt(s['add_ons'])}")
+        print(f"    of the trades, half-size second trades (R before the 0.5x): {_fmt(s['second_trades'])}")
         if s.get("closed_sized"):
-            print(f"    sized by volatility state (R x size multiplier): {_fmt(s['closed_sized'])}")
+            print(f"    sized (R x size multiplier: volatility state, half-size second trades): {_fmt(s['closed_sized'])}")
         for key in ("symbol", "session", "regime", "exit_reason", "vol_state"):
             for g, st in s[f"by_{key}"].items():
                 print(f"    {key:<11} {g:<22} {_fmt(st)}")
