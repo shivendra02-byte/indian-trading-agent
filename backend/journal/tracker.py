@@ -49,14 +49,23 @@ def cash_swing_bars(token: int, entry_date: str, time_stop_date: str) -> tuple[l
     """Hourly bars of the entry day, then daily bars after it. Returns (bars, problem)."""
     hourly = [b for b in get_candles(token, "60minute", since=datetime.fromisoformat(entry_date))
               if b["ts"][:10] == entry_date]
+    all_daily = get_candles(token, "day", limit=400)   # trades may now run for months (no time stop)
     if not hourly:
-        return [], None  # entry day not traded/synced yet
-    for b in hourly:
-        b["eod"] = False
-    hourly[-1]["eod"] = hourly[-1]["ts"][11:16] >= "15:15"
+        # 10 Dec 2026: NIFTY 500 stocks outside F&O get daily bars only (no hourly sync), so a
+        # trade on one (SAILIFE, 52-week high, 8 Dec) stayed "waiting for the limit entry" forever.
+        # Once the entry day's daily bar is stored, it is the entry bar, like the backtests'
+        # daily-only mode: the limit fills if the day traded through it (the 11:00 cut-off can't
+        # be checked on a daily bar).
+        day_bar = [dict(b) for b in all_daily if b["ts"][:10] == entry_date]
+        if not day_bar:
+            return [], None  # entry day not traded/synced yet
+        hourly = day_bar
+    else:
+        for b in hourly:
+            b["eod"] = False
+        hourly[-1]["eod"] = hourly[-1]["ts"][11:16] >= "15:15"
     end = min(date.fromisoformat(time_stop_date), date.today())
-    daily = [b for b in get_candles(token, "day", limit=400)   # trades may now run for months (no time stop)
-             if entry_date < b["ts"][:10] <= time_stop_date]
+    daily = [b for b in all_daily if entry_date < b["ts"][:10] <= time_stop_date]
     expected = _trading_days(date.fromisoformat(entry_date) + timedelta(days=1), end)
     have = [b["ts"][:10] for b in daily]
     missing = [d for d in expected[:-1] if d not in have]  # today's bar may not be in yet
