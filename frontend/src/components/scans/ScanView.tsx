@@ -86,6 +86,7 @@ type ScanRun = {
     above_60?: number;
     preview?: boolean;
     note?: string;
+    funnel?: { step: string; dropped: number; left: number }[];
   };
   candidates: Candidate[];
 };
@@ -391,6 +392,27 @@ export function ScanView({ title, subtitle, load: loadScan, run: runScan, emptyT
                     </div>
                   );
                 })}
+              </CardContent>
+            </Card>
+          )}
+          {run.detail.funnel && run.detail.funnel.length > 1 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Funnel, in check order</CardTitle>
+                <p className="text-xs text-muted-foreground">Stocks still in after each check. A stock stops at the first check it fails.</p>
+              </CardHeader>
+              <CardContent className="space-y-1 text-xs">
+                {run.detail.funnel.map((f) => (
+                  <div key={f.step} className="flex justify-between gap-4">
+                    <span className={f.step === "checked" ? "font-medium" : "text-muted-foreground"}>
+                      {f.step === "checked" ? "Stocks checked" : f.step}
+                    </span>
+                    <span>
+                      {f.step !== "checked" && f.dropped > 0 && <span className="mr-2 text-red-600">−{f.dropped}</span>}
+                      <span className="font-medium">{f.left}</span>
+                    </span>
+                  </div>
+                ))}
               </CardContent>
             </Card>
           )}

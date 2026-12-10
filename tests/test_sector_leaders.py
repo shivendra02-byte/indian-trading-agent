@@ -266,3 +266,43 @@ class IndexDataTests(IsolatedStateTestCase, unittest.TestCase):
         again = jobs.sector_index_data(kite, now=now)      # nothing left to do, nothing tried again
         self.assertIsNone(again["instruments"])
         self.assertEqual(len(kite.calls), calls)
+
+
+class FunnelTests(unittest.TestCase):
+    """10 Dec 2026: stocks left after each check, in the order the checks run."""
+
+    def test_ordered_funnel(self):
+        from backend.signals.daily_cash_scan import ordered_funnel
+        from backend.signals.sector_leaders import FUNNEL_STEPS
+
+        def rej(why, eligibility=False):
+            st = [{"stage": "eligibility", "decision": "fail" if eligibility else "pass"}]
+            return {"valid": False, "reject_reason": why, "stages": st}
+        rows = [
+            rej("on NSE surveillance (ASM/GSM): stage 1", True),
+            rej("stale daily bars (last 2026-12-01)", True),
+            rej("turnover ₹4 cr < ₹20 cr", True),
+            *[rej("no close above the previous bar's high") for _ in range(3)],
+            rej("sector NIFTY ENERGY not trending up (SIDEWAYS)"),
+            rej("NIFTY SMLCAP 100 not trending up (SIDEWAYS)"),
+            rej("weaker than NIFTY IT (-7.0% over 63 days)"),
+            rej("rank 9 of 36 in NIFTY AUTO (top 3)"),
+            rej("stock not in an uptrend (close > EMA50, EMA20 > EMA50)"),
+            rej("no pullback to the 20-day average in the last 5 bars"),
+            rej("stop 3.4 ATR away (max 3)"),
+            rej("something new"),
+            {"valid": True, "reject_reason": None, "stages": []},
+        ]
+        f = {x["step"]: (x["dropped"], x["left"]) for x in ordered_funnel(rows, FUNNEL_STEPS)}
+        self.assertEqual(f["checked"], (0, 15))
+        self.assertEqual(f["not on NSE surveillance"], (1, 14))
+        self.assertEqual(f["enough clean daily data"], (1, 13))
+        self.assertEqual(f["turnover above the floor"], (1, 12))
+        self.assertEqual(f["closed above the previous day's high"], (3, 9))
+        self.assertEqual(f["sector index trending up"], (1, 8))
+        self.assertEqual(f["Midcap / Smallcap index up (members)"], (1, 7))
+        self.assertEqual(f["leader in its sector (stronger, top 3)"], (2, 5))
+        self.assertEqual(f["stock in an uptrend"], (1, 4))
+        self.assertEqual(f["pullback to the 20-day average"], (1, 3))
+        self.assertEqual(f["stop within limits"], (1, 2))
+        self.assertEqual(f["other checks"], (1, 1))           # one valid setup left

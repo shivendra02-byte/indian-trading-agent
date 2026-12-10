@@ -293,6 +293,36 @@ def live_context(universe: list[dict], cfg: dict | None = None) -> tuple[dict[st
     return raw, summary
 
 
+def _reason(r: dict) -> str:
+    return r.get("reject_reason") or ""
+
+
+def _eligibility_fail(r: dict) -> bool:
+    st = r.get("stages") or []
+    return bool(st) and st[0].get("stage") == "eligibility" and st[0].get("decision") == "fail"
+
+
+def _size_gate(r: dict) -> bool:
+    why = _reason(r)
+    return "not trending up" in why and not why.startswith("sector ")
+
+
+# 10 Dec 2026: the scan's checks in the order they run (daily_cash_scan, then detect_at / _build).
+FUNNEL_STEPS = [
+    ("not on NSE surveillance", lambda r: _reason(r).startswith("on NSE surveillance")),
+    ("enough clean daily data", lambda r: (_eligibility_fail(r) and not _reason(r).startswith("turnover"))
+        or _reason(r).startswith("only ")),
+    ("turnover above the floor", lambda r: _reason(r).startswith("turnover")),
+    ("closed above the previous day's high", lambda r: _reason(r) == "no close above the previous bar's high"),
+    ("sector index trending up", lambda r: _reason(r).startswith(("sector ", "no sector index", "industry not known"))),
+    ("Midcap / Smallcap index up (members)", _size_gate),
+    ("leader in its sector (stronger, top 3)", lambda r: _reason(r).startswith(("weaker than", "rank ", "strength vs sector"))),
+    ("stock in an uptrend", lambda r: _reason(r).startswith("stock not in an uptrend")),
+    ("pullback to the 20-day average", lambda r: _reason(r).startswith(("no pullback", "pullback closed", "already triggered", "ATR not"))),
+    ("stop within limits", lambda r: _reason(r).startswith("stop ")),
+]
+
+
 def run_scan(now: datetime | None = None, force: bool = False,
              results_fetch: Callable[[str], date | None] | None = None) -> dict:
     """Daily scan after the NSE close (with the other cash scans)."""
@@ -311,6 +341,6 @@ def run_scan(now: datetime | None = None, force: bool = False,
     ctx, summary = live_context(cash_universe(), cfg)
     missing = sectors.resolve()["missing"]
     return run_daily_scan(SEGMENT, SETUP, cfg, candidate, "Sector leaders scan", now=now, force=force,
-                          results_fetch=results_fetch, context_fn=lambda sym: ctx.get(sym),
+                          results_fetch=results_fetch, context_fn=lambda sym: ctx.get(sym), funnel_steps=FUNNEL_STEPS,
                           extra_detail={"sectors": summary, "index_data": {k: data.get(k) for k in ("status", "reason", "missing", "short")},
                                         **({"missing_indices": missing} if missing else {})})
