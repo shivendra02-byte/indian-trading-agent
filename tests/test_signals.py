@@ -184,6 +184,9 @@ class CashSwingScanTests(IsolatedStateTestCase, unittest.TestCase):
         by_symbol = {c["symbol"]: c for c in run["candidates"]}
         self.assertEqual(set(by_symbol), {"STOCK1", "THIN"})
         self.assertIn("turnover", by_symbol["THIN"]["reject_reason"])
+        funnel = {f["step"]: f for f in run["detail"]["funnel"]}   # 10 Dec 2026
+        self.assertEqual(funnel["checked"]["left"], 2)
+        self.assertGreaterEqual(funnel["data and eligibility"]["dropped"], 1)   # THIN: turnover
         # 27 Nov: window reaches 4 Dec RBI policy. Since 25 Nov 2026 (event_block: false) the scan runs
         # and names the event on every candidate; with event_block on it would block (fail closed).
         for token, start in ((256265, 20000), (501, 1000), (502, 10)):

@@ -399,13 +399,17 @@ export function ScanView({ title, subtitle, load: loadScan, run: runScan, emptyT
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">Funnel, in check order</CardTitle>
-                <p className="text-xs text-muted-foreground">Stocks still in after each check. A stock stops at the first check it fails.</p>
+                <p className="text-xs text-muted-foreground">
+                  {run.detail.funnel.some((f) => f.step === "setup pattern found")
+                    ? `${run.detail.instruments != null ? "Instruments" : "Stocks"} still in after each check. Each counts at the furthest step any of its setups reached (live setups only).`
+                    : "Stocks still in after each check. A stock stops at the first check it fails."}
+                </p>
               </CardHeader>
               <CardContent className="space-y-1 text-xs">
                 {run.detail.funnel.map((f) => (
                   <div key={f.step} className="flex justify-between gap-4">
                     <span className={f.step === "checked" ? "font-medium" : "text-muted-foreground"}>
-                      {f.step === "checked" ? "Stocks checked" : f.step}
+                      {f.step === "checked" ? `${run.detail.instruments != null ? "Instruments" : "Stocks"} checked` : f.step}
                     </span>
                     <span>
                       {f.step !== "checked" && f.dropped > 0 && <span className="mr-2 text-red-600">−{f.dropped}</span>}

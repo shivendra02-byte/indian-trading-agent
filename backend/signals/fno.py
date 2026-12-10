@@ -35,6 +35,7 @@ from backend.signals.cash_swing import (
 )
 from backend.signals.indicators import atr as _atr
 from backend.signals.regime import current_regime
+from backend.signals import funnel as scan_funnel
 from backend.signals import near_miss
 from backend.signals.selection import choose_shortlist, open_counts, second_trade
 from backend.signals.setups import (
@@ -298,8 +299,10 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             repaired = {"status": "error", "reason": type(exc).__name__}
 
     rows: list[dict] = []
+    levels: dict[tuple[str, str], int] = {}   # 10 Dec 2026: how far each instrument got (scan funnel)
     for inst in instruments:
         sym, contract, seg = inst["symbol"], inst["contract"], inst["segment"]
+        levels[(seg, sym)] = 0
         icfg = _inst(seg)
         base = {"symbol": sym, "segment": seg, "token": contract["instrument_token"],
                 "tradingsymbol": contract["tradingsymbol"]}
@@ -439,6 +442,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             if note:
                 c["event_note"] = note
         trackable = []
+        levels[(seg, sym)] = scan_funnel.best(candidates, lambda st, _s=seg: get_config().global_.is_shadow(_s, st))
         for c in candidates:
             c["stages"] = [eligibility, *c.get("stages", [])]
             if not c.get("trackable"):
@@ -530,6 +534,15 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             r["event_note"] = "; ".join(x for x in (r.get("event_note"), note) if x)
             r["stages"].append(stage("selection", "pass", note))
     choose_shortlist(shadow, None, seg_of)
+    ranked_ids = {id(r) for r in ranked}
+    for key in levels:   # after sizing, liquidity, ranking and selection
+        mine = [r for r in rows if (r["segment"], r["symbol"]) == key and not g.is_shadow(r["segment"], r.get("setup"))]
+        if levels[key] >= 6 and not any(r.get("valid") and r.get("trackable") for r in mine):
+            levels[key] = 5
+        if any(id(r) in ranked_ids for r in mine):
+            levels[key] = 7
+        if any(r.get("shortlisted") for r in mine):
+            levels[key] = 8
     for r in rows:
         if r.get("trackable"):
             selected = bool(r.get("shortlisted"))
@@ -570,6 +583,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         "above_60": len(ranked), "shortlisted": [r["symbol"] for r in shortlist],
         "skipped_open_trade": [r["symbol"] for r in ranked if r.get("selection_skip")],
         "near_misses": len(near_rows), "near_miss_reasons": near_miss.summary_of(near_rows),
+        "funnel": scan_funnel.count(levels),
         "near_miss_alerts": near_alerts,
         "journal_records": len(journal_rows), "tracking": tracked, "rule_version": get_config().rule_version,
     })

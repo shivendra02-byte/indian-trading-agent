@@ -22,6 +22,7 @@ from backend.marketdata.candles import bars_for_timeframe, get_candles
 from backend.marketdata.instruments import spot_instrument
 from backend.signals import events
 from backend.signals.regime import current_regime
+from backend.signals import funnel as scan_funnel
 from backend.signals.selection import choose_shortlist
 from backend.signals.setups import (drop_duplicate_levels, evaluate, htf_trend, labelled_reasons, min_score,
                                     stage)
@@ -254,6 +255,7 @@ def run_scan(now: datetime | None = None, force: bool = False,
 
     inst = cfg["inst"]
     rows: list[dict] = []
+    levels: dict[str, int] = {}   # 10 Dec 2026: how far each stock got (scan funnel)
 
     def reject(symbol: str, reason: str) -> None:
         rows.append({"symbol": symbol, "valid": False, "reject_reason": reason,
@@ -261,6 +263,7 @@ def run_scan(now: datetime | None = None, force: bool = False,
 
     for stock in universe:
         symbol = stock["symbol"]
+        levels[symbol] = 0
         if not stock["spot_token"]:
             reject(symbol, "no NSE spot instrument")
             continue
@@ -302,6 +305,7 @@ def run_scan(now: datetime | None = None, force: bool = False,
                               selection_mode=cfg["selection_mode"], max_target_atr=cfg["max_target_atr"],
                               require_permission=cfg["require_permission"])
         drop_duplicate_levels(candidates)   # 4 Dec 2026: one card per trade (pullback = breakout levels)
+        levels[symbol] = scan_funnel.best(candidates, lambda st: False)
         for c in candidates:
             c["stages"] = [eligibility, *c.get("stages", [])]
         trackable = [c for c in candidates if c.get("trackable")]
@@ -317,6 +321,13 @@ def run_scan(now: datetime | None = None, force: bool = False,
     ranked = sorted((r for r in rows if r.get("valid") and r["score"] >= min_score()),
                     key=lambda r: r["score"], reverse=True)
     shortlist = choose_shortlist(ranked, cfg["shortlist"], lambda r: SEGMENT)
+    ranked_ids = {id(r) for r in ranked}
+    for r in rows:
+        if r["symbol"] in levels:
+            if id(r) in ranked_ids:
+                levels[r["symbol"]] = max(levels[r["symbol"]], 7)
+            if r.get("shortlisted"):
+                levels[r["symbol"]] = 8
     for r in rows:
         if r.get("trackable"):
             selected = bool(r.get("shortlisted"))
@@ -337,6 +348,7 @@ def run_scan(now: datetime | None = None, force: bool = False,
         "regime": regime, "stocks": len(universe), "valid_setups": sum(1 for r in rows if r.get("valid")),
         "above_60": len(ranked), "shortlisted": [r["symbol"] for r in shortlist],
         "skipped_open_trade": [r["symbol"] for r in ranked if r.get("selection_skip")],
+        "funnel": scan_funnel.count(levels),
         "journal_records": sum(1 for r in rows if r.get("trackable")), "tracking": tracked,
         "rule_version": get_config().rule_version,
     })
