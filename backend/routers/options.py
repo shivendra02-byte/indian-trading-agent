@@ -291,6 +291,13 @@ class TriggerVariant(BaseModel):
     adx_trend_exit: float | None = Field(default=None, gt=0, lt=60)
     slow_trend_filter: bool = False
     use_invalidation: bool = True
+    # 10 Dec 2026 (trade count preset)
+    expiry_days: list[int] | None = Field(default=None, min_length=2, max_length=2)
+    h4_check: bool = True
+    h4_structure: bool = True
+    h1_trend_check: bool = False
+    trigger_tf: Literal["15m", "1h"] = "15m"
+    high_vol: bool = False
 
 
 class TriggerBacktestRequest(BaseModel):
@@ -298,7 +305,7 @@ class TriggerBacktestRequest(BaseModel):
     end_date: date
     split_date: date | None = None
     variants: list[TriggerVariant] | None = Field(default=None, max_length=6)
-    preset: Literal["pullback", "research"] = "pullback"   # used when no variants are given
+    preset: Literal["pullback", "research", "trade_count"] = "pullback"   # used when no variants are given
 
 
 @router.post("/spreads/trigger-backtest")
@@ -310,7 +317,8 @@ def spreads_trigger_backtest(req: TriggerBacktestRequest):
     variants = [v.model_dump(exclude_defaults=True) | {"name": v.name, "pullback_touch_atr": v.pullback_touch_atr,
                                                        "pullback_bars": v.pullback_bars}
                 for v in req.variants] if req.variants else mtf_backtest.PRESETS[req.preset]
-    return mtf_backtest.start_job(req.start_date, req.end_date, variants, req.split_date)
+    symbols = None if req.variants else mtf_backtest.PRESET_SYMBOLS.get(req.preset)
+    return mtf_backtest.start_job(req.start_date, req.end_date, variants, req.split_date, symbols)
 
 
 @router.get("/spreads/trigger-backtest")

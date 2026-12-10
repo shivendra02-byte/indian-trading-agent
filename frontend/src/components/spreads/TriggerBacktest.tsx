@@ -18,6 +18,7 @@ type S = {
   profit_factor?: number | null;
   total_inr?: number;
   avg_inr?: number;
+  per_week?: number | null;
 };
 type Variant = {
   name: string;
@@ -25,6 +26,8 @@ type Variant = {
   all: S;
   by_symbol: Record<string, S>;
   by_exit: Record<string, S>;
+  by_regime?: Record<string, S>;
+  by_days_to_expiry?: Record<string, S>;
   by_period?: { train: S; test: S };
   skipped: Record<string, number>;
 };
@@ -44,7 +47,7 @@ function Cells({ s }: { s?: S }) {
     return (
       <>
         <td className="px-2 py-1 text-right">0</td>
-        <td className="px-2 py-1 text-right text-muted-foreground" colSpan={5}>—</td>
+        <td className="px-2 py-1 text-right text-muted-foreground" colSpan={6}>—</td>
       </>
     );
   }
@@ -52,6 +55,7 @@ function Cells({ s }: { s?: S }) {
   return (
     <>
       <td className="px-2 py-1 text-right">{s.trades}</td>
+      <td className="px-2 py-1 text-right">{n(s.per_week)}</td>
       <td className="px-2 py-1 text-right">{n(s.win_rate, 1)}%</td>
       <td className={`px-2 py-1 text-right font-medium ${tone}`}>{n(s.avg_r, 3)}</td>
       <td className="px-2 py-1 text-right">{n(s.profit_factor)}</td>
@@ -61,12 +65,13 @@ function Cells({ s }: { s?: S }) {
   );
 }
 
-const HEAD = ["Trades", "Win %", "Avg R", "PF", "Max DD R", "Total ₹"];
+const HEAD = ["Trades", "Per week", "Win %", "Avg R", "PF", "Max DD R", "Total ₹"];
+type Preset = "pullback" | "research" | "trade_count";
 
 export function TriggerBacktest() {
   const [form, setForm] = useState({ start_date: "2025-12-01", end_date: "2026-11-26", split_date: "2026-06-01" });
   const [job, setJob] = useState<Job | null>(null);
-  const [preset, setPreset] = useState<"pullback" | "research">("pullback");
+  const [preset, setPreset] = useState<Preset>("trade_count");
 
   const fetchJob = useCallback(() => {
     getSpreadTriggerBacktest()
@@ -104,8 +109,9 @@ export function TriggerBacktest() {
           Replays the intraday trigger (daily regime → 4H → 1H pullback → 15m) on stored index bars. Compare the 1H pullback
           settings (touch within 0.25 or 0.75 ATR of the 1H EMA20, in the last 6 or 10 bars) or the research ideas: a
           regime change confirmed over 2 days with an ADX exit band, the 20/250-day trend as a direction filter, and no
-          1H invalidation exit. Spreads are priced on the day&apos;s closing
-          option chain, with costs.
+          1H invalidation exit. The trade-count test (NIFTY and SENSEX) compares live with entries 2–6 days before the
+          weekly expiry, one change at a time: the 4H higher-lows rule off, the 1H trend instead of the 4H, a 1H trigger,
+          and the HIGH_VOL rules. Spreads are priced on the day&apos;s closing option chain, with costs.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -121,8 +127,9 @@ export function TriggerBacktest() {
             <select
               className="h-9 rounded border bg-background px-2 text-xs"
               value={preset}
-              onChange={(e) => setPreset(e.target.value as "pullback" | "research")}
+              onChange={(e) => setPreset(e.target.value as Preset)}
             >
+              <option value="trade_count">Trade count: NIFTY/SENSEX 2–6 days to expiry, 1H trend, 1H trigger, HIGH_VOL rules</option>
               <option value="pullback">1H pullback settings (0.25/0.75 ATR × 6/10 bars)</option>
               <option value="research">Research: regime hysteresis, 20/250 trend filter, no invalidation exit</option>
             </select>
@@ -172,7 +179,7 @@ export function TriggerBacktest() {
             </div>
             {res.variants.map((v) => (
               <details key={`d-${v.name}`}>
-                <summary className="cursor-pointer text-muted-foreground">{v.name}: by index, by exit, skipped signals</summary>
+                <summary className="cursor-pointer text-muted-foreground">{v.name}: by index, exit, regime, days to expiry, skipped signals</summary>
                 <table className="mt-1 w-full">
                   <tbody>
                     {Object.entries(v.by_symbol).map(([k, s]) => (
@@ -185,6 +192,20 @@ export function TriggerBacktest() {
                     {Object.entries(v.by_exit).map(([k, s]) => (
                       <tr key={`e-${k}`} className="border-b">
                         <td className="px-2 py-0.5">exit: {k.replace("_", " ")}</td>
+                        <td />
+                        <Cells s={s} />
+                      </tr>
+                    ))}
+                    {Object.entries(v.by_regime ?? {}).map(([k, s]) => (
+                      <tr key={`r-${k}`} className="border-b">
+                        <td className="px-2 py-0.5">regime: {k}</td>
+                        <td />
+                        <Cells s={s} />
+                      </tr>
+                    ))}
+                    {Object.entries(v.by_days_to_expiry ?? {}).map(([k, s]) => (
+                      <tr key={`x-${k}`} className="border-b">
+                        <td className="px-2 py-0.5">{k} days to expiry at entry</td>
                         <td />
                         <Cells s={s} />
                       </tr>
