@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { Loader2, Play } from "lucide-react";
+import { Download, Loader2, Play } from "lucide-react";
 import { toast } from "sonner";
-import { getPostmortem, listPostmortems, runPostmortem } from "@/lib/api";
+import { getPostmortem, listPostmortems, postmortemFileUrl, runPostmortem } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -339,6 +339,12 @@ export default function PostmortemPage() {
             {busy ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />}
             {selected === thisWeek.start ? (pm ? "Update this week so far" : "Run this week so far") : "Re-run this week"}
           </Button>
+          {pm && (
+            <a href={postmortemFileUrl(pm.week_start)}
+               className="inline-flex items-center gap-1 rounded border px-3 py-1.5 text-xs text-primary hover:bg-muted">
+              <Download className="h-4 w-4" /> Download (Excel)
+            </a>
+          )}
         </CardContent>
       </Card>
 
