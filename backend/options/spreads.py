@@ -97,7 +97,7 @@ def blocked_strategy(symbol: str, regime: str | None, strategy: str | None, cfg:
 
 
 def moderate_up_rule(regime: str | None, strategy: str | None, cfg: dict) -> str | None:
-    """``moderate_up_credit_only`` (built off): a MODERATE_UP bull call becomes no trade."""
+    """``moderate_up_credit_only`` (live since 10 Dec 2026): a MODERATE_UP bull call becomes no trade."""
     if cfg.get("moderate_up_credit_only") and regime == "MODERATE_UP" and strategy == "bull_call":
         return None
     return strategy
@@ -497,7 +497,7 @@ def candidate(symbol: str, day: date, cfg: dict, chain_for: Callable[[str, str],
     expiry = pick_expiry(day, expiries_for(day.isoformat()), rule)
     if not expiry:
         return {**base, "ok": False, "reason": "outside the entry window"}
-    strategy = strategy or by_vix(base_strategy(regime, cfg) or "", vix, cfg) or None
+    strategy = strategy or moderate_up_rule(regime, by_vix(base_strategy(regime, cfg) or "", vix, cfg), cfg) or None
     if not strategy:
         return {**base, "ok": False, "reason": f"no spread in a {regime} regime", "expiry": expiry}
     if vix is not None and vix > cfg["max_vix"]:
@@ -1390,9 +1390,11 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
             continue
         vix = vix_live or store.vix_on(iso)
         iv_pct = iv_percentile(symbol, day, atm_iv(chain), cfg)
-        strategy = moderate_up_rule(regime, _strategy_for(sig, hv_regime or regime, iv_pct, vix, cfg), cfg)
+        chosen = _strategy_for(sig, hv_regime or regime, iv_pct, vix, cfg)
+        strategy = moderate_up_rule(regime, chosen, cfg)
         if not strategy:
-            results[symbol] = f"no spread in a {regime} regime"
+            results[symbol] = (f"no bull call in {regime} (cheap IV would buy one; credit spreads only)"
+                               if chosen == "bull_call" else f"no spread in a {regime} regime")
             continue
         why_blocked = blocked_strategy(symbol, regime, strategy, cfg)
         if why_blocked:

@@ -475,7 +475,7 @@ instruments:
     min_credit_ratio_single: 0.15  # 4 Dec 2026: back to 15% (12% added 46 trades, PF 0.87, −₹14,232 after costs); null = min_credit_ratio
     blocked_strategies:            # 4 Dec 2026: NIFTY bear call in STRONG_DOWN lost in train and test (research #6: −0.45R n16, −0.25R n13)
       - {strategy: bear_call, regimes: [STRONG_DOWN], symbols: [NIFTY]}
-    moderate_up_credit_only: false # 4 Dec 2026, built OFF: MODERATE_UP never buys a bull call (4 wins in 26, −22R); no bull put ≥ min credit = no spread
+    moderate_up_credit_only: true  # 10 Dec 2026, live (was built off 4 Dec): MODERATE_UP never buys a bull call (research #7: 17 trades, 12% wins, −14.5R); no bull put ≥ min credit = no spread
     high_vol_rules:                # 4 Dec 2026, built OFF: HIGH_VOL split instead of standing aside (switch on only after the corrected backtest)
       enabled: false
       trend: {size_mult: 0.5, short_delta: [0.10, 0.15]}      # HIGH_VOL with a trend: credit spread that way, half size, further-out short leg

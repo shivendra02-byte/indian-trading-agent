@@ -27,7 +27,7 @@ class LiveRuleTests(unittest.TestCase):
         self.assertEqual(cfg["min_credit_ratio_single"], 0.15)
         self.assertEqual(cfg["stop_multiple"], 1.5)
         self.assertFalse(cfg["high_vol_rules"]["enabled"])
-        self.assertFalse(cfg["moderate_up_credit_only"])
+        self.assertTrue(cfg["moderate_up_credit_only"])
 
     def test_nifty_bear_call_blocked_in_strong_down_only(self):
         cfg = spreads.settings()
@@ -42,6 +42,20 @@ class LiveRuleTests(unittest.TestCase):
         self.assertEqual(spreads.moderate_up_rule("MODERATE_UP", "bull_put", on), "bull_put")
         self.assertEqual(spreads.moderate_up_rule("STRONG_UP", "bull_call", on), "bull_call")
         self.assertEqual(spreads.moderate_up_rule("MODERATE_UP", "bull_call", {}), "bull_call")
+
+
+class ModerateUpLiveTests(unittest.TestCase):
+    def test_candidate_skips_bull_call_in_moderate_up(self):
+        cfg = spreads.settings()
+        sym = next(iter(cfg["symbols"]))
+        low_vix = (cfg.get("debit_below_vix") or 11) - 1
+        day = __import__("datetime").date(2026, 12, 10)
+        far = [(day + __import__("datetime").timedelta(days=d)).isoformat() for d in range(1, 40)]
+        out = spreads.candidate(sym, day, cfg, lambda *_: [], lambda *_: far, "MODERATE_UP", low_vix)
+        if out.get("reason") == "outside the entry window":
+            self.skipTest("no expiry inside the window for this symbol")
+        self.assertFalse(out["ok"])
+        self.assertIn("no spread", out["reason"])
 
 
 class HighVolStateTests(unittest.TestCase):
