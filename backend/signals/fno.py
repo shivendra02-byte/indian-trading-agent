@@ -33,6 +33,7 @@ from backend.signals import events, mcx_engine, mcx_trend, reversal, rsi_extreme
 from backend.signals.cash_swing import (
     _finish_run, _save, _start_run, data_quality, ensure_scan_tables, expected_last_daily_bar,
 )
+from backend.signals.indicators import atr as _atr
 from backend.signals.regime import current_regime
 from backend.signals import near_miss
 from backend.signals.selection import choose_shortlist, open_positions
@@ -44,6 +45,13 @@ from tradingagents.utils.market_calendar import IST, MCX, NSE, session_windows
 
 GROUPS = {"nse": "fno_1h", "mcx": "mcx_1h"}
 SEGMENTS = {"nse": ("stock_futures", "index_futures"), "mcx": ("mcx",)}
+
+
+def _last_atr(daily: list[dict] | None) -> float | None:
+    """Daily ATR(14) of the last stored bar (the book's ``min_stop_daily_atr`` floor)."""
+    if not daily or len(daily) < 15:
+        return None
+    return _atr(daily, 14)[-1]
 
 
 def _inst(segment: str):
@@ -378,7 +386,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                               # per-book strict / scored (2 Dec 2026: NSE futures scored, MCX strict)
                               selection_mode=(icfg.model_extra or {}).get("selection_mode"),
                               require_permission=bool((icfg.model_extra or {}).get("shortlist_requires_permission")),
-                              book=seg)
+                              book=seg, daily_atr=_last_atr(daily))
         # per-book setup blocks, e.g. no breakout longs in a SIDEWAYS NIFTY (experiment, 2 Dec 2026)
         apply_blocked_setups(candidates, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
         drop_duplicate_levels(candidates)   # 4 Dec 2026: the same order found by two setups counts once
@@ -390,7 +398,8 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                min_primary_bars=icfg.min_primary_bars,
                                stock_regime=current_regime(daily)["regime"] if daily else None,
                                breakdown_shorts=breakdown_shorts(seg), selection_mode="scored",
-                               require_permission=False, htf_mode="penalty", book=seg)
+                               require_permission=False, htf_mode="penalty", book=seg,
+                               daily_atr=_last_atr(daily))
             apply_blocked_setups(relaxed, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
             drop_duplicate_levels(relaxed)
             candidates += near_miss.pick(candidates, relaxed, nm_cfg["min_score"])
