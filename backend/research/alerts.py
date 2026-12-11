@@ -113,7 +113,7 @@ def _head(label: str) -> str:
 def decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
     """Rebalance decisions on each instrument's last completed daily bar (pure apart from ``bars_for``).
     ``held``: symbol → open direction. Returns one dict per instrument whose position should change."""
-    from backend.research.trend import is_rebalance, tsmom_signals
+    from backend.research.trend import is_rebalance, signal_series
     from backend.signals.indicators import atr as wilder_atr
     out = []
     thr, k = float(p["entry_threshold"]), float(p["stop_atr"])
@@ -124,12 +124,13 @@ def decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
         dates = [b["ts"][:10] for b in bars]
         if not is_rebalance(dates, len(bars) - 1, int(p.get("rebalance_weekday", 4))):
             continue
-        sig = tsmom_signals([b["close"] for b in bars], int(p["blocks"]), int(p["block_days"]), int(p["vol_span"]))
+        sig = signal_series([b["close"] for b in bars], p)
         a = wilder_atr(bars, int(p["atr_period"]))[-1]
         if sig[-1] is None or a is None:
             continue
         want = "long" if sig[-1] >= thr else "short" if sig[-1] <= -thr else "flat"
-        if want == "long" and not p.get("long_enabled", True) or want == "short" and not p.get("short_enabled", True):
+        shorts_on = p.get("short_enabled", True) and float(p.get("short_size_mult", 1.0)) > 0
+        if want == "long" and not p.get("long_enabled", True) or want == "short" and not shorts_on:
             want = "flat"
         have = held.get(symbol, "flat")
         if want == have:

@@ -796,6 +796,7 @@ export const startResearchBacktest = (data: {
   split_date?: string | null;
   overrides?: Record<string, unknown>;
   grid?: Record<string, (number | string | boolean)[]>;
+  preset?: "improvements" | null;
 }) => fetchAPI(`/api/research/backtests`, { method: "POST", body: JSON.stringify(data) });
 export const deleteResearchBacktest = (id: number) => fetchAPI(`/api/research/backtests/${id}`, { method: "DELETE" });
 export const getResearchHistory = () => fetchAPI(`/api/research/history`);

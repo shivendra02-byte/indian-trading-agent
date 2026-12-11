@@ -142,6 +142,10 @@ def summary(trades: list[dict], split_date: str | None = None, index_bars: list[
             "train": stats(t for t in closed if str(t.get("entry_date")) < split_date),
             "test": stats(t for t in closed if str(t.get("entry_date")) >= split_date),
         }
+        out["by_symbol_period"] = {      # 11 Dec 2026: does each instrument hold up on unseen data?
+            sym: {"train": stats(t for t in closed if t.get("symbol") == sym and str(t.get("entry_date")) < split_date),
+                  "test": stats(t for t in closed if t.get("symbol") == sym and str(t.get("entry_date")) >= split_date)}
+            for sym in sorted({t.get("symbol") for t in closed if t.get("symbol")})}
     if index_bars and closed:
         first = min(str(t["entry_date"]) for t in closed)
         last = max(str(t["exit_date"]) for t in closed)
