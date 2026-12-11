@@ -28,6 +28,8 @@ type Variant = {
   by_exit: Record<string, S>;
   by_regime?: Record<string, S>;
   by_days_to_expiry?: Record<string, S>;
+  by_stop_check?: Record<string, S>;
+  entry_pricing?: Record<string, number>;
   by_period?: { train: S; test: S };
   skipped: Record<string, number>;
 };
@@ -210,8 +212,23 @@ export function TriggerBacktest() {
                         <Cells s={s} />
                       </tr>
                     ))}
+                    {Object.entries(v.by_stop_check ?? {}).map(([k, s]) => (
+                      <tr key={`c-${k}`} className="border-b">
+                        <td className="px-2 py-0.5">exit seen on {k === "1h" ? "a 1H mark" : "the day's close"}</td>
+                        <td />
+                        <Cells s={s} />
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
+                {v.entry_pricing && Object.keys(v.entry_pricing).length > 0 && (
+                  <p className="mt-1 text-muted-foreground">
+                    Entries priced:{" "}
+                    {Object.entries(v.entry_pricing)
+                      .map(([k, n]) => `${n} ${k === "signal_time" ? "at the signal time" : "on the day's close (no previous chain)"}`)
+                      .join(", ")}
+                  </p>
+                )}
                 {Object.keys(v.skipped).length > 0 && (
                   <p className="mt-1 text-muted-foreground">
                     Signals not traded:{" "}
