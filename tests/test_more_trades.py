@@ -171,3 +171,53 @@ class YourTradesVsSystemTests(IsolatedStateTestCase, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HeldBackAlertTests(IsolatedStateTestCase, unittest.TestCase):
+    """11 Dec 2026: a strong setup soft-rejected only for regime permission / volume / RSI turn."""
+
+    def test_only_soft_reasons_qualify(self):
+        from backend.signals.near_miss import soft_only
+        self.assertTrue(soft_only({"reject_reason": "volume 1.6x < 2.0x"}))
+        self.assertTrue(soft_only({"reject_reason": "breakout short not allowed in SIDEWAYS; volume 1.2x < 1.5x"}))
+        self.assertFalse(soft_only({"reject_reason": "short breakout blocked in SIDEWAYS (blocked_setups)"}))
+        self.assertFalse(soft_only({"reject_reason": "skipped: stop risk too big"}))
+        self.assertFalse(soft_only({"reject_reason": "daily trend strongly against the trade (STRONG_UP)"}))
+        self.assertFalse(soft_only({"reject_reason": None}))
+        # a blocked setup keeps its earlier soft reason, but its stage shows the block
+        self.assertFalse(soft_only({"reject_reason": "volume 1.6x < 2.0x",
+                                    "stages": [{"stage": "regime", "decision": "fail", "reason": "blocked"}]}))
+
+    def test_best_strong_one_sent_and_capped(self):
+        from backend.journal.store import add_records, list_records
+        from backend.signals import near_miss
+        from backend.signals.selection import open_positions
+        ts = "2026-12-11T10:00:00"
+        add_records([
+            rec(symbol="CRUDEOILM", decision="soft_rejected", signal_date="2026-12-11", score=88, signal_ts=ts, reject_reason="volume 1.6x < 2.0x"),
+            rec(symbol="GOLDM", decision="soft_rejected", signal_date="2026-12-11", score=92, signal_ts=ts,
+                reject_reason="short breakout blocked in SIDEWAYS (blocked_setups)"),
+            rec(symbol="SILVERM", decision="soft_rejected", signal_date="2026-12-11", score=75, signal_ts=ts, reject_reason="volume 1.6x < 2.0x"),
+        ])
+        with mock.patch("backend.journal.panel._send", return_value="sent") as send:
+            out = near_miss.soft_alerts(["mcx"], ts, date(2026, 12, 11))
+        self.assertEqual(out["sent"], ["CRUDEOILM"])        # GOLDM blocked, SILVERM under 80
+        self.assertIn("Strong setup held back", send.call_args[0][0])
+        crude = [r for r in list_records() if r["symbol"] == "CRUDEOILM"][0]
+        self.assertEqual(crude["decision"], "soft_rejected")       # record unchanged
+        self.assertEqual(crude["panel"]["alert_kind"], "soft_reject")
+        self.assertEqual(open_positions(["mcx"]), set())           # never blocks a symbol
+        # daily cap
+        for i in range(3):
+            t = f"2026-12-11T1{i + 1}:00:00"
+            add_records([rec(symbol=f"X{i}", decision="soft_rejected", signal_date="2026-12-11", score=90, signal_ts=t,
+                             reject_reason="volume 1.0x < 1.5x")])
+            with mock.patch("backend.journal.panel._send", return_value="sent"):
+                out = near_miss.soft_alerts(["mcx"], t, date(2026, 12, 11))
+        self.assertEqual(out, {"sent": [], "skipped": "daily held-back alert limit reached"})
+
+    def test_live_config(self):
+        from backend.signals import near_miss
+        for seg in ("stock_futures", "index_futures", "mcx"):
+            s = near_miss.settings(seg)
+            self.assertEqual((s["soft_alert_min_score"], s["soft_alerts_per_day"]), (80, 3))

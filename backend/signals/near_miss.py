@@ -18,12 +18,21 @@ lot sizing stay exactly as live. Each near miss is:
   Taken in the journal. Stop-move messages follow alerted near misses like rules-only alerts.
 
 Config per book: ``instruments.<stock_futures|index_futures|mcx>.near_miss``
-``{enabled, min_score, alert, max_per_scan, max_alerts_per_day}``.
+``{enabled, min_score, alert, max_per_scan, max_alerts_per_day, soft_alert_min_score, soft_alerts_per_day}``.
+
+**Strong setups held back** (11 Dec 2026, CRUDEOILM breakdown scored 88, soft-rejected, no message):
+a live setup that is journaled ``soft_rejected`` only for a soft check — regime permission,
+volume, or the RSI turn — is already tracked, so it is never a near miss and was never alerted.
+``soft_alerts()`` sends the best one per scan bar scoring ≥ ``soft_alert_min_score`` (80), up to
+``soft_alerts_per_day`` (3), as "strong setup held back (rules only)". Records with any other
+failure (blocked setups, sizing, daily context, duplicates …) or a shadow setup are never sent.
+The record itself is unchanged: still ``soft_rejected``, never blocks a symbol or counts in limits.
 """
 from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import date
 
 from backend.decision.config import get_config
@@ -34,9 +43,12 @@ DECISION = "near_miss"
 def settings(segment: str) -> dict:
     inst = get_config().instruments.get(segment)
     cfg = dict(((inst.model_extra or {}).get("near_miss") or {}) if inst is not None else {})
+    soft = cfg.get("soft_alert_min_score")
     return {"enabled": bool(cfg.get("enabled", False)), "min_score": float(cfg.get("min_score", 55)),
             "alert": bool(cfg.get("alert", False)), "max_per_scan": int(cfg.get("max_per_scan", 1)),
-            "max_alerts_per_day": int(cfg.get("max_alerts_per_day", 4))}
+            "max_alerts_per_day": int(cfg.get("max_alerts_per_day", 4)),
+            "soft_alert_min_score": float(soft) if soft is not None else None,
+            "soft_alerts_per_day": int(cfg.get("soft_alerts_per_day", 3))}
 
 
 def pick(live: list[dict], relaxed: list[dict], min_score: float) -> list[dict]:
@@ -116,6 +128,60 @@ def alert_new(segments: list[str], signal_ts: str, now_day: date, busy: set | No
     return {"sent": sent, **({"skipped": "daily near-miss alert limit reached"} if left <= 0 and rows else {})}
 
 
+SOFT_REASONS = re.compile(r"not allowed in |^volume [\d.]+x < [\d.]+x$|^RSI did not turn|^RSI not stretched")
+
+
+def soft_only(rec: dict) -> bool:
+    """True when a soft-rejected record failed nothing but soft checks (regime permission, volume,
+    RSI turn): every part of its reason is one of those and no stage after eligibility failed."""
+    parts = [p.strip() for p in str(rec.get("reject_reason") or "").split(";") if p.strip()]
+    if not parts or not all(SOFT_REASONS.search(p) for p in parts):
+        return False
+    return not any(st.get("decision") == "fail" and st.get("stage") != "eligibility"
+                   for st in (rec.get("stages") or []))
+
+
+def build_soft_alert(rec: dict) -> str:
+    text = build_alert(rec)
+    return (text.replace("<b>👀 Near miss — watch idea (rules only, not AI-reviewed)</b>",
+                         "<b>👀 Strong setup held back — watch idea (rules only, not AI-reviewed)</b>")
+                .replace("Failed live check: ", "Held back by: ")
+                .replace("(near miss)", "(soft rejected)"))
+
+
+def _soft_alerts_today(day: date) -> int:
+    from backend.journal.store import list_records
+    rows = list_records("decision = 'soft_rejected' AND signal_date = ?", (day.isoformat(),), limit=5000)
+    return sum(1 for r in rows if (r.get("panel") or {}).get("alert_kind") == "soft_reject"
+               and (r.get("panel") or {}).get("alert") == "sent")
+
+
+def soft_alerts(segments: list[str], signal_ts: str, now_day: date, busy: set | None = None) -> dict:
+    """Send the best strong soft-rejected setup of one scan bar (see the module note)."""
+    from backend.journal.panel import _send
+    from backend.journal.store import list_records, update_record
+    from backend.system_state import is_paused
+    segs = [s for s in segments if settings(s)["enabled"] and settings(s)["soft_alert_min_score"] is not None]
+    if not segs or is_paused():
+        return {"sent": []}
+    g = get_config().global_
+    q = f"decision = 'soft_rejected' AND signal_ts = ? AND segment IN ({', '.join('?' * len(segs))})"
+    rows = [r for r in list_records(q, (signal_ts, *segs), limit=2000)
+            if not (r.get("panel") or {}).get("alert") and not g.is_shadow(r["segment"], r.get("setup"))
+            and (r.get("score") or 0) >= settings(r["segment"])["soft_alert_min_score"] and soft_only(r)
+            and (r["segment"], r["symbol"]) not in (busy or set())]
+    if not rows:
+        return {"sent": []}
+    rows.sort(key=lambda r: r.get("score") or 0, reverse=True)
+    left = max(settings(s)["soft_alerts_per_day"] for s in segs) - _soft_alerts_today(now_day)
+    if left <= 0:
+        return {"sent": [], "skipped": "daily held-back alert limit reached"}
+    r = rows[0]
+    status = _send(build_soft_alert(r))
+    update_record(r["id"], {"panel": {**(r.get("panel") or {}), "alert": status, "alert_kind": "soft_reject"}})
+    return {"sent": [r["symbol"]] if status == "sent" else [], "status": status}
+
+
 def summary_of(records: list[dict]) -> dict:
     """Reason counts for the scan result (numbers stripped)."""
     import re
@@ -124,4 +190,5 @@ def summary_of(records: list[dict]) -> dict:
     return dict(c.most_common(8))
 
 
-__all__ = ["DECISION", "settings", "pick", "alert_new", "build_alert", "summary_of", "json"]
+__all__ = ["DECISION", "settings", "pick", "alert_new", "build_alert", "soft_only", "soft_alerts",
+           "build_soft_alert", "summary_of", "json"]
