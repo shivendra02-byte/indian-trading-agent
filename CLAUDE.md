@@ -39,35 +39,27 @@ cd frontend && npm install && npm run dev
 
 ## Information Architecture
 
-The UI is organized by daily workflow (not by technical feature):
+The sidebar (`components/layout/Sidebar.tsx`, tidied 11 Dec 2026) follows the trading day:
 
 ```
-🏠 Today              — Daily starting page with auto-loaded top picks + workflow guide
+Today              — Today's P&L, NIFTY regime, events, watchlist (older upstream tools folded away)
+Trade Journal      — every signal, AI decision and outcome; Analysis selector below the records
 
-DISCOVER
-  ✨ Top Picks         — AI-free unified recommendation engine (combines all signals)
-  📡 Market Scan       — Gap / Volume / Breakout scanner
-  🎯 Strategies        — S/R, Pivot Points, Cyclical Patterns (seasonality, sector rotation)
-  📰 News Feed         — Aggregated Indian market news (RSS + yfinance, customizable)
-
-ANALYZE
-  🔍 Deep Analysis     — AI-powered 10-agent pipeline (paid ~Rs.15-60)
-  📊 Charts            — Candlestick charts with volume
-
-VALIDATE
-  🏆 Performance       — Historical win rate of each strategy (FREE)
-  🧪 Simulation        — Paper trading + historical recommender backtest (FREE)
-  🧠 Learning Insights — Pattern analysis of YOUR past trades (FREE, no ML)
-  📈 Signal Performance — Per-signal win rate + auto-tune recommender (FREE)
-  🎯 Verdict Calibration — Is the daily verdict actually predictive? (FREE)
-  ⚖️ Confidence Calibration — Brier score: are stated probabilities honest? (FREE)
-  👁️ Shadow Trades       — Counterfactual auto-tracking of skipped picks (FREE)
-  🧠 Memory Admin        — Inspect + prune agent BM25 memories (FREE)
-  🔬 AI Backtest       — Run AI pipeline on past dates (paid)
-  📋 My Trades         — History with P&L tracking + "Teach the agent" reflection
-
-⚙️ Settings           — API keys (UI), LLM provider switcher, model selection, cost guide
+TRADING            Futures & MCX · Option Spreads · Dip in a Winner · Low-Vol Momentum (rules only)
+                   · Momentum Book · My Futures Trades
+ALERTS             RSI Divergence · Chart Patterns · Exit Warnings · Ideas
+REVIEW             Weekly Post-mortem · Rule Backtest
+RESEARCH           Research Journal · Trend Book · Hourly Research (shadow) · Cash Momentum (shadow)
+                   · Research Post-mortem
+MORE (collapsed)   Sector Leaders, Swing Scan, First-Half-Hour (shadow) · Risk Switch · Research Lab
+                   · Option Data · Equity Portfolio · Charts · NIFTY Option Buying (retired)
+Settings
 ```
+
+Pages off the sidebar still open by URL (upstream tools, retired scans, Pairs). Shared UI pieces:
+`components/ToolPicker.tsx` (one card at a time behind buttons, used on Trade Journal) and
+`lib/stored.ts` `useStoredValue()` (browser-remembered choices without a hydration mismatch; used by the
+sidebar "More", the Today page "Older tools", Trade Journal analysis and the Option Spreads tool picker).
 
 ## Features
 

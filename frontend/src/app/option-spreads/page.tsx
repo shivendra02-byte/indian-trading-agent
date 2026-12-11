@@ -1,5 +1,6 @@
 "use client";
 
+import { useStoredValue } from "@/lib/stored";
 import { useCallback, useEffect, useState } from "react";
 import { Download, FlaskConical, Loader2, Play, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -292,22 +293,9 @@ export default function OptionSpreadsPage() {
   const [minSingle, setMinSingle] = useState("");
   const [vixSwitch, setVixSwitch] = useState("11");
   // 10 Dec 2026: the backtest / research cards sit behind one selector (closed by default)
-  const [tool, setToolState] = useState<Tool | "">(() => {
-    try {
-      const saved = typeof window !== "undefined" ? window.localStorage.getItem(TOOL_KEY) : null;
-      return (TOOLS.some((t) => t.key === saved) ? saved : "") as Tool | "";
-    } catch {
-      return "";
-    }
-  });
-  const setTool = (t: Tool | "") => {
-    setToolState(t);
-    try {
-      window.localStorage.setItem(TOOL_KEY, t);
-    } catch {
-      /* storage unavailable: the choice just isn't remembered */
-    }
-  };
+  const [storedTool, setStoredTool] = useStoredValue(TOOL_KEY, "");
+  const tool = (TOOLS.some((t) => t.key === storedTool) ? storedTool : "") as Tool | "";
+  const setTool = (t: Tool | "") => setStoredTool(t);
 
   const fetchData = useCallback(() => {
     getOptionSpreads()
