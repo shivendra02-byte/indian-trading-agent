@@ -832,20 +832,22 @@ SETUP_TIE_ORDER = ("pullback", "range_reversal", "mean_reversion", "fib_pullback
 
 
 def drop_duplicate_levels(cands: list[dict]) -> list[dict]:
-    """One trade per bar (4 Dec 2026): valid candidates of one instrument with the same direction,
-    entry, stop and target are the same order, whichever setup found them. Keep the highest score
-    (pullback first on a tie); the others become not valid and not trackable, with the reason named,
+    """One trade per bar (4 Dec 2026): valid or trackable candidates of one instrument with the same direction,
+    entry, stop and target are the same order, whichever setup found them. Keep a valid one first,
+    then the highest score (pullback first on a tie); the others become not valid and not trackable, with the reason named,
     so a scan never lists or journals the same trade twice. Returns ``cands`` (changed in place)."""
+    # 11 Dec 2026: soft-rejected (trackable) candidates too — two soft-rejected setups with the
+    # same order were both journaled and tracked (CRUDEOILM breakdown + 10-bar breakdown).
     groups: dict[tuple, list[dict]] = {}
     for c in cands:
-        if c.get("valid") and c.get("entry") is not None:
+        if (c.get("valid") or c.get("trackable")) and c.get("entry") is not None:
             groups.setdefault((c.get("direction"), c.get("entry"), c.get("stop"), c.get("target")), []).append(c)
     for same in groups.values():
         if len(same) < 2:
             continue
         def key(c):
             order = SETUP_TIE_ORDER.index(c["setup"]) if c.get("setup") in SETUP_TIE_ORDER else len(SETUP_TIE_ORDER)
-            return (-(c.get("score") or 0), order)
+            return (not c.get("valid"), -(c.get("score") or 0), order)
         keep, *dupes = sorted(same, key=key)
         for d in dupes:
             d.update({"valid": False, "trackable": False,
