@@ -319,13 +319,22 @@ def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
     trades: list[dict] = []
     pos: dict | None = None
     stop = 0.0
+    trail = p.get("trail") or {}
+    by_day = ctx.get("bars_2h_by_day") if trail.get("timeframe") == "2h" else None
     for i in range(warm, len(bars)):
         if atrs[i] is None:
             continue
         intrabar = p.get("exit_check", "intrabar") == "intrabar"
         if pos is not None:
             sign = 1 if pos["direction"] == "long" else -1
-            if intrabar and dates[i] >= pos["entry_date"]:
+            day_2h = by_day.get(dates[i]) if (by_day and intrabar and dates[i] >= pos["entry_date"]) else None
+            if day_2h:
+                hit, stop = trail_2h_day(pos, day_2h, stop, trail)
+                if hit:
+                    trades.append(_scaled(_close_trade(pos, hit[0], dates[i], hit[1], ctx)))
+                    pos = None
+                    continue
+            elif intrabar and dates[i] >= pos["entry_date"]:
                 hit = intrabar_exit(pos, bars[i], stop)
                 if hit:
                     trades.append(_scaled(_close_trade(pos, hit[0], dates[i], hit[1], ctx)))
@@ -368,6 +377,55 @@ def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
     if pos is not None:
         trades.append(_scaled(_mark_open(pos, closes[-1], dates[-1], stop, ctx)))
     return trades
+
+
+def trail_2h_day(pos: dict, day_bars: list[dict], stop: float, trail: dict) -> tuple[tuple[float, str] | None, float]:
+    """One day of an open trade on its 2H bars (asked 11 Dec 2026: "2H tsl — make it live").
+
+    Each bar in time order: stop / target hit inside it first (so the stop is only ever tested
+    against prices after it moved); then, on a completed bar once the trade has been ``start_r``
+    in favour, the stop is pulled to ``atr_mult`` × 2H ATR behind the bar's close. Never loosens.
+    A 2H bar still forming is checked for a hit but never moves the stop.
+    Returns (hit or None, stop)."""
+    sign = 1 if pos["direction"] == "long" else -1
+    mult, start_r = float(trail.get("atr_mult", 3.0)), float(trail.get("start_r", 1.0))
+    extra = pos["extra"]
+    extra["trail_2h_days"] = extra.get("trail_2h_days", 0) + 1
+    for b in day_bars:
+        hit = intrabar_exit(pos, b, stop)
+        if hit:
+            return hit, stop
+        if not b.get("complete"):
+            continue
+        _excursion(pos, b["close"])
+        if b.get("atr") and pos["mfe_r"] >= start_r:
+            new = b["close"] - sign * mult * b["atr"]
+            moved = max(stop, new) if sign > 0 else min(stop, new)
+            if moved != stop:
+                extra["stop_by"] = "2h_trail"
+            stop = moved
+    return None, stop
+
+
+def bars_2h_by_day(symbol: str, trail: dict, today: date | None = None) -> dict[str, list[dict]]:
+    """2H bars of ``symbol`` (from the stored 1H research series), with the 2H ATR and a
+    ``complete`` flag, grouped by day. Empty when no hourly bars are stored."""
+    from backend.marketdata.candles import resample_hours
+    from backend.research.intraday import hourly_bars
+    hourly = hourly_bars(symbol)
+    if not hourly:
+        return {}
+    exchange = "MCX" if kind_of(symbol) == "mcx" else "NSE"
+    two = resample_hours(hourly, exchange, 2)
+    atrs = wilder_atr(two, int(trail.get("atr_period", 14)))
+    today_s = (today or date.today()).isoformat()
+    last_n = sum(1 for h in hourly if h["ts"] >= two[-1]["ts"]) if two else 0
+    out: dict[str, list[dict]] = {}
+    for j, b in enumerate(two):
+        last = j == len(two) - 1
+        complete = (not last) or last_n >= 2 or b["ts"][:10] < today_s
+        out.setdefault(b["ts"][:10], []).append({**b, "atr": atrs[j], "complete": complete})
+    return out
 
 
 def tsmom_state(bars: list[dict], p: dict) -> dict:
@@ -434,7 +492,14 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         if len(bars) < int(p.get("warmup_bars", 300)) + 5:
             states[symbol]["note"] = f"{len(bars)} daily bars stored — download research history"
             continue
-        trades += sim(bars, p, symbol, _ctx(symbol), start, end)
+        ctx = _ctx(symbol)
+        trail = p.get("trail") or {}
+        if trail.get("timeframe") == "2h":
+            try:
+                ctx["bars_2h_by_day"] = bars_2h_by_day(symbol, trail)
+            except Exception:             # no hourly series: the daily trail alone
+                ctx["bars_2h_by_day"] = {}
+        trades += sim(bars, p, symbol, ctx, start, end)
     return trades, states
 
 
