@@ -1,0 +1,96 @@
+# Which experiment rule sets the Rule Backtest page offers (asked 11 Dec 2026: "too long list").
+# `testing`: rule sets still waiting for a decision, shown for the segments listed (plus `current`,
+#            which is always shown). `note` is the one line shown under the drop-down.
+# `archived`: decided, superseded, baselines of changes already made, or books that are retired.
+#            Hidden unless "Show archived" is ticked; they still run, and old runs keep their results.
+# Every file in config/experiments/ must be in exactly one of the two lists (tests check this).
+# Move a rule set to `archived` once its question is answered.
+
+testing:
+  futures_stop_floor_050:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "No stop closer than 0.5 daily ATR (gap stops)"
+  futures_stop_floor_075:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "No stop closer than 0.75 daily ATR (gap stops)"
+  pullback_low_stop:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "Pullback stop under the pullback's own low"
+  pullback_fixed_2r:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "Pullback target a fixed 2R through the old high"
+  pullback_fixed_2r_stock_regime:
+    segments: [stock_futures_proxy]
+    note: "Fixed 2R + each stock's own regime decides"
+  futures_no_range_short:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "No range-reversal shorts"
+  futures_soft_checks:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "Regime permission and breakout volume soft again"
+  flat_1515:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "Close every futures trade by 15:15"
+  regime_min_slope:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "Trend needs EMA50 to move ≥ 0.1 ATR"
+  vol_states:
+    segments: [stock_futures_proxy, index_futures_proxy, winner_dip, cash_swing, sector_leaders]
+    note: "Volatility states size trades down (compare sized R)"
+  winner_dip_nifty200:
+    segments: [winner_dip]
+    note: "Only while NIFTY is above a rising 200-day average"
+  winner_dip_nifty_regime:
+    segments: [winner_dip]
+    note: "Skip when NIFTY's regime is down or unstable"
+  winner_dip_buy_stop:
+    segments: [winner_dip]
+    note: "Buy-stop above the trigger bar instead of a limit"
+  winner_dip_ema10_exit:
+    segments: [winner_dip]
+    note: "Exit on a close below the 10-day EMA"
+  winner_dip_vol_dryup:
+    segments: [winner_dip]
+    note: "Pullback volume must dry up"
+  winner_dip_trending:
+    segments: [winner_dip]
+    note: "20-day average must be rising into the dip"
+  weekly_trend_penalty:
+    segments: [cash_swing]
+    note: "Weekly trend against = score penalty, not reject"
+  pullback_near_ema:
+    segments: [cash_swing]
+    note: "Pullback close within 1 ATR of the EMA"
+
+archived:
+  - be_trail_1r                      # managed exit, now live in every book
+  - before_dec8                      # baseline of the 8 Dec changes
+  - cash_swing_strict                # baseline of scored cash swing (30 Nov)
+  - fib_choch                        # 23 Nov idea, not pursued
+  - fib_pullback                     # 23 Nov idea, not pursued
+  - fixed_2r                         # early experiment
+  - futures_strict                   # baseline of scored futures (2 Dec)
+  - futures_trimmed                  # 4 Dec; groups picked on the whole period
+  - mcx_4h                           # decided 7 Dec (4H + daily context went live)
+  - mcx_4h_daily                     # = live MCX since 7 Dec
+  - mcx_daily_3d                     # decided 2 Dec
+  - mcx_daily_regime                 # baseline of the 4H MCX model (MCX replay)
+  - mcx_no_second_trade              # baseline (MCX replay)
+  - mcx_silver_cap_25k               # baseline (MCX replay)
+  - mcx_single_trade                 # baseline (MCX replay)
+  - pullback_near_ema_1_5            # looser twin of pullback_near_ema
+  - regime_hv_trend_nse              # 9 Dec regime idea
+  - regime_hysteresis                # 27 Nov regime idea
+  - reversal_loose                   # cash reversal retired 4 Dec
+  - reversal_loose_regime            # cash reversal retired 4 Dec
+  - reversal_nifty_regime            # cash reversal retired 4 Dec
+  - sideways_breakout_long_allowed   # baseline of the 2 Dec block
+  - sideways_mr_1r                   # 22 Nov idea
+  - sideways_v1                      # 21 Nov idea
+  - trail_1_5_atr                    # 1.5 ATR trail went live for futures 30 Nov
+  - two_stage                        # became scored mode
+  - v1_baseline                      # rules before the decision engine
+  - vcp_loose                        # VCP retired 4 Dec
+  - vcp_loose_regime                 # VCP retired 4 Dec
+  - vol_states_block                 # twin of vol_states
+  - vol_states_confirm               # twin of vol_states

@@ -600,6 +600,18 @@ def available_rule_sets() -> dict[str, Path]:
     return sets
 
 
+EXPERIMENT_INDEX = DEFAULT_PATH.parent / "experiment_index.yaml"
+
+
+def experiment_index() -> dict:
+    """Which rule sets the Rule Backtest page offers (config/experiment_index.yaml, 11 Dec 2026):
+    {"testing": {name: {segments, note}}, "archived": [names]}. Every rule set stays runnable."""
+    if not EXPERIMENT_INDEX.exists():
+        return {"testing": {}, "archived": []}
+    data = yaml.safe_load(EXPERIMENT_INDEX.read_text()) or {}
+    return {"testing": data.get("testing") or {}, "archived": list(data.get("archived") or [])}
+
+
 def config_path() -> Path:
     return Path(os.getenv("TRADINGAGENTS_DECISION_CONFIG") or DEFAULT_PATH)
 

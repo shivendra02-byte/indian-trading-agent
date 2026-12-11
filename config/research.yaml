@@ -152,7 +152,7 @@ strategies:
   # Qureshi & Zaman (2024): pairs chosen by maximum-weight matching (each stock in one pair),
   # robust q-score (median / interquartile range) of the regression spread.
   pairs_stocks:
-    enabled: true
+    enabled: false               # retired 11 Dec 2026 (asked); still backtestable
     label: "Pairs — F&O stocks (graph matching)"
     formation_days: 500            # ~2 years of daily closes for the regression
     max_pairs: 10
@@ -172,7 +172,7 @@ strategies:
                                    # with the last close), not on every date
 
   pairs_metals:
-    enabled: true
+    enabled: false               # retired 11 Dec 2026 (asked); still backtestable
     label: "Pairs — GOLDM / SILVERM"
     legs: [GOLDM, SILVERM]
     formation_days: 500
