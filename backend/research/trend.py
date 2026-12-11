@@ -345,6 +345,11 @@ GRID_KEYS = {"trend_ewma": ("fast", "slow", "entry_buffer_atr", "stop_atr"),
              "tsmom": ("blocks", "block_days", "entry_threshold", "stop_atr")}
 
 
+def model_of(key: str, p: dict | None = None) -> str:
+    """The simulator a strategy uses: its ``model`` (``tsmom_metals`` → ``tsmom``), else its own key."""
+    return str((p or {}).get("model") or key)
+
+
 def bars_with_today(symbol: str) -> list[dict]:
     """Stored daily bars plus today's partial bar from completed hourly bars (live runs)."""
     from backend.research.intraday import partial_today
@@ -359,7 +364,7 @@ def bars_with_today(symbol: str) -> list[dict]:
 def run_trades(key: str, p: dict, start: str | None = None, end: str | None = None,
                bars_for: Callable[[str], list[dict]] = daily_bars,
                symbols: list[str] | None = None) -> tuple[list[dict], dict]:
-    sim, state_fn = SIMULATORS[key]
+    sim, state_fn = SIMULATORS[model_of(key, p)]
     trades, states = [], {}
     for symbol in p["instruments"]:
         if symbols is not None and symbol not in symbols:
@@ -382,7 +387,14 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     symbols = [s for s in p["instruments"] if group is None or group_of(s) == group]
     trades, states = run_trades(key, p, bars_for=bars_with_today, symbols=symbols)
     synced = journal.sync(key, trades, rcfg.live_start(), symbols=symbols)
-    return {"status": "ok", **synced, "states": states}
+    out = {"status": "ok", **synced, "states": states}
+    if (p.get("alerts") or {}).get("enabled"):
+        from backend.research import alerts
+        try:
+            out["alerts"] = alerts.notify(key, p, today=today)
+        except Exception as exc:          # an alert problem never stops the run
+            out["alerts"] = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+    return out
 
 
 def backtest(key: str, params: dict, progress: Callable[[str], None] | None = None) -> dict:
@@ -393,12 +405,12 @@ def backtest(key: str, params: dict, progress: Callable[[str], None] | None = No
     start, end = params.get("start_date"), params.get("end_date")
     trades, _ = run_trades(key, base, start, end)
     grid_rows = []
-    grid = {k: v for k, v in (params.get("grid") or {}).items() if k in GRID_KEYS[key] and v}
+    grid = {k: v for k, v in (params.get("grid") or {}).items() if k in GRID_KEYS[model_of(key, base)] and v}
     combos = list(product(*grid.values())) if grid else []
     from backend.research.stats import stats
     for n, combo in enumerate(combos, 1):
         p = {**base, **dict(zip(grid.keys(), combo))}
-        if key == "trend_ewma" and int(p["fast"]) >= int(p["slow"]):
+        if model_of(key, p) == "trend_ewma" and int(p["fast"]) >= int(p["slow"]):
             continue
         rows, _ = run_trades(key, p, start, end)
         grid_rows.append({"params": dict(zip(grid.keys(), combo)), **stats(rows)})
@@ -411,9 +423,13 @@ def status(key: str) -> dict:
     """Signal state per instrument now (nothing stored)."""
     p = rcfg.strategy(key)
     states = {}
-    _, state_fn = SIMULATORS[key]
+    _, state_fn = SIMULATORS[model_of(key, p)]
     for symbol in p["instruments"]:
         bars = daily_bars(symbol)
         states[symbol] = state_fn(bars, p) if bars else {"signal": None, "reason": "no daily bars stored"}
         states[symbol]["bars"] = len(bars)
-    return {"settings": p, "states": states}
+    out = {"settings": p, "states": states}
+    if (p.get("alerts") or {}).get("enabled"):
+        from backend.research import alerts
+        out["alerts"] = alerts.recent(key)
+    return out
