@@ -461,7 +461,8 @@ class StoredResearchTests(IsolatedStateTestCase, unittest.TestCase):
         out = registry.run_live("mcx", runner=runner)
         self.assertEqual(out["strategies"]["tsmom"]["status"], "error")
         self.assertEqual(out["strategies"]["trend_ewma"]["status"], "ok")
-        self.assertIn("pairs_metals", out["strategies"])          # MCX group
+        self.assertIn("trend_4h", out["strategies"])              # MCX group
+        self.assertNotIn("pairs_metals", out["strategies"])       # pairs retired 11 Dec 2026
         self.assertNotIn("cash_momentum", out["strategies"])       # NSE only
 
     def test_postmortem_due_and_run_with_fake_ai(self):

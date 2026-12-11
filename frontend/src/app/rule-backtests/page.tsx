@@ -477,8 +477,12 @@ function RunDetailCard({ run }: { run: RunDetail }) {
   );
 }
 
+type TestingSet = { name: string; segments: string[]; note: string };
+
 export default function RuleBacktestsPage() {
   const [ruleSets, setRuleSets] = useState<string[]>([]);
+  const [testing, setTesting] = useState<TestingSet[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
   const [segments, setSegments] = useState<string[]>([]);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [selected, setSelected] = useState<RunDetail[]>([]);
@@ -516,8 +520,12 @@ export default function RuleBacktestsPage() {
     const r = periodRange(p);
     Promise.all([getRuleSets(), listRuleBacktests(r)])
       .then((res) => {
-        const [sets, list] = res as [{ rule_sets: string[]; segments: string[] }, { runs: RunRow[] }];
+        const [sets, list] = res as [
+          { rule_sets: string[]; testing?: TestingSet[]; segments: string[] },
+          { runs: RunRow[] },
+        ];
         setRuleSets(sets.rule_sets);
+        setTesting(sets.testing ?? []);
         setSegments(sets.segments);
         setRuns(list.runs);
         setPeriod(p);
@@ -549,6 +557,14 @@ export default function RuleBacktestsPage() {
     const t = setInterval(fetchData, 5000);
     return () => clearInterval(t);
   }, [running, fetchData]);
+
+  // Rule-set list (11 Dec 2026): `current` + the experiments still being tested for this segment;
+  // the rest (decided, baselines, retired books) only with "Show archived".
+  const forSegment = testing.filter((t) => t.segments.length === 0 || t.segments.includes(segment));
+  const shown = new Set(["current", ...forSegment.map((t) => t.name)]);
+  const archivedSets = ruleSets.filter((s) => !shown.has(s));
+  const chosen = shown.has(ruleSet) || (showArchived && archivedSets.includes(ruleSet)) ? ruleSet : "current";
+  const chosenNote = testing.find((t) => t.name === chosen)?.note;
 
   const run = async (rs: string) => {
     setBusy(true);
@@ -650,11 +666,28 @@ export default function RuleBacktestsPage() {
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">Rule set</span>
-            <select className="rounded border bg-background px-2 py-1" value={ruleSet} onChange={(e) => setRuleSet(e.target.value)}>
-              {ruleSets.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
+            <select className="rounded border bg-background px-2 py-1" value={chosen} onChange={(e) => setRuleSet(e.target.value)}>
+              <option value="current">current (live rules)</option>
+              {forSegment.length > 0 && (
+                <optgroup label="Being tested">
+                  {forSegment.map((t) => (
+                    <option key={t.name} value={t.name}>{t.name}</option>
+                  ))}
+                </optgroup>
+              )}
+              {showArchived && archivedSets.length > 0 && (
+                <optgroup label="Archived">
+                  {archivedSets.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </optgroup>
+              )}
             </select>
+            {chosenNote && <span className="max-w-56 text-[11px] text-muted-foreground">{chosenNote}</span>}
+          </label>
+          <label className="flex items-center gap-2 pb-1 text-xs">
+            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+            Show archived ({archivedSets.length})
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">From</span>
@@ -672,7 +705,7 @@ export default function RuleBacktestsPage() {
             <input type="checkbox" checked={dailyOnly} onChange={(e) => setDailyOnly(e.target.checked)} />
             Daily bars only
           </label>
-          <Button size="sm" onClick={() => run(ruleSet)} disabled={busy || running}>
+          <Button size="sm" onClick={() => run(chosen)} disabled={busy || running}>
             <Play className="mr-1 h-4 w-4" /> Run
           </Button>
           <p className="w-full text-xs text-muted-foreground">

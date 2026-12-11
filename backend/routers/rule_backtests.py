@@ -30,7 +30,17 @@ class RunRequest(BaseModel):
 
 @router.get("/rule-sets")
 def rule_sets():
-    return {"rule_sets": sorted(available_rule_sets()), "segments": list(engine.SEGMENTS)}
+    from backend.decision.config import experiment_index
+    sets = available_rule_sets()
+    idx = experiment_index()
+    testing = [{"name": n, "segments": list(v.get("segments") or []), "note": v.get("note", "")}
+               for n, v in idx["testing"].items() if n in sets]
+    listed = {t["name"] for t in testing} | {"current"}
+    # A rule set in neither list (added without updating the index) is shown as testing everywhere.
+    testing += [{"name": n, "segments": [], "note": "not in config/experiment_index.yaml"}
+                for n in sorted(sets) if n not in listed and n not in idx["archived"]]
+    return {"rule_sets": sorted(sets), "testing": testing,
+            "archived": sorted(n for n in idx["archived"] if n in sets), "segments": list(engine.SEGMENTS)}
 
 
 @router.get("/history")

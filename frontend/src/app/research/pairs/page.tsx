@@ -20,7 +20,10 @@ export default function ResearchPairsPage() {
   return (
     <div className="space-y-6 p-4 md:p-6">
       <div>
-        <h1 className="text-xl font-semibold">Pairs (research)</h1>
+        <h1 className="text-xl font-semibold">Pairs (research) — retired 11 Dec 2026</h1>
+        <p className="text-sm text-amber-700 dark:text-amber-400">
+          Retired: no longer run live or hourly. The record and the backtest stay available here.
+        </p>
         <p className="text-sm text-muted-foreground">
           Qureshi &amp; Zaman (2024): pairs picked each month by a maximum-weight matching, so each stock is in at most one
           pair; trades the robust q-score of the spread back towards its median. Plus the GOLDM/SILVERM spread.
