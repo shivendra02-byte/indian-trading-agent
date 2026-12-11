@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { SystemControl } from "@/components/layout/SystemControl";
+import { useStoredValue } from "@/lib/stored";
 import { logout } from "@/lib/api";
 import { toast } from "sonner";
 import {
@@ -37,6 +38,8 @@ import {
   Beaker,
   NotebookPen,
   Timer,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 
 type NavItem = {
@@ -44,100 +47,111 @@ type NavItem = {
   label: string;
   icon: LucideIcon;
   hint?: string;
+  status?: "live" | "shadow" | "retired" | "rules only";
 };
 
 type NavGroup = {
   title?: string;
+  collapsible?: boolean;
   items: NavItem[];
 };
 
-// The old upstream tools (Top Picks, Market Scan, Strategies, News, Deep Analysis, Performance,
-// Top Picks Tracker, Learning Insights, Signal Performance, Confidence Calibration,
-// Shadow Trades, Memory Admin, AI Backtest, My Trades) are off the sidebar (23 Nov 2026) but their
-// pages still open by URL. The daily verdict card and Verdict Calibration were removed (26 Nov 2026).
-// Retired 4 Dec 2026, off the sidebar 7 Dec (pages still open by URL): Reversals, VCP, NR7.
-// Retired 8 Dec 2026 (page still opens by URL): 52-Week High.
+// Frontend tidy-up (11 Dec 2026): grouped by the day — the live books first, then alerts, review and
+// research; shadow, retired and rarely used pages sit under "More" (closed unless you are on one of them).
+// Pages off the sidebar still open by URL: the old upstream tools (Top Picks, Market Scan, Strategies,
+// News, Deep Analysis, Performance, Top Picks Tracker, Learning Insights, Signal Performance, Confidence
+// Calibration, Shadow Trades, Memory Admin, AI Backtest, My Trades), Reversals, VCP, NR7, 52-Week High
+// and Pairs (retired).
+type Status = "live" | "shadow" | "retired" | "rules only";
+
 const navGroups: NavGroup[] = [
   {
     items: [
-      { href: "/", label: "Today", icon: Home, hint: "Your daily workflow" },
+      { href: "/", label: "Today", icon: Home, hint: "P&L, regime, what happened today" },
+      { href: "/journal", label: "Trade Journal", icon: History, hint: "Every signal, AI decision, outcome" },
     ],
   },
   {
-    title: "CASH (AFTER THE CLOSE)",
+    title: "TRADING",
     items: [
-      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash buying: dips in 12-month winners, NIFTY 500 (live)" },
-      { href: "/lowvol-momentum", label: "Low-Vol Momentum", icon: TrendingUp, hint: "Monthly cash portfolio: calm 12-month winners (live, rules only)" },
-      { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Top stocks of trending sector indices, 1–30 day swings (shadow)" },
-      { href: "/swing-scan", label: "Swing Scan", icon: TrendingUp, hint: "Daily cash swing setups, F&O + NIFTY 500 (shadow)" },
-      { href: "/exit-warnings", label: "Exit Warnings", icon: Waves, hint: "Top signals on longs you hold" },
-    ],
-  },
-  {
-    title: "FUTURES",
-    items: [
-      { href: "/hourly-scan", label: "Futures & MCX Scan", icon: Radar, hint: "Hourly futures, MCX and stocks-in-play ORB" },
-      { href: "/fhm-scan", label: "First-Half-Hour", icon: Zap, hint: "NIFTY/BANKNIFTY + MCX: opening move held into the close" },
-      { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest/weakest F&O stocks" },
+      { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Hourly futures, MCX and ORB" },
+      { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads" },
+      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash: dips in 12-month winners" },
+      { href: "/lowvol-momentum", label: "Low-Vol Momentum", icon: TrendingUp, hint: "Monthly cash portfolio", status: "rules only" },
+      { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks, half risk" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
-    ],
-  },
-  {
-    title: "OPTIONS",
-    items: [
-      { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "Index credit spreads, AI-reviewed" },
-      { href: "/nifty-options", label: "NIFTY Option Buying", icon: Zap, hint: "Retired 7 Dec 2026 (old records)" },
-      { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option history, IV, delta" },
     ],
   },
   {
     title: "ALERTS",
     items: [
-      { href: "/divergence", label: "RSI Divergence", icon: GitCompareArrows, hint: "Daily reversal warnings + their record" },
+      { href: "/divergence", label: "RSI Divergence", icon: GitCompareArrows, hint: "Daily reversal warnings" },
       { href: "/chart-patterns", label: "Chart Patterns", icon: Spline, hint: "Trendlines, channels, triangles" },
-      { href: "/ideas", label: "Ideas", icon: Lightbulb, hint: "Track ideas from X / chats by source" },
-    ],
-  },
-  {
-    // Research papers (27 Nov 2026): every strategy here is shadow — own journal, no AI review per trade,
-    // no Telegram; one AI post-mortem a week.
-    title: "RESEARCH",
-    items: [
-      { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "All research trades (shadow)" },
-      { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "Live 1H/4H trades with stop + target" },
-      { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "EWMA 20/250 + time-series momentum" },
-      { href: "/research/cash-momentum", label: "Cash Momentum", icon: Coins, hint: "Clenow weekly momentum, NIFTY 500" },
-      { href: "/research/risk-switch", label: "Risk Switch", icon: ShieldAlert, hint: "NIFTY drawdown-risk score" },
-      { href: "/research/lab", label: "Research Lab", icon: Beaker, hint: "Trend check, win model, hysteresis" },
-      { href: "/research/postmortem", label: "Research Post-mortem", icon: NotebookPen, hint: "Weekly AI review of research" },
+      { href: "/exit-warnings", label: "Exit Warnings", icon: Waves, hint: "Top signals on longs you hold" },
+      { href: "/ideas", label: "Ideas", icon: Lightbulb, hint: "Ideas from X / chats, by source" },
     ],
   },
   {
     title: "REVIEW",
     items: [
-      { href: "/journal", label: "Trade Journal", icon: History, hint: "Every signal, AI decision, outcome" },
       { href: "/postmortem", label: "Weekly Post-mortem", icon: ClipboardCheck, hint: "Saturday review of the week" },
-      { href: "/rule-backtests", label: "Rule Backtest", icon: FlaskConical, hint: "Compare rule versions on history" },
+      { href: "/rule-backtests", label: "Rule Backtest", icon: FlaskConical, hint: "Rule sets on history" },
     ],
   },
   {
-    title: "TOOLS",
+    // Research papers (27 Nov 2026): own journal, one AI post-mortem a week. The GOLDM + SILVERM
+    // time-series momentum book sends Telegram alerts (11 Dec 2026); the rest are shadow.
+    title: "RESEARCH",
     items: [
+      { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "All research trades" },
+      { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "Time-series momentum (metals alerted)" },
+      { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "4H trend trades", status: "shadow" },
+      { href: "/research/cash-momentum", label: "Cash Momentum", icon: Coins, hint: "Clenow weekly momentum", status: "shadow" },
+      { href: "/research/postmortem", label: "Research Post-mortem", icon: NotebookPen, hint: "Weekly AI review of research" },
+    ],
+  },
+  {
+    title: "MORE",
+    collapsible: true,
+    items: [
+      { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Leaders of trending sectors", status: "shadow" },
+      { href: "/swing-scan", label: "Swing Scan", icon: TrendingUp, hint: "Daily cash swing setups", status: "shadow" },
+      { href: "/fhm-scan", label: "First-Half-Hour", icon: Zap, hint: "Opening move into the close", status: "shadow" },
+      { href: "/research/risk-switch", label: "Risk Switch", icon: ShieldAlert, hint: "NIFTY drawdown-risk score" },
+      { href: "/research/lab", label: "Research Lab", icon: Beaker, hint: "Trend check, win model" },
+      { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option history, IV, delta" },
       { href: "/equity-portfolio-analysis", label: "Equity Portfolio", icon: PieChart, hint: "Kite holdings review" },
       { href: "/charts", label: "Charts", icon: CandlestickChart, hint: "Candlestick charts" },
+      { href: "/nifty-options", label: "NIFTY Option Buying", icon: Zap, hint: "Old records", status: "retired" },
+    ],
+  },
+  {
+    items: [
       { href: "/settings", label: "Settings", icon: Settings },
     ],
   },
 ];
+
+const STATUS_STYLE: Record<Status, string> = {
+  live: "border-green-500/40 text-green-700 dark:text-green-400",
+  shadow: "border-amber-500/40 text-amber-700 dark:text-amber-400",
+  retired: "border-muted-foreground/30 text-muted-foreground",
+  "rules only": "border-sky-500/40 text-sky-700 dark:text-sky-400",
+};
+const MORE_KEY = "sidebar.more";
+
+const isActiveHref = (pathname: string, href: string) =>
+  pathname === href || (href !== "/" && pathname.startsWith(href));
 
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   // Phones and portrait tablets: the sidebar is a drawer opened from the top bar.
   const [open, setOpen] = useState(false);
-  const current = navGroups.flatMap((g) => g.items).find(
-    (i) => pathname === i.href || (i.href !== "/" && pathname.startsWith(i.href)),
-  );
+  const [moreStored, setMoreStored] = useStoredValue(MORE_KEY, "0");
+  const moreOpen = moreStored === "1";
+  const toggleMore = () => setMoreStored(moreOpen ? "0" : "1");
+  const current = navGroups.flatMap((g) => g.items).find((i) => isActiveHref(pathname, i.href));
 
   const signOut = async () => {
     try {
@@ -193,16 +207,29 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 p-3 space-y-4 lg:overflow-y-auto">
-        {navGroups.map((group, gi) => (
+        {navGroups.map((group, gi) => {
+          // "More" opens on click, and is always open while you are on one of its pages.
+          const shown = !group.collapsible || moreOpen || group.items.some((i) => isActiveHref(pathname, i.href));
+          return (
           <div key={gi}>
-            {group.title && (
+            {group.title && (group.collapsible ? (
+              <button
+                type="button"
+                onClick={toggleMore}
+                className="flex w-full items-center justify-between px-3 mb-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider hover:text-foreground"
+              >
+                <span>{group.title} ({group.items.length})</span>
+                {shown ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              </button>
+            ) : (
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider px-3 mb-1.5">
                 {group.title}
               </p>
-            )}
+            ))}
+            {shown && (
             <div className="space-y-0.5">
               {group.items.map((item) => {
-                const isActive = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
+                const isActive = isActiveHref(pathname, item.href);
                 return (
                   <Link
                     key={item.href}
@@ -216,7 +243,14 @@ export function Sidebar() {
                   >
                     <item.icon className="h-4 w-4 flex-shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div>{item.label}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate">{item.label}</span>
+                        {item.status && (
+                          <span className={`rounded border px-1 text-[9px] leading-4 ${STATUS_STYLE[item.status]}`}>
+                            {item.status}
+                          </span>
+                        )}
+                      </div>
                       {item.hint && !isActive && (
                         <div className="text-[10px] text-muted-foreground/70 group-hover:text-muted-foreground truncate">
                           {item.hint}
@@ -227,8 +261,10 @@ export function Sidebar() {
                 );
               })}
             </div>
+            )}
           </div>
-        ))}
+          );
+        })}
       </nav>
 
       <div className="p-4 border-t border-border space-y-3">

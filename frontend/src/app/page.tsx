@@ -12,6 +12,38 @@ import { CalendarBanner } from "@/components/dashboard/CalendarBanner";
 import { ConcentrationWidget } from "@/components/dashboard/ConcentrationWidget";
 import { RegimeBadge } from "@/components/dashboard/RegimeBadge";
 import { TodayPnl } from "@/components/dashboard/TodayPnl";
+import { useStoredValue } from "@/lib/stored";
+import { ChevronDown, ChevronRight } from "lucide-react";
+
+function OlderTools() {
+  const [stored, setStored] = useStoredValue("today.olderTools", "0");
+  const open = stored === "1";
+  return (
+    <div className="space-y-5">
+      <button
+        type="button"
+        onClick={() => setStored(open ? "0" : "1")}
+        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+      >
+        {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        Older tools (Top Picks, FII/DII flows, sector heatmap, Deep Analysis, quick actions)
+      </button>
+      {open && (
+        <>
+          <FIIDIIBanner />
+          <ConcentrationWidget />
+          <AiPicksToday />
+          <SectorHeatmap />
+          <WorkflowGuide />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <RecentAnalyses />
+            <QuickActions />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 function getGreeting() {
   const hour = new Date().getHours();
@@ -24,16 +56,18 @@ function getDayContext() {
   const hour = new Date().getHours();
   const minute = new Date().getMinutes();
   const totalMin = hour * 60 + minute;
-  // IST: pre-market 9:00-9:15, open 9:15-15:30, post 15:30-16:00
-  if (totalMin < 9 * 60) return "Market opens at 9:15 AM. Good time to plan your trades.";
-  if (totalMin < 9 * 60 + 15) return "Market opens in minutes. Review overnight news and top picks.";
-  if (totalMin < 10 * 60 + 30) return "Opening hour — watch for gaps and early breakouts.";
-  if (totalMin < 14 * 60) return "Mid-session — most stable period. Good for swing trade entries.";
-  if (totalMin < 15 * 60 + 30) return "Closing hour — last chance for intraday trades, plan swing setups.";
-  if (totalMin < 16 * 60) return "Market closed. Review today's trades and prep for tomorrow.";
-  return "Market closed. Plan tomorrow's trades based on today's top picks.";
+  // IST. Scans run on their own; this line only says where the day is.
+  if (totalMin < 9 * 60) return "Before the open. Check last night's alerts and today's events.";
+  if (totalMin < 9 * 60 + 15) return "NSE opens at 9:15. MCX is already trading.";
+  if (totalMin < 15 * 60 + 30) return "NSE open — scans run after every hourly bar; alerts arrive on Telegram.";
+  if (totalMin < 17 * 60) return "NSE closed. Cash scans run after the close; MCX trades on until late evening.";
+  if (totalMin < 23 * 60 + 55) return "MCX evening session. Option data and the spread scan update around 7 PM.";
+  return "Markets closed. The Trade Journal and Weekly Post-mortem show how the day went.";
 }
 
+// Frontend tidy-up (11 Dec 2026): what the trading system needs first — P&L, the regime, today's
+// events, your watchlist. The upstream tools (Top Picks, sector heatmap, FII/DII, workflow guide,
+// Deep Analysis history, quick actions) are behind "Older tools" and only load when opened.
 export default function DashboardPage() {
   return (
     <div className="p-6 space-y-5 max-w-7xl">
@@ -46,39 +80,18 @@ export default function DashboardPage() {
       {/* Market Status Bar */}
       <MarketOverview />
 
-      {/* Market Regime Badge — shows current regime (Bull/Bear/Sideways/High-Vol)
-          so traders know which conditional signal weights to expect */}
-      <RegimeBadge />
-
       {/* Today's P&L — your futures trades + the system's paper trades (asked 24 Nov 2026) */}
       <TodayPnl />
 
-      {/* FII/DII Flow Banner */}
-      <FIIDIIBanner />
+      {/* The trading engine's NIFTY regime */}
+      <RegimeBadge />
 
       {/* Calendar / Events Banner */}
       <CalendarBanner />
 
-      {/* Sector Concentration Widget — auto-hides if no open positions */}
-      <ConcentrationWidget />
+      <Watchlist />
 
-      {/* Today's Top Picks — auto-loaded */}
-      <AiPicksToday />
-
-      {/* Sector Heatmap */}
-      <SectorHeatmap />
-
-      {/* Workflow Guide */}
-      <WorkflowGuide />
-
-      {/* Watchlist + Recent Analyses side by side */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <Watchlist />
-        <RecentAnalyses />
-      </div>
-
-      {/* Quick Actions */}
-      <QuickActions />
+      <OlderTools />
     </div>
   );
 }

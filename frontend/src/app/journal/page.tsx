@@ -1,7 +1,8 @@
 "use client";
 
+import { ToolPicker } from "@/components/ToolPicker";
 import { useCallback, useEffect, useState } from "react";
-import { Bot, Loader2, RefreshCw } from "lucide-react";
+import { BarChart3, Bot, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import {
   getJournal, getJournalFunnel, getJournalUsage, getLearningReport, getOptionSpreads, markJournalAction, runAiPanel, trackJournal,
@@ -472,35 +473,6 @@ export default function JournalPage() {
             <span className="text-xs text-muted-foreground">{describeRange(range)}</span>
           </div>
 
-          <WhyNoTrade funnel={funnel} rangeLabel={describeRange(range)} />
-          <AiComparison />
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <Question title="1. Best setup in trending markets">
-              {Object.entries(report.q1_best_setup_trending.by_setup).map(([k, v]) => <StatLine key={k} label={k} s={v} />)}
-              {report.q1_best_setup_trending.best && <p className="text-xs font-medium">Best so far: {report.q1_best_setup_trending.best.group}</p>}
-            </Question>
-            <Question title="2. Weakest setup in sideways markets">
-              {Object.entries(report.q2_worst_setup_sideways.by_setup).map(([k, v]) => <StatLine key={k} label={k} s={v} />)}
-              {report.q2_worst_setup_sideways.worst && <p className="text-xs font-medium">Weakest so far: {report.q2_worst_setup_sideways.worst.group}</p>}
-            </Question>
-            <Question title="3. Does 1.5× volume help breakouts?">
-              <StatLine label="Volume ≥ 1.5×" s={report.q3_volume_confirmation.passed_1_5x} />
-              <StatLine label="Volume < 1.5× (shadow)" s={report.q3_volume_confirmation.failed_1_5x} />
-            </Question>
-            <Question title="4. Does the RSI filter help pullbacks?">
-              <StatLine label="RSI turn passed" s={report.q4_rsi_filter.rsi_turn_passed} />
-              <StatLine label="RSI turn failed (shadow)" s={report.q4_rsi_filter.rsi_turn_failed} />
-            </Question>
-            <Question title="5. Which AI agent is most useful?">
-              <p className="text-xs text-muted-foreground">{report.q5_agents.note}</p>
-            </Question>
-            <Question title="6. Rejected trades that would have made money">
-              {Object.entries(report.q6_rejected_but_profitable.by_decision).map(([k, v]) => <StatLine key={k} label={k} s={v} />)}
-              <p className="text-xs">{report.q6_rejected_but_profitable.profitable_count} rejected ideas closed in profit.</p>
-            </Question>
-          </div>
-
           <div className="space-y-2">
             <div className="flex items-center gap-2">
               <h2 className="font-semibold">Records</h2>
@@ -572,7 +544,7 @@ export default function JournalPage() {
                   ))}
                   {records.length === 0 && (
                     <tr><td colSpan={14} className="px-2 py-4 text-center text-muted-foreground">
-                      No {book === "all" ? "" : book} records in this period — see &quot;Why no trade?&quot; above for what stopped them.
+                      No {book === "all" ? "" : book} records in this period — see &quot;Why no trade?&quot; under Analysis below for what stopped them.
                     </td></tr>
                   )}
                 </tbody>
@@ -584,6 +556,53 @@ export default function JournalPage() {
           </div>
 
           <OptionSpreadsSection range={range} book={book} />
+
+          {/* Frontend tidy-up (11 Dec 2026): the records come first; the analysis cards sit behind one selector. */}
+          <ToolPicker
+            storageKey="journal.analysis"
+            defaultKey="why"
+            icon={BarChart3}
+            title="Analysis"
+            description="Pick one. Why no trade? and the AI check use the period above; the six questions are all-time."
+            tools={[
+              { key: "why", label: "Why no trade?", hint: "scan funnel and AI decisions for the period" },
+              { key: "ai", label: "Is the AI review worth it?", hint: "approved vs rejected vs not reviewed" },
+              { key: "questions", label: "Six questions", hint: "the learning report (all-time)" },
+            ]}
+            render={(k) => (
+              <>
+                {k === "why" && <WhyNoTrade funnel={funnel} rangeLabel={describeRange(range)} />}
+                {k === "ai" && <AiComparison />}
+                {k === "questions" && (
+            <div className="grid gap-4 md:grid-cols-2">
+              <Question title="1. Best setup in trending markets">
+                {Object.entries(report.q1_best_setup_trending.by_setup).map(([k, v]) => <StatLine key={k} label={k} s={v} />)}
+                {report.q1_best_setup_trending.best && <p className="text-xs font-medium">Best so far: {report.q1_best_setup_trending.best.group}</p>}
+              </Question>
+              <Question title="2. Weakest setup in sideways markets">
+                {Object.entries(report.q2_worst_setup_sideways.by_setup).map(([k, v]) => <StatLine key={k} label={k} s={v} />)}
+                {report.q2_worst_setup_sideways.worst && <p className="text-xs font-medium">Weakest so far: {report.q2_worst_setup_sideways.worst.group}</p>}
+              </Question>
+              <Question title="3. Does 1.5× volume help breakouts?">
+                <StatLine label="Volume ≥ 1.5×" s={report.q3_volume_confirmation.passed_1_5x} />
+                <StatLine label="Volume < 1.5× (shadow)" s={report.q3_volume_confirmation.failed_1_5x} />
+              </Question>
+              <Question title="4. Does the RSI filter help pullbacks?">
+                <StatLine label="RSI turn passed" s={report.q4_rsi_filter.rsi_turn_passed} />
+                <StatLine label="RSI turn failed (shadow)" s={report.q4_rsi_filter.rsi_turn_failed} />
+              </Question>
+              <Question title="5. Which AI agent is most useful?">
+                <p className="text-xs text-muted-foreground">{report.q5_agents.note}</p>
+              </Question>
+              <Question title="6. Rejected trades that would have made money">
+                {Object.entries(report.q6_rejected_but_profitable.by_decision).map(([k, v]) => <StatLine key={k} label={k} s={v} />)}
+                <p className="text-xs">{report.q6_rejected_but_profitable.profitable_count} rejected ideas closed in profit.</p>
+              </Question>
+            </div>
+                )}
+              </>
+            )}
+          />
         </>
       ) : null}
     </div>
