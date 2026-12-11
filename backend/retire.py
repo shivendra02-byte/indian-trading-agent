@@ -1,0 +1,97 @@
+"""Close every trade of a retired book (asked 11 Dec 2026: "close everything which is retired").
+
+A book switched off in the config is no longer scanned, so its open trades were left "open" for ever:
+the research books are skipped entirely, and the journal tracker kept re-simulating the old records of
+retired scans. Here, every run:
+
+* trade journal — a pending or open record of a retired book (an instrument block with
+  ``enabled: false``, or a setup switched off inside a live block, e.g. ``nr7_enabled: false``) is
+  closed: open → ``closed`` at the tracker's last close (``exit_reason: retired``, R and ₹ at that
+  price); still waiting for its entry → ``no_fill`` ("book retired").
+* research journal — an open trade of a research strategy with ``enabled: false`` is closed at its
+  last marked close (``exit_reason: retired``).
+
+Closed trades are history: nothing reopens them. Re-enabling a book only affects new signals.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime
+
+from backend.db import get_db
+
+# setup switches inside a live instrument block → the setup they turn off
+SETUP_SWITCHES = {"nr7_enabled": "nr7", "orb_enabled": "orb"}
+
+
+def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
+    """(retired journal segments, retired (segment, setup) pairs) from the live config."""
+    from backend.decision.config import get_config
+    segments, setups = set(), set()
+    for name, inst in get_config().instruments.items():
+        if not getattr(inst, "enabled", True):
+            segments.add(name)
+            continue
+        extra = inst.model_extra or {}
+        for key, setup in SETUP_SWITCHES.items():
+            if extra.get(key) is False:
+                setups.add((name, setup))
+    return segments, setups
+
+
+def _is_retired(rec: dict, segments: set[str], setups: set[tuple[str, str]]) -> bool:
+    return rec["segment"] in segments or (rec["segment"], rec.get("setup")) in setups
+
+
+def close_retired_journal(now: datetime | None = None) -> dict:
+    """Close pending/open trade-journal records of retired books. Returns counts."""
+    from backend.journal.store import list_records, update_record
+    from backend.pnl_today import _journal_open_pnl
+    now = now or datetime.now()
+    segments, setups = retired_books()
+    counts = {"closed": 0, "cancelled": 0}
+    if not segments and not setups:
+        return counts
+    for rec in list_records("track_status IN ('pending', 'open')", limit=5000):
+        if not _is_retired(rec, segments, setups):
+            continue
+        if rec["track_status"] == "pending":
+            update_record(rec["id"], {"track_status": "no_fill", "no_fill_reason": "book retired"})
+            counts["cancelled"] += 1
+            continue
+        r, pnl, last = _journal_open_pnl(rec)
+        last = last if last is not None else rec.get("fill_price") or rec["entry"]
+        update_record(rec["id"], {
+            "track_status": "closed", "exit_reason": "retired", "exit_price": last,
+            "exit_ts": now.isoformat(timespec="seconds"),
+            "pnl_r": round(r, 3) if r is not None else 0.0,
+            "pnl_rupees": round(pnl, 0) if pnl is not None else None,
+        })
+        counts["closed"] += 1
+    return counts
+
+
+def close_retired_research(today: date | None = None) -> dict:
+    """Close open research trades of strategies switched off in research.yaml. Returns counts."""
+    from backend.research import config as rcfg
+    from backend.research.journal import ensure_tables
+    today = today or date.today()
+    off = [k for k, s in (rcfg.load().get("strategies") or {}).items() if not (s or {}).get("enabled", False)]
+    if not off:
+        return {"closed": 0}
+    ensure_tables()
+    closed = 0
+    with get_db() as conn:
+        marks = ",".join("?" for _ in off)
+        rows = conn.execute(f"SELECT id, entry_price, extra FROM research_trades WHERE status = 'open' "
+                            f"AND strategy IN ({marks})", off).fetchall()
+        for row in rows:
+            extra = json.loads(row["extra"] or "{}")
+            price = extra.get("last_close") or row["entry_price"]
+            extra["retired_on"] = today.isoformat()
+            conn.execute("UPDATE research_trades SET status = 'closed', exit_reason = 'retired', exit_date = ?, "
+                         "exit_price = ?, extra = ? WHERE id = ?",
+                         (today.isoformat(), price, json.dumps(extra, default=str), row["id"]))
+            closed += 1
+    return {"closed": closed}

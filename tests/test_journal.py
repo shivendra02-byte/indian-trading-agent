@@ -118,8 +118,8 @@ class TrackerAndLearningTests(IsolatedStateTestCase, unittest.TestCase):
             {"date": "2026-11-23T00:00:00", "open": 101, "high": 102, "low": 99.5, "close": 101.5, "volume": 1},
             {"date": "2026-11-24T00:00:00", "open": 101.5, "high": 103, "low": 101, "close": 102.5, "volume": 1},
             {"date": "2026-11-25T00:00:00", "open": 103, "high": 108.4, "low": 102.5, "close": 108, "volume": 1}])
-        add_records([dict(segment="high52", instrument_token=777, exchange="NSE", signal_date="2026-11-20",
-                          symbol="NOFNO", setup="high52", direction="long", regime="STRONG_UP", score=70,
+        add_records([dict(segment="winner_dip", instrument_token=777, exchange="NSE", signal_date="2026-11-20",
+                          symbol="NOFNO", setup="winner_dip", direction="long", regime="STRONG_UP", score=70,
                           decision="approved", entry=100.0, stop=96.0, target=108.0, rr=2.0, atr=2.0,
                           entry_date="2026-11-23", fill_until="2026-11-23T11:00", time_stop_date="2026-12-02")])
         track_open_records()
@@ -130,8 +130,8 @@ class TrackerAndLearningTests(IsolatedStateTestCase, unittest.TestCase):
     def test_no_daily_bar_yet_stays_pending(self):
         from backend.journal.store import add_records, list_records
         from backend.journal.tracker import track_open_records
-        add_records([dict(segment="high52", instrument_token=778, exchange="NSE", signal_date="2026-11-20",
-                          symbol="NOBARS", setup="high52", direction="long", regime="STRONG_UP", score=70,
+        add_records([dict(segment="winner_dip", instrument_token=778, exchange="NSE", signal_date="2026-11-20",
+                          symbol="NOBARS", setup="winner_dip", direction="long", regime="STRONG_UP", score=70,
                           decision="approved", entry=100.0, stop=96.0, target=108.0, rr=2.0, atr=2.0,
                           entry_date="2026-11-23", fill_until="2026-11-23T11:00", time_stop_date="2026-12-02")])
         track_open_records()

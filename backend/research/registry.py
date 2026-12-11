@@ -81,6 +81,11 @@ def run_live(group: str, today: date | None = None, runner: Callable | None = No
     from backend.system_state import is_paused
     if is_paused():
         return {"status": "skipped", "reason": "paused"}
+    from backend.retire import close_retired_research
+    try:
+        close_retired_research()       # 11 Dec 2026: open trades of retired books are closed
+    except Exception:                  # never stops the run
+        pass
     results = {}
     for key, e in all_entries().items():
         if not e["enabled"] or e["live_after"] not in (group, "both"):
@@ -104,6 +109,11 @@ def run_hourly(group: str, runner: Callable | None = None) -> dict:
     from backend.system_state import is_paused
     if is_paused():
         return {"status": "skipped", "reason": "paused"}
+    from backend.retire import close_retired_research
+    try:
+        close_retired_research()       # 11 Dec 2026: open trades of retired books are closed
+    except Exception:                  # never stops the run
+        pass
     results = {}
     for key, e in all_entries().items():
         if not e["enabled"] or not e.get("hourly"):

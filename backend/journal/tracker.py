@@ -198,6 +198,9 @@ def _stop_now(rec: dict, result: dict) -> dict:
 def track_open_records() -> dict:
     """Update every pending/open record (all segments). Returns counts."""
     counts = {"checked": 0, "filled": 0, "closed": 0, "no_fill": 0}
+    # 11 Dec 2026: records of retired books are closed first, so they are never re-simulated.
+    from backend.retire import close_retired_journal
+    counts["retired"] = close_retired_journal()
     for rec in list_records("track_status IN ('pending', 'open')", limit=5000):
         counts["checked"] += 1
         fields = track_record(rec)
