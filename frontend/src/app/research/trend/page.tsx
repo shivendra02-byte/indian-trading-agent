@@ -3,13 +3,40 @@
 import { StrategyPanel } from "@/components/research/StrategyPanel";
 import { ShadowNote } from "@/components/research/shared";
 
+type SentAlert = { ref: string; kind: string; text: string; sent_at: string };
+
+function AlertList({ alerts }: { alerts?: unknown }) {
+  const rows = Array.isArray(alerts) ? (alerts as SentAlert[]) : [];
+  return (
+    <div>
+      <h4 className="mb-1 text-xs font-semibold">Telegram alerts sent ({rows.length})</h4>
+      {rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          None yet. Sent on a weekly decision to enter, flip or exit, on each fill, on each stop move of 0.25R or more
+          and on each exit.
+        </p>
+      ) : (
+        <ul className="space-y-1 text-xs">
+          {rows.map((a) => (
+            <li key={`${a.ref}-${a.kind}-${a.sent_at}`} className="whitespace-pre-line rounded border p-2">
+              <span className="font-medium">{a.sent_at} · {a.kind}</span>
+              {"\n"}
+              {a.text.split("\n").slice(1).join("\n")}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function ResearchTrendPage() {
   return (
     <div className="space-y-6 p-4 md:p-6">
       <div>
         <h1 className="text-xl font-semibold">Trend Book (research)</h1>
         <p className="text-sm text-muted-foreground">
-          Slow trend following on daily bars — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
+          Slow trend following on daily bars (the GOLDM + SILVERM time-series momentum book sends Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
           Lucic, &quot;The Science and Practice of Trend-Following Systems&quot; (2026).
         </p>
         <ShadowNote />
@@ -18,6 +45,12 @@ export default function ResearchTrendPage() {
         strategy="trend_ewma"
         description="Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners."
         gridKeys={["fast", "slow", "entry_buffer_atr"]}
+      />
+      <StrategyPanel
+        strategy="tsmom_metals"
+        description="The same 10×10 time-series momentum rules on GOLDM and SILVERM only, with Telegram alerts: the weekly decision (enter, flip or exit at the next open), each fill, each stop move and each exit. One lot of either risks far more than 1% of capital at the 5 ATR stop; every alert gives the rupee risk of one lot so you can decide the size."
+        gridKeys={["blocks", "block_days", "entry_threshold"]}
+        extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
         strategy="tsmom"

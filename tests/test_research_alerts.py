@@ -1,0 +1,154 @@
+"""Telegram alerts for the GOLDM + SILVERM time-series momentum book (11 Dec 2026). No network."""
+
+from __future__ import annotations
+
+import math
+import unittest
+from datetime import date
+
+from backend.research import config as rcfg
+from tests._support import IsolatedStateTestCase
+from tests.test_research import bars_from
+
+
+def _p(**over):
+    p = dict(rcfg.strategy("tsmom_metals"))
+    p["alerts"] = {"enabled": True, "from": "2026-12-01", "stop_move_r": 0.25}
+    p.update(over)
+    return p
+
+
+CTX = {"pv": 10.0, "contract": "GOLDM26FEBFUT"}
+
+
+def trade(**over):
+    t = {"symbol": "GOLDM", "direction": "long", "entry_date": "2026-12-07", "entry_price": 1000.0,
+         "stop": 900.0, "target": 1300.0, "lots": 0, "status": "open", "pnl_r": 0.1, "pnl_rupees": 100.0,
+         "extra": {"signal": 0.6, "signal_date": "2026-12-04", "stop_now": 900.0, "last_close": 1010.0,
+                   "contract": "GOLDM26FEBFUT"}}
+    t.update(over)
+    return t
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        rcfg.set_override(None)
+
+    def test_metals_only_and_alerts_on(self):
+        p = rcfg.strategy("tsmom_metals")
+        self.assertEqual(p["instruments"], ["GOLDM", "SILVERM"])
+        self.assertEqual(p["model"], "tsmom")
+        self.assertTrue(p["alerts"]["enabled"])
+        from backend.research.registry import all_entries
+        self.assertTrue(all_entries()["tsmom_metals"]["enabled"])
+        from backend.research.trend import model_of
+        self.assertEqual(model_of("tsmom_metals", p), "tsmom")
+        self.assertEqual(model_of("trend_ewma", {}), "trend_ewma")
+
+
+class NotifyTests(IsolatedStateTestCase):
+    def setUp(self):
+        super().setUp()
+        rcfg.set_override(None)
+        self.sent: list[str] = []
+
+    def send(self, text):
+        self.sent.append(text)
+        return "sent"
+
+    def run_notify(self, trades, bars_for=lambda s: [], send=None):
+        from backend.research import alerts
+        return alerts.notify("tsmom_metals", _p(), trades=trades, bars_for=bars_for,
+                             ctx_for=lambda s: CTX, send=send or self.send)
+
+    def test_entry_once_with_lot_risk_above_limit(self):
+        self.run_notify([trade()])
+        self.assertEqual(len(self.sent), 1)
+        msg = self.sent[0]
+        self.assertIn("GOLDM", msg)
+        self.assertIn("LONG", msg)
+        self.assertIn("1 lot risks ₹1,000", msg)           # 100 points × ₹10
+        self.run_notify([trade()])
+        self.assertEqual(len(self.sent), 1)                 # not sent again
+
+    def test_failed_send_is_retried(self):
+        out = self.run_notify([trade()], send=lambda t: "not sent: TelegramConfigError")
+        self.assertEqual(out["failed"], 1)
+        self.run_notify([trade()])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_trade_open_before_start_is_sent_once_as_open(self):
+        old = trade(entry_date="2026-11-20")
+        self.run_notify([old])
+        self.assertIn("already open", self.sent[0])
+        self.run_notify([old])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_closed_before_start_not_sent(self):
+        self.run_notify([trade(entry_date="2026-11-01", status="closed", exit_date="2026-11-20",
+                               exit_price=950.0, exit_reason="stop", pnl_r=-0.5)])
+        self.assertEqual(self.sent, [])
+
+    def test_stop_move_alert_each_quarter_r(self):
+        self.run_notify([trade()])                          # entry
+        self.run_notify([trade(extra={**trade()["extra"], "stop_now": 920.0})])
+        self.assertEqual(len(self.sent), 1)                 # 0.2R: not yet
+        self.run_notify([trade(extra={**trade()["extra"], "stop_now": 930.0})])
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("move your stop-loss", self.sent[-1])
+        self.assertIn("900.00 → 930.00", self.sent[-1])
+        self.run_notify([trade(extra={**trade()["extra"], "stop_now": 950.0})])
+        self.assertEqual(len(self.sent), 2)                 # 0.2R beyond the last alert
+        self.run_notify([trade(extra={**trade()["extra"], "stop_now": 955.0})])
+        self.assertEqual(len(self.sent), 3)
+
+    def test_exit_alert(self):
+        self.run_notify([trade()])
+        closed = trade(status="closed", exit_date="2026-12-10", exit_price=1300.0, exit_reason="target",
+                       pnl_r=2.95, pnl_rupees=2950.0)
+        self.run_notify([closed])
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("closed — target", self.sent[-1])
+        self.assertIn("+2.95R", self.sent[-1])
+        self.run_notify([closed])
+        self.assertEqual(len(self.sent), 2)
+
+    def test_other_instruments_ignored(self):
+        self.run_notify([trade(symbol="CRUDEOILM")])
+        self.assertEqual(self.sent, [])
+
+    def test_weekly_decision_on_rebalance_day(self):
+        from backend.research.alerts import decisions
+        closes = [100 * math.exp(0.003 * i) for i in range(400)]
+        bars = bars_from(closes, start=date(2025, 6, 2))
+        # cut on a Friday so the last bar is a rebalance day
+        while date.fromisoformat(bars[-1]["ts"][:10]).weekday() != 4:
+            bars.pop()
+        friday = bars[-1]["ts"][:10]
+        p = _p(instruments=["GOLDM"])
+        out = decisions(p, lambda s: bars, {})
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["want"], "long")
+        self.assertLess(out[0]["stop"], out[0]["close"])
+        self.assertEqual(decisions(p, lambda s: bars, {"GOLDM": "long"}), [])     # already held
+        self.assertEqual(decisions(p, lambda s: bars[:-1], {}), [])             # Thursday: no decision
+        from backend.research import alerts
+        p["alerts"]["from"] = "2020-01-01"
+        alerts.notify("tsmom_metals", p, trades=[], bars_for=lambda s: bars, ctx_for=lambda s: CTX, send=self.send)
+        alerts.notify("tsmom_metals", p, trades=[], bars_for=lambda s: bars, ctx_for=lambda s: CTX, send=self.send)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("next session's open", self.sent[0])
+        self.assertIn(friday, self.sent[0])
+
+    def test_live_run_sends_and_never_fails_on_alert_error(self):
+        from unittest import mock
+        from backend.research import trend
+        with mock.patch.object(trend, "run_trades", return_value=([trade()], {})), \
+                mock.patch("backend.research.alerts.notify", side_effect=RuntimeError("boom")):
+            out = trend.live("tsmom_metals")
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["alerts"]["status"], "error")
+
+
+if __name__ == "__main__":
+    unittest.main()
