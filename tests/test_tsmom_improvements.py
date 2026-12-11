@@ -54,6 +54,17 @@ class TsmomOptionTests(unittest.TestCase):
         self.assertAlmostEqual(blend[i], sum(s[i] for s in parts) / 3)
         self.assertIsNone(blend[150])              # 20-day blocks not ready yet
 
+    def test_daily_entries_enter_on_any_weekday(self):
+        from datetime import date
+        weekly = self.sim(entry_days="weekly")
+        daily = self.sim(entry_days="daily")
+        self.assertTrue(weekly and daily)
+        days = lambda ts: {date.fromisoformat(t["extra"]["signal_date"]).weekday() for t in ts}
+        self.assertEqual(days(weekly), {4})                     # synthetic bars have no holidays
+        self.assertGreater(len(days(daily)), 1)
+        self.assertGreaterEqual(len(daily), len(weekly))
+        self.assertEqual(self.sim(), weekly)                    # six-instrument book stays weekly
+
     def test_long_only_and_half_shorts(self):
         base = self.sim()
         self.assertTrue(any(t["direction"] == "short" for t in base))

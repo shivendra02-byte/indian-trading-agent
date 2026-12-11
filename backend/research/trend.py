@@ -314,6 +314,10 @@ def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
     shorts_on = p.get("short_enabled", True) and float(p.get("short_size_mult", 1.0)) > 0
     atrs = wilder_atr(bars, int(p["atr_period"]))
     thr, k, wd = float(p["entry_threshold"]), float(p["stop_atr"]), int(p.get("rebalance_weekday", 4))
+    # entry_days (11 Dec 2026, asked: "entry on any day when trade is available"): ``daily`` = a flat
+    # instrument enters after any completed daily bar whose signal is beyond the threshold;
+    # ``weekly`` (default) = only on the rebalance day. Flips and signal exits stay weekly either way.
+    daily_entries = str(p.get("entry_days", "weekly")) == "daily"
     longest = max([int(x) for x in (p.get("lookback_blend") or [])] + [int(p["block_days"])])
     warm = max(int(p.get("warmup_bars", 150)), int(p["blocks"]) * longest + 2)
     trades: list[dict] = []
@@ -360,7 +364,9 @@ def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
                 continue
         if end and dates[i] > end:
             break
-        if i + 1 >= len(bars) or sig[i] is None or bars[i].get("partial") or not is_rebalance(dates, i, wd):
+        if i + 1 >= len(bars) or sig[i] is None or bars[i].get("partial"):
+            continue
+        if not daily_entries and not is_rebalance(dates, i, wd):
             continue
         want = 1 if sig[i] >= thr else -1 if sig[i] <= -thr else 0
         if want == 0 or (want > 0 and not p.get("long_enabled", True)) or (want < 0 and not shorts_on):
@@ -449,6 +455,8 @@ GRID_KEYS = {"trend_ewma": ("fast", "slow", "entry_buffer_atr", "stop_atr"),
 # run side by side; none of these changes the live book.
 IMPROVEMENT_TESTS: dict[str, dict] = {
     "Live settings": {},
+    "Entries any day": {"entry_days": "daily"},
+    "Entries on the weekly day only": {"entry_days": "weekly"},
     "Target 2R": {"target_r": 2.0},
     "Target 4R": {"target_r": 4.0},
     "No target (trail only)": {"target_r": None},

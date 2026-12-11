@@ -83,7 +83,10 @@ strategies:
     atr_period: 33
     exit_check: intrabar
     target_r: 3.0
-    rebalance_weekday: 4
+    rebalance_weekday: 4           # weekly decision day for flips and signal exits
+    entry_days: daily              # live 11 Dec 2026 (asked): a flat metal enters after any day's close
+                                   # once the signal is beyond ±0.2 (was: Fridays only). After a stop-out
+                                   # it can re-enter the next session if the signal is still on.
     long_enabled: true
     short_enabled: true
     warmup_bars: 150

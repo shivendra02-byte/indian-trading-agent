@@ -125,7 +125,7 @@ class NotifyTests(IsolatedStateTestCase):
         while date.fromisoformat(bars[-1]["ts"][:10]).weekday() != 4:
             bars.pop()
         friday = bars[-1]["ts"][:10]
-        p = _p(instruments=["GOLDM"])
+        p = _p(instruments=["GOLDM"], entry_days="weekly")
         out = decisions(p, lambda s: bars, {})
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["want"], "long")
@@ -139,6 +139,19 @@ class NotifyTests(IsolatedStateTestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertIn("next session's open", self.sent[0])
         self.assertIn(friday, self.sent[0])
+
+    def test_daily_entries_any_day_flips_weekly(self):
+        from backend.research.alerts import decisions
+        self.assertEqual(rcfg.strategy("tsmom_metals").get("entry_days"), "daily")
+        closes = [100 * math.exp(0.003 * i) for i in range(400)]
+        bars = bars_from(closes, start=date(2025, 6, 2))
+        while date.fromisoformat(bars[-1]["ts"][:10]).weekday() != 2:      # end on a Wednesday
+            bars.pop()
+        p = _p(instruments=["GOLDM"])
+        out = decisions(p, lambda s: bars, {})
+        self.assertEqual([d["want"] for d in out], ["long"])                # flat → entry on a Wednesday
+        self.assertEqual(decisions(p, lambda s: bars, {"GOLDM": "long"}), [])
+        self.assertEqual(decisions(p, lambda s: bars, {"GOLDM": "short"}), [])   # flips wait for the weekly day
 
     def test_live_run_sends_and_never_fails_on_alert_error(self):
         from unittest import mock

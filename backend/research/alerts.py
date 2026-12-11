@@ -7,7 +7,8 @@ sent (table ``research_alerts``) and sends, at most once each:
 
 * ``decision`` — on a rebalance day's completed daily bar (Friday, or the last session of the week),
   when the signal wants a different position than the one held: enter long/short, flip, or exit at
-  the next session's open. Estimated stop (``stop_atr`` × ATR from the close), target and the rupee
+  the next session's open. With ``entry_days: daily`` an entry for a flat instrument is also sent on
+  any other day's completed bar (flips and exits stay weekly). Estimated stop (``stop_atr`` × ATR from the close), target and the rupee
   risk of one lot are given; the real levels follow from the next open.
 * ``entry`` — the trade was filled at the open (entry, stop, target, lots / risk of one lot).
 * ``open`` — a trade already open when alerts start (``alerts.from``), sent once so it can be followed.
@@ -122,7 +123,9 @@ def decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
         if len(bars) < int(p.get("warmup_bars", 150)) + 5:
             continue
         dates = [b["ts"][:10] for b in bars]
-        if not is_rebalance(dates, len(bars) - 1, int(p.get("rebalance_weekday", 4))):
+        rebalance = is_rebalance(dates, len(bars) - 1, int(p.get("rebalance_weekday", 4)))
+        daily_entries = str(p.get("entry_days", "weekly")) == "daily"
+        if not rebalance and not (daily_entries and held.get(symbol, "flat") == "flat"):
             continue
         sig = signal_series([b["close"] for b in bars], p)
         a = wilder_atr(bars, int(p["atr_period"]))[-1]
@@ -133,7 +136,7 @@ def decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
         if want == "long" and not p.get("long_enabled", True) or want == "short" and not shorts_on:
             want = "flat"
         have = held.get(symbol, "flat")
-        if want == have:
+        if want == have or (not rebalance and want == "flat"):
             continue
         close = bars[-1]["close"]
         sign = 1 if want == "long" else -1
