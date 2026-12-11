@@ -6,7 +6,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase, fresh_test_client, login
+from tests._support import AlertsOn, IsolatedStateTestCase, fresh_test_client, login
 
 
 def bars_from(closes, start=date(2025, 1, 1)):
@@ -80,7 +80,7 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(outcome(short, d, 20)["status"], "open")
 
 
-class ScanTests(IsolatedStateTestCase, unittest.TestCase):
+class ScanTests(AlertsOn, IsolatedStateTestCase, unittest.TestCase):
     def _patches(self, bars, instruments):
         return (mock.patch("backend.signals.divergence.instruments", return_value=instruments),
                 mock.patch("backend.marketdata.candles.get_candles", return_value=bars))
@@ -150,7 +150,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class ExitWarningAndUptrendTests(IsolatedStateTestCase, unittest.TestCase):
+class ExitWarningAndUptrendTests(AlertsOn, IsolatedStateTestCase, unittest.TestCase):
     def _bearish_bars(self):
         closes = [200 - c for c in bullish_closes(tail=2, tail_step=0.4)]
         return bars_from(closes, start=date(2026, 11, 22) - timedelta(days=len(closes) - 1))

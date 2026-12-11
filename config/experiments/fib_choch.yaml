@@ -102,8 +102,9 @@ global:
     notify_telegram: true          # Telegram alert for every approved trade
     notify_unreviewed: true        # ...and for shortlisted trades past the daily AI limit (marked "rules only")
     timeout_seconds: 90
+  ideas: {enabled: false}         # ideas tracker retired 11 Dec 2026 (records and page kept)
   divergence:                      # RSI divergence alerts on daily bars, information only (asked 22 Nov 2026)
-    enabled: true
+    enabled: false                 # retired 11 Dec 2026 with the alerts section
     rsi_period: 14
     swing_bars: 2                  # 5-bar fractal swings
     min_bars_apart: 5              # the two swing points are 5-60 daily bars apart
@@ -126,7 +127,7 @@ global:
     notify_telegram: true
     max_alerts_per_message: 25
   chart_patterns:                  # trendline / channel / triangle alerts on daily bars, information only (asked 22 Nov 2026)
-    enabled: true
+    enabled: false                 # retired 11 Dec 2026 with the alerts section (alerts and pattern trades)
     patterns: [trendline_bounce, trendline_break, triangle_breakout]
     swing_bars: 2
     max_swings: 6                  # the last 6 confirmed swings are tried as line anchors

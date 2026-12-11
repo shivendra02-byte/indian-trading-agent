@@ -382,10 +382,10 @@ class HourlyScanReversalTests(unittest.TestCase):
             case.tearDown()
 
 
-from tests._support import IsolatedStateTestCase  # noqa: E402
+from tests._support import AlertsOn, IsolatedStateTestCase  # noqa: E402
 
 
-class CashScanTests(IsolatedStateTestCase, unittest.TestCase):
+class CashScanTests(AlertsOn, IsolatedStateTestCase, unittest.TestCase):
     """The daily VCP scan through the shared cash scan: journaled, shadow (never sent to the AI).
     VCP and cash reversal are retired live (4 Dec 2026); the scans are tested switched on."""
 

@@ -404,7 +404,7 @@ class MarketDataScheduler:
                                                  ("scan:lowvol_mom", "backend.signals.lowvol_mom", "run_scan", "settings"),
                                                  # 9 Dec 2026: sector leaders (shadow, daily)
                                                  ("scan:sector_leaders", "backend.signals.sector_leaders", "run_scan", "settings"),
-                                                 ("exit_warnings", "backend.signals.exit_warnings", "run", None)):
+                                                 ("exit_warnings", "backend.signals.exit_warnings", "run", "settings")):
                         try:
                             import importlib
                             mod = importlib.import_module(module)
@@ -482,14 +482,19 @@ class MarketDataScheduler:
     def _divergence(self, group: str, now: datetime) -> None:
         """Information-only daily alerts on the day's completed bars: RSI divergence and
         chart patterns; after the NSE close also the ideas tracker."""
+        from backend.decision.config import get_config
         from backend.signals.chart_patterns import run_scan as run_patterns
         from backend.signals.divergence import run_scan as run_divergence
-        jobs_ = [(f"divergence:{group}", lambda: run_divergence(group, now=now)),
-                 (f"patterns:{group}", lambda: run_patterns(group, now=now))]
+        g = get_config().global_
+        jobs_ = [(f"divergence:{group}", g.divergence.enabled, lambda: run_divergence(group, now=now)),
+                 (f"patterns:{group}", g.chart_patterns.enabled, lambda: run_patterns(group, now=now))]
         if group == "nse":
             from backend.ideas import refresh_ideas
-            jobs_.append(("ideas:refresh", refresh_ideas))
-        for name, job in jobs_:
+            jobs_.append(("ideas:refresh", g.ideas.enabled, refresh_ideas))
+        for name, on, job in jobs_:
+            if not on:   # retired 11 Dec 2026 (alerts section): not run and not logged
+                self.last_results.pop(name, None)
+                continue
             try:
                 result = job()
             except Exception as exc:  # never let it stop the scheduler

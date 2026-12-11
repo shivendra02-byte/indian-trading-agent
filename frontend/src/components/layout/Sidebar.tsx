@@ -20,11 +20,7 @@ import {
   LogOut,
   ClipboardCheck,
   Layers,
-  GitCompareArrows,
-  Spline,
-  Lightbulb,
   Crosshair,
-  Waves,
   Rocket,
   Scale,
   type LucideIcon,
@@ -56,12 +52,12 @@ type NavGroup = {
   items: NavItem[];
 };
 
-// Frontend tidy-up (11 Dec 2026): grouped by the day — the live books first, then alerts, review and
-// research; shadow, retired and rarely used pages sit under "More" (closed unless you are on one of them).
+// Frontend tidy-up (11 Dec 2026): grouped by the day — the live books first, then review and
+// research (the alerts group was retired 11 Dec 2026); shadow, retired and rarely used pages sit under "More" (closed unless you are on one of them).
 // Pages off the sidebar still open by URL: the old upstream tools (Top Picks, Market Scan, Strategies,
 // News, Deep Analysis, Performance, Top Picks Tracker, Learning Insights, Signal Performance, Confidence
-// Calibration, Shadow Trades, Memory Admin, AI Backtest, My Trades), Reversals, VCP, NR7, 52-Week High
-// and Pairs (retired).
+// Calibration, Shadow Trades, Memory Admin, AI Backtest, My Trades), Reversals, VCP, NR7, 52-Week High,
+// Pairs, RSI Divergence, Chart Patterns, Exit Warnings and Ideas (retired).
 type Status = "live" | "shadow" | "retired" | "rules only";
 
 const navGroups: NavGroup[] = [
@@ -80,15 +76,6 @@ const navGroups: NavGroup[] = [
       { href: "/lowvol-momentum", label: "Low-Vol Momentum", icon: TrendingUp, hint: "Monthly cash portfolio", status: "rules only" },
       { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks, half risk" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
-    ],
-  },
-  {
-    title: "ALERTS",
-    items: [
-      { href: "/divergence", label: "RSI Divergence", icon: GitCompareArrows, hint: "Daily reversal warnings" },
-      { href: "/chart-patterns", label: "Chart Patterns", icon: Spline, hint: "Trendlines, channels, triangles" },
-      { href: "/exit-warnings", label: "Exit Warnings", icon: Waves, hint: "Top signals on longs you hold" },
-      { href: "/ideas", label: "Ideas", icon: Lightbulb, hint: "Ideas from X / chats, by source" },
     ],
   },
   {

@@ -5,8 +5,8 @@ the research books are skipped entirely, and the journal tracker kept re-simulat
 retired scans. Here, every run:
 
 * trade journal — a pending or open record of a retired book (an instrument block with
-  ``enabled: false``, or a setup switched off inside a live block, e.g. ``nr7_enabled: false``) is
-  closed: open → ``closed`` at the tracker's last close (``exit_reason: retired``, R and ₹ at that
+  ``enabled: false``, a setup switched off inside a live block, e.g. ``nr7_enabled: false``, or a
+  chart-pattern trade in any segment once chart patterns are switched off) is closed: open → ``closed`` at the tracker's last close (``exit_reason: retired``, R and ₹ at that
   price); still waiting for its entry → ``no_fill`` ("book retired").
 * research journal — an open trade of a research strategy with ``enabled: false`` is closed at its
   last marked close (``exit_reason: retired``).
@@ -40,8 +40,18 @@ def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
     return segments, setups
 
 
-def _is_retired(rec: dict, segments: set[str], setups: set[tuple[str, str]]) -> bool:
-    return rec["segment"] in segments or (rec["segment"], rec.get("setup")) in setups
+def retired_any_segment_setups() -> set[str]:
+    """Setups retired in every segment: the chart-pattern trades (cash, stock futures, MCX) once
+    chart patterns or their trades are switched off (alerts section retired 11 Dec 2026)."""
+    from backend.decision.config import get_config
+    cp = get_config().global_.chart_patterns
+    return set(cp.patterns) if not (cp.enabled and cp.trades.enabled) else set()
+
+
+def _is_retired(rec: dict, segments: set[str], setups: set[tuple[str, str]],
+                any_setups: frozenset | set = frozenset()) -> bool:
+    return (rec["segment"] in segments or (rec["segment"], rec.get("setup")) in setups
+            or rec.get("setup") in any_setups)
 
 
 def close_retired_journal(now: datetime | None = None) -> dict:
@@ -50,11 +60,12 @@ def close_retired_journal(now: datetime | None = None) -> dict:
     from backend.pnl_today import _journal_open_pnl
     now = now or datetime.now()
     segments, setups = retired_books()
+    any_setups = retired_any_segment_setups()
     counts = {"closed": 0, "cancelled": 0}
-    if not segments and not setups:
+    if not segments and not setups and not any_setups:
         return counts
     for rec in list_records("track_status IN ('pending', 'open')", limit=5000):
-        if not _is_retired(rec, segments, setups):
+        if not _is_retired(rec, segments, setups, any_setups):
             continue
         if rec["track_status"] == "pending":
             update_record(rec["id"], {"track_status": "no_fill", "no_fill_reason": "book retired"})

@@ -123,7 +123,7 @@ export default function DivergencePage() {
     <div className="space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-2xl font-semibold">RSI Divergence</h1>
+          <h1 className="text-2xl font-semibold">RSI Divergence — retired 11 Dec 2026</h1>
           <p className="text-sm text-muted-foreground">
             Daily reversal warnings on F&amp;O stocks, NIFTY/BANKNIFTY and MCX minis, sent to Telegram after the close
             whether or not anything is shortlisted. Information only: no AI review, no paper trade. Every alert is

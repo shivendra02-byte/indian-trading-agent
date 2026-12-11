@@ -6,7 +6,7 @@ from datetime import date
 from unittest import mock
 
 from backend.signals import pattern_trades as pt
-from tests._support import IsolatedStateTestCase
+from tests._support import AlertsOn, IsolatedStateTestCase
 
 SIG = {"pattern": "trendline_bounce", "direction": "long", "signal_date": "2026-12-04", "close": 100.0,
        "stop": 96.0, "risk": 4.0, "atr": 3.0, "target_r": 2.0, "detail": {"touches": 3, "near_sma": False},
@@ -78,7 +78,7 @@ class RecordTests(unittest.TestCase):
             self.assertIsNone(pt.mcx_record(sig, sig, self.cfg, TODAY, None))
 
 
-class JournalTests(IsolatedStateTestCase, unittest.TestCase):
+class JournalTests(AlertsOn, IsolatedStateTestCase, unittest.TestCase):
     def test_signals_become_shadow_records_once_per_symbol_and_book(self):
         from backend.decision.config import get_config
         from backend.journal.store import list_records

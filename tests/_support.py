@@ -135,3 +135,22 @@ class BeforeDec8:
         cm = use_config(available_rule_sets()["before_dec8"])
         cm.__enter__()
         self.addCleanup(cm.__exit__, None, None, None)
+
+
+class AlertsOn:
+    """11 Dec 2026: the alerts section (RSI divergence, chart patterns + their trades, exit warnings)
+    was retired in the live YAML. Tests of those features switch them back on."""
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from backend.signals import chart_patterns, divergence, exit_warnings
+        div, cp, tw = divergence.settings(), chart_patterns.settings(), exit_warnings._cfg()
+        patches = [
+            mock.patch.object(divergence, "settings", lambda: div.model_copy(update={"enabled": True})),
+            mock.patch.object(chart_patterns, "settings", lambda: cp.model_copy(update={
+                "enabled": True, "trades": cp.trades.model_copy(update={"enabled": True})})),
+            mock.patch.object(exit_warnings, "_cfg", lambda: tw.model_copy(update={"enabled": True})),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)

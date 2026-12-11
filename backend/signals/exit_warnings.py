@@ -49,6 +49,14 @@ def build_alert(new: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _cfg():
+    return get_config().global_.stage_analysis.top_warnings
+
+
+def settings() -> dict:
+    return {"enabled": bool(_cfg().enabled)}
+
+
 def run(now: datetime | None = None, notify=None) -> dict:
     """Check every held long; store new warnings and alert them if configured."""
     from backend.marketdata.candles import get_candles
@@ -56,7 +64,7 @@ def run(now: datetime | None = None, notify=None) -> dict:
     from backend.system_state import is_paused
     from tradingagents.utils.market_calendar import IST
 
-    cfg = get_config().global_.stage_analysis.top_warnings
+    cfg = _cfg()
     if not cfg.enabled:
         return {"status": "skipped", "reason": "top warnings disabled in config"}
     if is_paused():

@@ -138,7 +138,7 @@ export default function IdeasPage() {
     <div className="space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-2xl font-semibold">Ideas</h1>
+          <h1 className="text-2xl font-semibold">Ideas — retired 11 Dec 2026</h1>
           <p className="text-sm text-muted-foreground">
             Log trade ideas you see on X, in chats or on your own charts. Each is followed on daily prices like a shadow
             trade, so after 30–50 ideas you can see which sources and patterns actually work. Ideas are also summarised in

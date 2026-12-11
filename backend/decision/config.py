@@ -247,6 +247,12 @@ SHADOW_NAMES = ("cup_handle", "wolfe", "orb", "momentum", "cash_swing", "stock_f
                 "sector_leaders")
 
 
+class IdeasCfg(_Strict):
+    """Ideas tracker (22 Nov 2026; retired 11 Dec 2026 with the alerts section): when off, the
+    scheduler no longer re-evaluates logged ideas. The records and the page stay."""
+    enabled: bool = True
+
+
 class StopAlertsCfg(_Strict):
     """Telegram "move your stop" messages for trades you were alerted on (asked 23 Nov 2026):
     once when the managed stop leaves the initial stop (breakeven / trailing), then each time it
@@ -484,6 +490,7 @@ class GlobalCfg(_Strict):
     divergence: DivergenceCfg = DivergenceCfg()
     chart_patterns: ChartPatternsCfg = ChartPatternsCfg()
     stage_analysis: StageCfg = StageCfg()
+    ideas: IdeasCfg = IdeasCfg()
     volatility: VolatilityCfg = VolatilityCfg()
     # Strategies still scanned and journal-tracked but never sent to the AI and never alerted
     # (agreed 23 Nov 2026). Names: a journal segment, "orb" (setup), "momentum" or "option_spreads".
