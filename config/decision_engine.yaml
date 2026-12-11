@@ -161,8 +161,9 @@ global:
     trail_start_r: 1.0             # then trail 2 ATR behind the best close
     trail_atr: 2.0
     notify_telegram: true          # Telegram when the stop moves or is hit
+  ideas: {enabled: false}         # ideas tracker retired 11 Dec 2026 (records and page kept)
   divergence:                      # RSI divergence alerts on daily bars, information only (asked 22 Nov 2026)
-    enabled: true
+    enabled: false                 # retired 11 Dec 2026 with the alerts section
     rsi_period: 14
     swing_bars: 2                  # 5-bar fractal swings
     min_bars_apart: 5              # the two swing points are 5-60 daily bars apart
@@ -185,7 +186,7 @@ global:
     notify_telegram: true
     max_alerts_per_message: 25
   chart_patterns:                  # trendline / channel / triangle alerts on daily bars, information only (asked 22 Nov 2026)
-    enabled: true
+    enabled: false                 # retired 11 Dec 2026 with the alerts section (alerts and pattern trades)
     patterns: [trendline_bounce, trendline_break, triangle_breakout]
     swing_bars: 2
     max_swings: 6                  # the last 6 confirmed swings are tried as line anchors
@@ -213,7 +214,7 @@ global:
     notify_telegram: true
     max_alerts_per_message: 25
     trades:                        # asked 7 Dec 2026: every new pattern is also a journal trade (shadow, see shadow_strategies)
-      enabled: true
+      enabled: false               # retired 11 Dec 2026
       books: [cash, stock_futures, mcx]   # cash = delivery (segment cash_swing), stock futures, MCX minis
       cash_directions: [long]
       entry_sessions: 1            # limit at the signal close, valid for the next session
@@ -252,7 +253,7 @@ global:
     template_above_low_pct: 25     # ... at least 25% above the 52-week low (Minervini 25–30%; not yet tuned for Indian large caps)
     template_below_high_pct: 25    # ... within 25% of the 52-week high
     top_warnings:                  # Minervini top signals for longs you hold: stored daily, information only
-      enabled: true
+      enabled: false               # retired 11 Dec 2026 with the alerts section
       alert: false                 # Telegram off until the warnings are studied (shadow)
       climax_window: 5             # largest 1-day gain of the last 120 days within the last 5 days ...
       climax_lookback: 120

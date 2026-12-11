@@ -6,7 +6,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase, csrf_headers, fresh_test_client, login
+from tests._support import AlertsOn, IsolatedStateTestCase, csrf_headers, fresh_test_client, login
 
 
 def bars_from(closes, vols=None, start=date(2025, 1, 1)):
@@ -99,7 +99,7 @@ class PatternTests(unittest.TestCase):
         self.assertFalse([s for s in sigs if s["pattern"] == "triangle_breakout"])
 
 
-class PatternScanTests(IsolatedStateTestCase, unittest.TestCase):
+class PatternScanTests(AlertsOn, IsolatedStateTestCase, unittest.TestCase):
     def test_scan_alerts_new_once_and_study(self):
         from backend.signals import chart_patterns
         closes = zigzag(90)

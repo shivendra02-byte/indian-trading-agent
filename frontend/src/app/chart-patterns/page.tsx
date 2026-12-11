@@ -139,7 +139,7 @@ export default function ChartPatternsPage() {
     <div className="space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-2xl font-semibold">Chart Patterns</h1>
+          <h1 className="text-2xl font-semibold">Chart Patterns — retired 11 Dec 2026</h1>
           <p className="text-sm text-muted-foreground">
             Trendline bounces (with channels), trendline breaks and triangle breakouts on daily bars: the patterns from
             the chart ideas you shared. Sent to Telegram after the close as information only, tracked, and tested on
