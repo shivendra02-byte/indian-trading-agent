@@ -576,6 +576,11 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                        if near_rows else {"sent": []})
     except Exception as exc:
         near_alerts = {"sent": [], "error": f"{type(exc).__name__}: {exc}"[:200]}
+    try:   # 11 Dec 2026: the best strong setup held back only by a soft check (rules only)
+        soft_alerts = near_miss.soft_alerts(SEGMENTS[group], bar_start.isoformat(timespec="seconds"), now.date(),
+                                            busy=busy | {(r["segment"], r["symbol"]) for r in shortlist})
+    except Exception as exc:
+        soft_alerts = {"sent": [], "error": f"{type(exc).__name__}: {exc}"[:200]}
     return _finish_run(run_id, "ok", {
         "ai_panel": panel, "daily_repair": repaired,
         "signal_bar": bar_start.isoformat(timespec="minutes"), "regime": regime_nse,
@@ -584,7 +589,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         "skipped_open_trade": [r["symbol"] for r in ranked if r.get("selection_skip")],
         "near_misses": len(near_rows), "near_miss_reasons": near_miss.summary_of(near_rows),
         "funnel": scan_funnel.count(levels),
-        "near_miss_alerts": near_alerts,
+        "near_miss_alerts": near_alerts, "held_back_alerts": soft_alerts,
         "journal_records": len(journal_rows), "tracking": tracked, "rule_version": get_config().rule_version,
     })
 
