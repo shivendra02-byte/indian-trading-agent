@@ -12,6 +12,21 @@ import { errorMessage } from "@/lib/utils";
 import { BearLine, StatsTable, num, tone, type RStats, type ResearchSummary } from "@/components/research/shared";
 
 type GridRow = RStats & { params: Record<string, number | string> };
+type ImprovementRow = {
+  name: string;
+  all: RStats;
+  train?: RStats;
+  test?: RStats;
+  by_symbol: Record<string, { all: RStats; train?: RStats; test?: RStats }>;
+};
+type SizingRow = {
+  trades: number;
+  median_lot_risk: number;
+  max_lot_risk: number;
+  median_risk_pct_of_capital: number;
+  capital_for_1_lot: number;
+};
+const rupees = (x: number) => `₹${Math.round(x).toLocaleString("en-IN")}`;
 type Run = {
   id: number;
   strategy: string;
@@ -28,15 +43,18 @@ export function BacktestCard({
   strategy,
   gridKeys = [],
   defaultStart = "2018-01-01",
+  improvementTests = false,
 }: {
   strategy: string;
   gridKeys?: string[];
   defaultStart?: string;
+  improvementTests?: boolean;
 }) {
   const [start, setStart] = useState(defaultStart);
   const [end, setEnd] = useState(() => new Date().toISOString().slice(0, 10));
   const [split, setSplit] = useState("2024-01-01");
   const [grid, setGrid] = useState<Record<string, string>>({});
+  const [improve, setImprove] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,7 +85,12 @@ export function BacktestCard({
   const run = async () => {
     const parsed: Record<string, number[]> = {};
     for (const [k, v] of Object.entries(grid)) {
-      const vals = v.split(",").map((x) => Number(x.trim())).filter((x) => !Number.isNaN(x) && x !== 0);
+      const vals = v
+        .split(",")
+        .map((x) => x.trim())
+        .filter((x) => x !== "")
+        .map(Number)
+        .filter((x) => !Number.isNaN(x));
       if (vals.length) parsed[k] = vals;
     }
     setBusy(true);
@@ -78,6 +101,7 @@ export function BacktestCard({
         end_date: end,
         split_date: split || null,
         grid: parsed,
+        preset: improvementTests && improve ? "improvements" : null,
       })) as { status: string; id?: number };
       if (res.status === "busy") toast.message("Another research backtest is running — try again when it finishes.");
       else {
@@ -104,6 +128,8 @@ export function BacktestCard({
 
   const current = runs.find((r) => r.id === selected);
   const s = current?.summary;
+  const sizing = s?.extra?.sizing as Record<string, SizingRow> | undefined;
+  const improvements = s?.extra?.improvements as ImprovementRow[] | undefined;
 
   return (
     <Card>
@@ -141,6 +167,12 @@ export function BacktestCard({
               />
             </label>
           ))}
+          {improvementTests && (
+            <label className="flex h-8 items-center gap-1">
+              <input type="checkbox" checked={improve} onChange={(e) => setImprove(e.target.checked)} />
+              <span>Improvement tests</span>
+            </label>
+          )}
           <Button size="sm" onClick={run} disabled={busy || running}>
             {busy || running ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Play className="mr-1 h-4 w-4" />}
             Run
@@ -191,6 +223,69 @@ export function BacktestCard({
                 {s.open} trade(s) still open at the end, marked at the last close:{" "}
                 <span className={tone(s.open_r)}>{num(s.open_r)}R</span> (not in the table).
               </p>
+            )}
+            {s.by_symbol_period && (
+              <details open>
+                <summary className="cursor-pointer text-xs text-muted-foreground">By instrument, train vs test</summary>
+                <StatsTable
+                  rows={Object.entries(s.by_symbol_period).flatMap(([sym, p]) => [
+                    [`${sym} · train`, p.train] as [string, RStats],
+                    [`${sym} · test`, p.test] as [string, RStats],
+                  ])}
+                />
+              </details>
+            )}
+            {sizing && Object.keys(sizing).length > 0 && (
+              <details>
+                <summary className="cursor-pointer text-xs text-muted-foreground">Can it be traded at 1% risk? (one lot)</summary>
+                <table className="mt-1 w-full text-xs">
+                  <thead className="text-muted-foreground">
+                    <tr>
+                      <th className="py-1 pr-3 text-left font-normal">Instrument</th>
+                      <th className="py-1 pr-3 text-right font-normal">1 lot risks (median)</th>
+                      <th className="py-1 pr-3 text-right font-normal">Largest</th>
+                      <th className="py-1 pr-3 text-right font-normal">% of capital</th>
+                      <th className="py-1 text-right font-normal">Capital for 1 lot at 1%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(sizing).map(([sym, z]) => (
+                      <tr key={sym} className="border-t">
+                        <td className="py-1 pr-3">{sym}</td>
+                        <td className="py-1 pr-3 text-right">{rupees(z.median_lot_risk)}</td>
+                        <td className="py-1 pr-3 text-right">{rupees(z.max_lot_risk)}</td>
+                        <td className="py-1 pr-3 text-right">{z.median_risk_pct_of_capital}%</td>
+                        <td className="py-1 text-right">{rupees(z.capital_for_1_lot)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </details>
+            )}
+            {improvements && improvements.length > 0 && (
+              <details open>
+                <summary className="cursor-pointer text-xs text-muted-foreground">
+                  Improvement tests — one change at a time; judge on the test (unseen) rows
+                </summary>
+                <div className="mt-2 space-y-3">
+                  <StatsTable
+                    rows={improvements.flatMap((r) =>
+                      r.test ? ([[`${r.name} · test`, r.test]] as [string, RStats][]) : ([[r.name, r.all]] as [string, RStats][]),
+                    )}
+                  />
+                  <details>
+                    <summary className="cursor-pointer text-xs text-muted-foreground">All years, and per instrument</summary>
+                    <StatsTable
+                      rows={improvements.flatMap((r) => [
+                        [`${r.name} · all`, r.all] as [string, RStats],
+                        ...Object.entries(r.by_symbol).map(
+                          ([sym, b]) => [`${r.name} · ${sym}${b.test ? " · test" : ""}`, b.test ?? b.all] as [string, RStats],
+                        ),
+                      ])}
+                    />
+                  </details>
+                </div>
+              </details>
             )}
             <details>
               <summary className="cursor-pointer text-xs text-muted-foreground">By instrument, side, exit and year</summary>

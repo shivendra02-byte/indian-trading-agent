@@ -48,12 +48,14 @@ export default function ResearchTrendPage() {
       />
       <StrategyPanel
         strategy="tsmom_metals"
-        description="The same 10×10 time-series momentum rules on GOLDM and SILVERM only, with Telegram alerts: the weekly decision (enter, flip or exit at the next open), each fill, each stop move and each exit. One lot of either risks far more than 1% of capital at the 5 ATR stop; every alert gives the rupee risk of one lot so you can decide the size."
-        gridKeys={["blocks", "block_days", "entry_threshold"]}
+        description="The same 10×10 time-series momentum rules on GOLDM and SILVERM only, with Telegram alerts: the weekly decision (enter, flip or exit at the next open), each fill, each stop move and each exit. One lot of either risks far more than 1% of capital at the 5 ATR stop; every alert gives the rupee risk of one lot so you can decide the size. Backtest: tick Improvement tests to compare target 2R / 4R / none, breakeven at 1R, long only, half-size shorts, blended 5/10/20 lookbacks, size by signal strength and 3 / 2.5 ATR stops; in the grid, target_r 0 = no target and short_size_mult 0 = long only."
+        gridKeys={["target_r", "stop_atr", "breakeven_at_r", "short_size_mult"]}
+        improvementTests
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
         strategy="tsmom"
+        improvementTests
         description="Time-series momentum: the average sign of the last 10 blocks of 10 days of volatility-scaled returns (-1 … +1). Long at +0.2 or more, short at -0.2 or less, decided once a week; a 5 ATR trailing stop (1R) and a 3R target, checked on every hourly bar during the session."
         gridKeys={["blocks", "block_days", "entry_threshold"]}
       />

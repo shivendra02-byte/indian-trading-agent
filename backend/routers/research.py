@@ -91,6 +91,7 @@ class BacktestRequest(BaseModel):
     split_date: date | None = None
     overrides: dict[str, Any] = Field(default_factory=dict)
     grid: dict[str, list[Any]] = Field(default_factory=dict)
+    preset: Literal["improvements"] | None = None     # 11 Dec 2026: tsmom improvement tests
 
 
 @router.post("/backtests")

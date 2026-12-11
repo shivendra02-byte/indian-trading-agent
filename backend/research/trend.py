@@ -113,6 +113,7 @@ def _open_trade(symbol: str, direction: str, entry_date: str, entry: float, risk
                 ctx: dict, extra: dict) -> dict:
     lots = None
     if ctx["pv"]:
+        extra["lot_risk_rupees"] = round(risk_pts * ctx["pv"], 0)
         lots = int(ctx["one_r"] // (risk_pts * ctx["pv"])) if risk_pts > 0 else 0
         if lots == 0:
             extra["size_note"] = f"1 lot risks ₹{risk_pts * ctx['pv']:,.0f} > 1R ₹{ctx['one_r']:,.0f} (₹ shown for 1 lot)"
@@ -269,14 +270,52 @@ def tsmom_signals(closes: list[float], blocks: int, block_days: int, vol_span: i
     return out
 
 
+def signal_series(closes: list[float], p: dict) -> list[float | None]:
+    """The tsmom signal for settings ``p``: one M × L lookback, or with ``lookback_blend`` (a list of
+    block lengths, e.g. [5, 10, 20]) the average of the M × L signals for each L (11 Dec 2026)."""
+    blend = p.get("lookback_blend")
+    lengths = [int(x) for x in blend] if blend else [int(p["block_days"])]
+    series = [tsmom_signals(closes, int(p["blocks"]), n, int(p["vol_span"])) for n in lengths]
+    if len(series) == 1:
+        return series[0]
+    return [None if any(s[i] is None for s in series) else sum(s[i] for s in series) / len(series)
+            for i in range(len(closes))]
+
+
+def size_mult(signal: float, direction: str, p: dict) -> float:
+    """Position size as a share of the normal 1R (11 Dec 2026 tests; all off by default = 1.0):
+    ``short_size_mult`` for shorts (0 = long only) and ``strength_sizing`` {full_at, partial_mult}:
+    full size at |signal| ≥ full_at, ``partial_mult`` below it."""
+    m = 1.0
+    if direction == "short":
+        m *= float(p.get("short_size_mult", 1.0))
+    ss = p.get("strength_sizing") or {}
+    if ss and abs(signal) < float(ss.get("full_at", 0.4)):
+        m *= float(ss.get("partial_mult", 0.5))
+    return m
+
+
+def _scaled(t: dict) -> dict:
+    m = float((t.get("extra") or {}).get("size_mult", 1.0))
+    if m != 1.0:
+        if t.get("pnl_r") is not None:
+            t["pnl_r"] = round(t["pnl_r"] * m, 3)
+        if t.get("pnl_rupees") is not None:
+            t["pnl_rupees"] = round(t["pnl_rupees"] * m, 0)
+    return t
+
+
 def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
                    start: str | None = None, end: str | None = None) -> list[dict]:
     closes = [b["close"] for b in bars]
     dates = [b["ts"][:10] for b in bars]
-    sig = tsmom_signals(closes, int(p["blocks"]), int(p["block_days"]), int(p["vol_span"]))
+    sig = signal_series(closes, p)
+    be_at = p.get("breakeven_at_r")
+    shorts_on = p.get("short_enabled", True) and float(p.get("short_size_mult", 1.0)) > 0
     atrs = wilder_atr(bars, int(p["atr_period"]))
     thr, k, wd = float(p["entry_threshold"]), float(p["stop_atr"]), int(p.get("rebalance_weekday", 4))
-    warm = max(int(p.get("warmup_bars", 150)), int(p["blocks"]) * int(p["block_days"]) + 2)
+    longest = max([int(x) for x in (p.get("lookback_blend") or [])] + [int(p["block_days"])])
+    warm = max(int(p.get("warmup_bars", 150)), int(p["blocks"]) * longest + 2)
     trades: list[dict] = []
     pos: dict | None = None
     stop = 0.0
@@ -289,7 +328,7 @@ def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
             if intrabar and dates[i] >= pos["entry_date"]:
                 hit = intrabar_exit(pos, bars[i], stop)
                 if hit:
-                    trades.append(_close_trade(pos, hit[0], dates[i], hit[1], ctx))
+                    trades.append(_scaled(_close_trade(pos, hit[0], dates[i], hit[1], ctx)))
                     pos = None
                     continue
             _excursion(pos, closes[i])
@@ -299,13 +338,15 @@ def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
                 want = 1 if sig[i] >= thr else -1 if sig[i] <= -thr else 0
                 flip = want != sign
             if (breach or flip) and i + 1 < len(bars) and not bars[i + 1].get("partial"):
-                trades.append(_close_trade(pos, bars[i + 1]["open"], dates[i + 1],
-                                           "trailing_stop" if breach else "signal_change", ctx))
+                trades.append(_scaled(_close_trade(pos, bars[i + 1]["open"], dates[i + 1],
+                                                   "trailing_stop" if breach else "signal_change", ctx)))
                 pos = None
                 if breach:
                     continue
             else:
                 new_stop = closes[i] - sign * k * atrs[i]
+                if be_at is not None and pos["mfe_r"] >= float(be_at):
+                    new_stop = max(new_stop, pos["entry_price"]) if sign > 0 else min(new_stop, pos["entry_price"])
                 stop = max(stop, new_stop) if sign > 0 else min(stop, new_stop)
                 continue
         if end and dates[i] > end:
@@ -313,24 +354,25 @@ def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
         if i + 1 >= len(bars) or sig[i] is None or bars[i].get("partial") or not is_rebalance(dates, i, wd):
             continue
         want = 1 if sig[i] >= thr else -1 if sig[i] <= -thr else 0
-        if want == 0 or (want > 0 and not p.get("long_enabled", True)) or (want < 0 and not p.get("short_enabled", True)):
+        if want == 0 or (want > 0 and not p.get("long_enabled", True)) or (want < 0 and not shorts_on):
             continue
         entry_date = dates[i + 1]
         if (start and entry_date < start) or (end and entry_date > end):
             continue
-        pos = _open_trade(symbol, "long" if want > 0 else "short", entry_date, bars[i + 1]["open"], k * atrs[i], ctx,
+        direction = "long" if want > 0 else "short"
+        pos = _open_trade(symbol, direction, entry_date, bars[i + 1]["open"], k * atrs[i], ctx,
                           {"signal_date": dates[i], "signal": round(sig[i], 2), "atr": round(atrs[i], 2),
-                           "contract": ctx.get("contract")})
+                           "contract": ctx.get("contract"), "size_mult": size_mult(sig[i], direction, p)})
         _set_target(pos, p)
         stop = pos["stop"]
     if pos is not None:
-        trades.append(_mark_open(pos, closes[-1], dates[-1], stop, ctx))
+        trades.append(_scaled(_mark_open(pos, closes[-1], dates[-1], stop, ctx)))
     return trades
 
 
 def tsmom_state(bars: list[dict], p: dict) -> dict:
     closes = [b["close"] for b in bars]
-    sig = tsmom_signals(closes, int(p["blocks"]), int(p["block_days"]), int(p["vol_span"])) if closes else []
+    sig = signal_series(closes, p) if closes else []
     if not sig or sig[-1] is None:
         return {"signal": None, "reason": f"only {len(bars)} daily bars"}
     thr = float(p["entry_threshold"])
@@ -342,7 +384,24 @@ def tsmom_state(bars: list[dict], p: dict) -> dict:
 
 SIMULATORS = {"trend_ewma": (simulate_ewma, ewma_state), "tsmom": (simulate_tsmom, tsmom_state)}
 GRID_KEYS = {"trend_ewma": ("fast", "slow", "entry_buffer_atr", "stop_atr"),
-             "tsmom": ("blocks", "block_days", "entry_threshold", "stop_atr")}
+             "tsmom": ("blocks", "block_days", "entry_threshold", "stop_atr", "target_r", "breakeven_at_r",
+                       "short_size_mult")}
+
+# "Improvement tests" (asked 11 Dec 2026): each row = the strategy's own settings with one change,
+# run side by side; none of these changes the live book.
+IMPROVEMENT_TESTS: dict[str, dict] = {
+    "Live settings": {},
+    "Target 2R": {"target_r": 2.0},
+    "Target 4R": {"target_r": 4.0},
+    "No target (trail only)": {"target_r": None},
+    "Breakeven at 1R": {"breakeven_at_r": 1.0},
+    "Long only": {"short_size_mult": 0.0},
+    "Shorts at half size": {"short_size_mult": 0.5},
+    "Blended lookbacks 5/10/20": {"lookback_blend": [5, 10, 20]},
+    "Size by signal strength": {"strength_sizing": {"full_at": 0.4, "partial_mult": 0.5}},
+    "Stop 3 ATR": {"stop_atr": 3.0},
+    "Stop 2.5 ATR": {"stop_atr": 2.5},
+}
 
 
 def model_of(key: str, p: dict | None = None) -> str:
@@ -362,9 +421,10 @@ def bars_with_today(symbol: str) -> list[dict]:
 
 
 def run_trades(key: str, p: dict, start: str | None = None, end: str | None = None,
-               bars_for: Callable[[str], list[dict]] = daily_bars,
+               bars_for: Callable[[str], list[dict]] | None = None,
                symbols: list[str] | None = None) -> tuple[list[dict], dict]:
     sim, state_fn = SIMULATORS[model_of(key, p)]
+    bars_for = bars_for or daily_bars
     trades, states = [], {}
     for symbol in p["instruments"]:
         if symbols is not None and symbol not in symbols:
@@ -404,6 +464,9 @@ def backtest(key: str, params: dict, progress: Callable[[str], None] | None = No
     base = {**rcfg.strategy(key), **(params.get("overrides") or {})}
     start, end = params.get("start_date"), params.get("end_date")
     trades, _ = run_trades(key, base, start, end)
+    extra = {"sizing": sizing_table(trades)}
+    if params.get("preset") == "improvements" and model_of(key, base) == "tsmom":
+        extra["improvements"] = improvement_rows(key, base, start, end, params.get("split_date"), progress)
     grid_rows = []
     grid = {k: v for k, v in (params.get("grid") or {}).items() if k in GRID_KEYS[model_of(key, base)] and v}
     combos = list(product(*grid.values())) if grid else []
@@ -416,7 +479,50 @@ def backtest(key: str, params: dict, progress: Callable[[str], None] | None = No
         grid_rows.append({"params": dict(zip(grid.keys(), combo)), **stats(rows)})
         if progress:
             progress(f"grid {n}/{len(combos)}")
-    return {"trades": trades, "grid": grid_rows, "settings": base}
+    return {"trades": trades, "grid": grid_rows, "settings": base, "extra": extra}
+
+
+def improvement_rows(key: str, base: dict, start: str | None, end: str | None, split: str | None,
+                     progress: Callable[[str], None] | None = None) -> list[dict]:
+    """One row per ``IMPROVEMENT_TESTS`` entry: all trades, train / test and per instrument (train / test)."""
+    from backend.research.stats import stats
+    rows = []
+    for n, (name, change) in enumerate(IMPROVEMENT_TESTS.items(), 1):
+        rows_trades, _ = run_trades(key, {**base, **change}, start, end)
+        closed = [t for t in rows_trades if t.get("status") == "closed"]
+        row = {"name": name, "change": change, "all": stats(rows_trades), "by_symbol": {}}
+        if split:
+            row["train"] = stats(t for t in closed if str(t["entry_date"]) < split)
+            row["test"] = stats(t for t in closed if str(t["entry_date"]) >= split)
+        for sym in sorted({t["symbol"] for t in closed}):
+            mine = [t for t in closed if t["symbol"] == sym]
+            row["by_symbol"][sym] = {"all": stats(mine)}
+            if split:
+                row["by_symbol"][sym]["train"] = stats(t for t in mine if str(t["entry_date"]) < split)
+                row["by_symbol"][sym]["test"] = stats(t for t in mine if str(t["entry_date"]) >= split)
+        rows.append(row)
+        if progress:
+            progress(f"improvement tests {n}/{len(IMPROVEMENT_TESTS)}")
+    return rows
+
+
+def sizing_table(trades: list[dict]) -> dict:
+    """Per instrument: the median rupee risk of one lot at the stop and the capital at which that is
+    1% (the research book's risk per trade) — can the book be traded at its own size?"""
+    from statistics import median
+    risk_pct = float(rcfg.load().get("risk_pct", 1.0))
+    capital = float(rcfg.load().get("capital", 1_000_000))
+    out = {}
+    for sym in sorted({t["symbol"] for t in trades}):
+        risks = [float((t.get("extra") or {}).get("lot_risk_rupees") or 0) for t in trades if t["symbol"] == sym]
+        risks = [r for r in risks if r > 0]
+        if not risks:
+            continue
+        med = median(risks)
+        out[sym] = {"trades": len(risks), "median_lot_risk": round(med, 0), "max_lot_risk": round(max(risks), 0),
+                    "median_risk_pct_of_capital": round(med / capital * 100, 2),
+                    "capital_for_1_lot": round(med * 100 / risk_pct, -3)}
+    return out
 
 
 def status(key: str) -> dict:

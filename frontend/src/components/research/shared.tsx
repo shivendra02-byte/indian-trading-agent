@@ -60,6 +60,7 @@ export type ResearchSummary = {
   by_direction?: Record<string, RStats>;
   by_exit?: Record<string, RStats>;
   by_period?: { train: RStats; test: RStats };
+  by_symbol_period?: Record<string, { train: RStats; test: RStats }>;
   bear?: BearResult;
   limitations?: string[];
   extra?: Record<string, unknown>;
