@@ -44,6 +44,25 @@ class DuplicateLevelTests(unittest.TestCase):
         self.assertTrue(brk["valid"])
         self.assertFalse(pull["valid"])
 
+    def test_soft_rejected_duplicates_journaled_once(self):
+        # 11 Dec 2026: CRUDEOILM breakdown + 10-bar breakdown, both soft-rejected, same order
+        from backend.signals.setups import drop_duplicate_levels
+        base = {**self._cand("breakout", 88), "valid": False, "reject_reason": "volume"}
+        var = {**self._cand("breakout_10", 88), "valid": False, "reject_reason": "volume"}
+        drop_duplicate_levels([var, base])
+        self.assertTrue(base["trackable"])                   # base setup kept on a tie
+        self.assertEqual(base["reject_reason"], "volume")    # its own reason stays
+        self.assertFalse(var["trackable"])
+        self.assertIn("same trade as the breakout", var["reject_reason"])
+
+    def test_valid_beats_soft_rejected_twin(self):
+        from backend.signals.setups import drop_duplicate_levels
+        soft = {**self._cand("pullback", 90), "valid": False}
+        good = self._cand("breakout", 70)
+        drop_duplicate_levels([soft, good])
+        self.assertTrue(good["valid"])
+        self.assertFalse(soft["trackable"])
+
     def test_different_levels_untouched(self):
         from backend.signals.setups import drop_duplicate_levels
         a, b = self._cand("pullback", 70), self._cand("breakout", 80, stop=1790.0)
