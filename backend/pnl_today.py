@@ -135,6 +135,26 @@ def _r(x) -> float | None:
     return None if x is None else round(float(x), 2)
 
 
+def _stop_fields(direction: str, entry: float | None, initial: float | None, level: float | None,
+                 state: str | None) -> dict:
+    """The current (trailing) stop of an open trade (asked 11 Dec 2026: "also include TSL"):
+    ``stop``, ``stop_state`` (initial / breakeven / trailing) and ``stop_locked_r`` — the R the stop
+    locks in from the entry (negative while it is still below a long's entry)."""
+    if level is None:
+        return {}
+    out = {"stop": round(float(level), 2), "stop_state": state or "initial"}
+    if entry is not None and initial is not None and abs(entry - initial) > 1e-9:
+        s = 1 if direction == "long" else -1
+        out["stop_locked_r"] = round(s * (float(level) - entry) / abs(entry - initial), 2)
+    return out
+
+
+def _journal_stop(rec: dict, entry: float | None) -> dict:
+    now = (rec.get("extra") or {}).get("stop_now") or {}
+    level = now.get("level") if now.get("level") is not None else rec.get("stop")
+    return _stop_fields(rec["direction"], entry, rec.get("stop"), level, now.get("state") or "initial")
+
+
 def my_trade_rows(today: date) -> list[dict]:
     from backend import my_trades
     my_trades.ensure_table()
@@ -151,6 +171,9 @@ def my_trade_rows(today: date) -> list[dict]:
                         "r": _r(t["open_r"]), "pnl": _r(t["open_pnl"]),
                         "note": f"{t['status'].replace('_', ' ')} — enter your exit price on My trades"})
         elif t["status"] == "open":
+            base.update(_stop_fields(t["direction"], t["entry_price"], t["initial_stop"],
+                                     t.get("current_stop") if t.get("current_stop") is not None else t["initial_stop"],
+                                     t.get("stop_stage")))
             live = _live(t["instrument_token"])
             if live:
                 s = 1 if t["direction"] == "long" else -1
@@ -198,6 +221,7 @@ def taken_rows(today: date) -> list[dict]:
                         "pnl": _r(s * (rec["exit_price"] - fill) * qty * per_point) if rec.get("exit_price") else None,
                         "note": f"rules exit ({rec.get('exit_reason') or 'closed'}) — enter your exit on the Trade Journal"})
         else:
+            base.update(_journal_stop(rec, fill))
             live = _live(rec.get("instrument_token"))
             at = ((rec.get("extra") or {}).get("stop_now") or {}).get("at")
             if live:
@@ -260,7 +284,7 @@ def system_rows(today: date) -> list[dict]:
         elif rec["track_status"] == "open":
             live = _live(rec.get("instrument_token"))
             r, pnl, last = _journal_open_pnl(rec, live[0] if live else None)
-            out.append({**base, "state": "open", "live": bool(live),
+            out.append({**base, **_journal_stop(rec, rec.get("fill_price") or rec["entry"]), "state": "open", "live": bool(live),
                         "at": live[1] if live else ((rec.get("extra") or {}).get("stop_now") or {}).get("at"),
                         "price": last, "r": _r(r), "pnl": _r(pnl)})
         else:

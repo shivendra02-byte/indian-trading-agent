@@ -220,6 +220,32 @@ class TodayPnlTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(out["total"]["realised_pnl"], 10_300.0)
         self.assertEqual(out["total"]["ended_today"], 3)
 
+    def test_open_rows_show_the_trailing_stop(self):
+        """Asked 11 Dec 2026: Today's P&L shows each open trade's current stop (TSL)."""
+        from backend import my_trades
+        from backend.db import get_db
+        from backend.pnl_today import today_summary
+        rows = [{"contract": "RELIANCE26DECFUT", "expiry": "2026-12-29", "lot_size": 500, "instrument_token": 222,
+                 "active": True, "point_value": 500}]
+        t = my_trades.add_trade({"symbol": "RELIANCE", "direction": "long", "lots": 1, "entry_price": 100,
+                                 "initial_stop": 98, "entry_time": "2026-11-23T10:05"}, rows, fetch=False)
+        with get_db() as conn:
+            conn.execute("UPDATE my_trades SET last_close = 104, open_r = 2, open_pnl = 2000, current_stop = 101, "
+                         "stop_stage = 'trailing' WHERE id = ?", (t["id"],))
+        self._journal("INFY", "approved", "open", fill_price=100.0,
+                      extra={"value_per_point": 500, "stop_now": {"level": 100.0, "state": "breakeven",
+                                                                  "last_close": 102.5, "at": f"{self.DAY}T14:15:00"}})
+        self._journal("TCS", "approved", "open", fill_price=100.0,
+                      extra={"value_per_point": 500, "stop_now": {"last_close": 99.5, "at": f"{self.DAY}T14:15:00"}})
+        out = today_summary(datetime.fromisoformat(self.DAY).date())
+        mine = next(r for r in out["mine"]["rows"] if r["state"] == "open")
+        self.assertEqual((mine["stop"], mine["stop_state"], mine["stop_locked_r"]), (101.0, "trailing", 0.5))
+        sysrows = {r["name"]: r for r in out["system"]["rows"]}
+        self.assertEqual((sysrows["INFY"]["stop"], sysrows["INFY"]["stop_state"], sysrows["INFY"]["stop_locked_r"]),
+                         (100.0, "breakeven", 0.0))
+        self.assertEqual((sysrows["TCS"]["stop"], sysrows["TCS"]["stop_state"]), (98.0, "initial"))   # no move yet
+        self.assertEqual(sysrows["TCS"]["stop_locked_r"], -1.0)
+
     def test_alerted_option_spreads_show(self):
         """30 Nov 2026: a rules-only spread alert shows like an approved one; untouched ones don't."""
         import json as _json

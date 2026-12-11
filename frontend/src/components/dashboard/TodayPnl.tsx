@@ -28,6 +28,9 @@ type Row = {
   taken?: boolean;
   live?: boolean;
   stale?: boolean;
+  stop?: number | null;
+  stop_state?: string | null;
+  stop_locked_r?: number | null;
 };
 type Book = {
   rows: Row[];
@@ -141,6 +144,16 @@ function BookBlock({ title, book, href, day }: { title: string; book: Book; href
                       time(r.at, day)
                     )}
                   </div>
+                  {r.state === "open" && r.stop != null && (
+                    <div
+                      className={r.stop_state === "initial" ? "text-muted-foreground" : "text-sky-700 dark:text-sky-400"}
+                      title="Current stop-loss: the initial stop until 1R, then breakeven, then trailing"
+                    >
+                      SL {r.stop.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                      {r.stop_state && r.stop_state !== "initial" ? ` · ${r.stop_state}` : ""}
+                      {r.stop_locked_r != null && r.stop_locked_r >= 0 ? ` · ${rr(r.stop_locked_r)} locked` : ""}
+                    </div>
+                  )}
                 </td>
                 <td className={`py-1 text-right ${tone(r.pnl)}`}>
                   <div>{rupees(r.pnl)}</div>
