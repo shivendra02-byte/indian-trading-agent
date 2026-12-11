@@ -226,7 +226,8 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
                     locked = (float(stop_now) - float(t["entry_price"])) * sign / risk
                     go(ref, "stop", "\n".join([
                         _head(label), f"{t['symbol']} {t['direction']}: move your stop-loss",
-                        f"Stop {base:,.2f} → {float(stop_now):,.2f} ({locked:+.2f}R locked)",
+                        f"Stop {base:,.2f} → {float(stop_now):,.2f} ({locked:+.2f}R locked)"
+                        + (" · 2H trail" if (t.get("extra") or {}).get("stop_by") == "2h_trail" else ""),
                         f"Last close {(t.get('extra') or {}).get('last_close', '—')}"]), float(stop_now))
         if t.get("status") == "closed" and str(t.get("exit_date") or "") >= start and (ref, "exit") not in sent:
             rupees = f" · ₹{t['pnl_rupees']:,.0f}" if t.get("pnl_rupees") is not None else ""

@@ -87,6 +87,11 @@ strategies:
     long_enabled: true
     short_enabled: true
     warmup_bars: 150
+    # 2H trailing stop (live 11 Dec 2026): the 5 daily ATR stop stays the initial stop and 1R;
+    # from +1R the stop also trails atr_mult x ATR(14) of 2H bars behind each completed 2H close.
+    # 2H bars come from the stored 1H series (since late Nov 2026); days without them use the
+    # daily trail. Not backtested over a long period (no older hourly history).
+    trail: {timeframe: 2h, atr_period: 14, atr_mult: 3.0, start_r: 1.0}
     alerts:
       enabled: true
       from: "2026-12-11"           # decisions / entries / exits on or after this date are sent; trades open
