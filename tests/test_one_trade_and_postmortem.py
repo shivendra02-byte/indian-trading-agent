@@ -255,7 +255,7 @@ class WeeklyPostmortemTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase
                 self.assertIn(f'name="{name}"', wb)
             review = z.read("xl/worksheets/sheet1.xml").decode()
             self.assertIn("AAA hit its target", review)
-            trades = z.read("xl/worksheets/sheet12.xml").decode()
+            trades = z.read("xl/worksheets/sheet13.xml").decode()   # 14 Dec 2026: + MCX by commodity
             self.assertIn("BBB", trades)
         with fresh_test_client() as client:
             login(client)

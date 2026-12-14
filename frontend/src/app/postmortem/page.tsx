@@ -47,7 +47,9 @@ type Rolling = {
   by_segment: Record<string, Stats>;
   by_stage: Record<string, Stats>;
   ai_value: { approved: Stats; rejected_or_not_sent: Stats; evidence: boolean };
+  mcx_by_commodity_setup?: McxTable;
 };
+type McxTable = { paper: Record<string, Stats>; all: Record<string, Stats> };
 type WeekRow = { week_start: string; week_end: string; created_at: string; ai_status: string | null; headline: Stats | null };
 type Expectation = {
   run_id: number;
@@ -77,6 +79,7 @@ type Summary = {
   by_regime: Record<string, Stats>;
   by_segment: Record<string, Stats>;
   by_exit: Record<string, Stats>;
+  mcx_by_commodity_setup?: McxTable;
   tags: Record<string, number>;
   paper_tags: Record<string, number>;
   tag_labels: Record<string, string>;
@@ -564,6 +567,30 @@ export default function PostmortemPage() {
               <StatsRows rows={Object.entries(s.by_exit)} />
             </CardContent>
           </Card>
+
+          {(s.rolling?.mcx_by_commodity_setup || s.mcx_by_commodity_setup) && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">MCX by commodity and setup</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {s.rolling?.mcx_by_commodity_setup && (
+                  <>
+                    <p className="text-xs font-medium">Last {s.rolling.weeks} weeks, shortlisted / approved</p>
+                    <StatsRows rows={Object.entries(s.rolling.mcx_by_commodity_setup.paper)} />
+                    <p className="text-xs font-medium">Last {s.rolling.weeks} weeks, every tracked MCX record</p>
+                    <StatsRows rows={Object.entries(s.rolling.mcx_by_commodity_setup.all)} />
+                  </>
+                )}
+                {s.mcx_by_commodity_setup && (
+                  <>
+                    <p className="text-xs font-medium">This week, every tracked MCX record</p>
+                    <StatsRows rows={Object.entries(s.mcx_by_commodity_setup.all)} />
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-sm">Rules followed?</CardTitle></CardHeader>

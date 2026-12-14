@@ -6,7 +6,7 @@
 Read-only: the stored review is not changed.
 
 Live sheets: Review (the AI text, line by line, with the week's header), Books (this week and the
-rolling 8 weeks), By setup, By regime, By stage, By exit, Live vs backtest, Your execution,
+rolling 8 weeks), By setup, By regime, By stage, By exit, MCX by commodity (rolling, 14 Dec 2026), Live vs backtest, Your execution,
 Your trades vs system, Adherence, Trades. Research: Review, Strategies, Details.
 """
 
@@ -99,6 +99,7 @@ def postmortem_sheets(item: dict) -> list[tuple[str, list[list]]]:
         ("By regime", stats_sheet("Regime", s.get("by_regime"))),
         ("By stage", stats_sheet("Stage", s.get("by_stage"))),
         ("By exit", stats_sheet("Exit", s.get("by_exit"))),
+        ("MCX by commodity", stats_sheet("Commodity · setup", (rolling.get("mcx_by_commodity_setup") or {}).get("all"))),
         ("Rolling by setup", stats_sheet("Setup", rolling.get("by_setup_all"))),
         ("Live vs backtest", lvb),
         ("Your execution", kv_sheet(s.get("your_execution") or {})),
