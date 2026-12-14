@@ -22,6 +22,7 @@ cost_bps:                          # one side (entry or exit), % of traded value
 postmortem:
   enabled: true                    # Saturday from 08:30, after the main post-mortem; one AI call
   min_trades: 30                   # groups with fewer trades are labelled "too early to judge"
+  min_backtest_years: 3            # the review compares with the newest backtest covering this many years
 
 history:
   daily_years: 10                  # "Download research history": MCX continuous + index spot daily
@@ -45,6 +46,15 @@ strategies:
     long_enabled: true
     short_enabled: true
     warmup_bars: 300
+    # Live with Telegram alerts from 14 Dec 2026 (asked "make EWMA live"; 2018–2026 backtest 207 trades,
+    # +22.1R, PF 1.25, max drawdown 17.2R). Still a research book: tracked in the research journal, not in
+    # the live books' limits or Today's P&L. Entry alerts the evening a signal appears (fill at the next
+    # open), fills, stop moves and exits. One lot risks far more than 1R at a 5 ATR stop: every alert
+    # states the rupee risk of one lot, so you decide the size.
+    alerts:
+      enabled: true
+      from: "2026-12-14"
+      stop_move_r: 0.25
 
   # Time-series momentum (Moskowitz et al.; Sepp & Lucic's best M = L = 10): the sign of each of
   # the last M blocks of L days of volatility-scaled returns, averaged; rebalanced weekly.

@@ -25,6 +25,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from typing import Callable
 
+from backend import review_memory
 from backend.db import get_db
 from backend.decision.config import get_config
 from backend.journal.learning import MIN_SAMPLE, stats
@@ -593,6 +594,16 @@ def _config_excerpt() -> dict:
             "strategies": data.get("strategies")}
 
 
+def _memory_for(summary: dict, kind: str) -> dict:
+    """What earlier reviews said and what has changed since (``backend/review_memory``); empty on error."""
+    try:
+        week = summary.get("week_start") or (summary.get("week") or [None])[0]
+        return review_memory.memory(kind, date.fromisoformat(week) if week else date.today())
+    except Exception as exc:
+        log.warning("review memory unavailable: %s", exc)
+        return {"error": f"{type(exc).__name__}"}
+
+
 def _prompt(summary: dict, trades: list[dict]) -> str:
     closed = sorted((t for t in trades if t.get("pnl_r") is not None), key=lambda t: t["pnl_r"])
     paper = [t for t in closed if t["book"] == "paper"] or closed
@@ -633,7 +644,8 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "trades the owner took profitably, and whether a rule change would have caught them without "
         "letting in the near misses that lost.\n\n"
         "Write a short review in markdown with exactly these headings:\n"
-        "## What went right\n## What went wrong\n## Patterns\n## Missed trades\n## Proposed experiments\n\n"
+        "## Earlier suggestions\n## What went right\n## What went wrong\n## Patterns\n## Missed trades\n"
+        "## Proposed experiments\n\n"
         "Rules:\n"
         f"- Any group with fewer than {MIN_SAMPLE} trades or {MIN_DAYS} days: say so and do not draw a conclusion from it.\n"
         "- One week is never enough to change a rule. Prefer patterns that also show in the previous 4 weeks or "
@@ -641,7 +653,9 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "- At most 3 proposed experiments. Each names the exact YAML key from the config excerpt, the new value, "
         "and the backtest to run (segment + compare against the current rule set). If nothing qualifies, say so.\n"
         "- Never recommend skipping the stop, averaging down, or live order execution.\n"
-        "- Plain words, numbers with units, under 500 words.\n\n"
+        "- Plain words, numbers with units, under 650 words.\n\n"
+        f"{review_memory.INSTRUCTIONS}\n"
+        f"{review_memory.block(_memory_for(summary, 'live'))}\n"
         f"WEEK SUMMARY (JSON):\n{json.dumps(ordered, default=str)[:30000]}\n\n"
         f"BEST AND WORST TRADES (JSON):\n{json.dumps(sample, default=str)[:8000]}\n\n"
         f"CONFIG EXCERPT (JSON):\n{json.dumps(_config_excerpt(), default=str)[:8000]}\n"
