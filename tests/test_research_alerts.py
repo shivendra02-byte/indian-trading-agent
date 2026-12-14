@@ -152,3 +152,29 @@ class NotifyTests(IsolatedStateTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EwmaAlertTests(IsolatedStateTestCase):
+    """14 Dec 2026: the EWMA trend book is live with Telegram alerts (entries the evening a signal appears)."""
+
+    def test_config_has_alerts_on(self):
+        p = rcfg.strategy("trend_ewma")
+        self.assertTrue(p["alerts"]["enabled"])
+        self.assertEqual(p["alerts"]["from"], "2026-12-14")
+
+    def test_entry_decision_for_a_flat_instrument_only(self):
+        from backend.research.alerts import decision_text, decisions_for, ewma_decisions
+        p = {**rcfg.strategy("trend_ewma"), "instruments": ["GOLDM"]}
+        self.assertIs(decisions_for("trend_ewma", p), ewma_decisions)
+        self.assertIsNone(decisions_for("pairs_metals", {}))
+        bars = bars_from([100 * math.exp(0.003 * i) for i in range(400)])
+        out = ewma_decisions(p, lambda s: bars, {})
+        self.assertEqual([(d["want"], d["have"]) for d in out], [("long", "flat")])
+        d = out[0]
+        self.assertLess(d["stop"], d["close"])
+        self.assertGreater(d["target"], d["close"])
+        self.assertIn("EWMA 20 is", decision_text("EWMA", d, 10.0, "GOLDM26FEBFUT", 10000, 1_000_000))
+        self.assertEqual(ewma_decisions(p, lambda s: bars, {"GOLDM": "long"}), [])     # already holding
+        flat = bars_from([100.0 + (i % 2) * 0.1 for i in range(400)])
+        self.assertEqual(ewma_decisions(p, lambda s: flat, {}), [])                    # no trend, no signal
+        self.assertEqual(ewma_decisions({**p, "long_enabled": False}, lambda s: bars, {}), [])
