@@ -145,6 +145,46 @@ def decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
     return out
 
 
+def ewma_decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
+    """EWMA trend book (live 14 Dec 2026): a flat instrument whose last completed daily bar has the
+    fast EWMA beyond the slow one by the entry buffer enters at the next open — the same rule as
+    ``trend.simulate_ewma``. Exits come from the stop / target, so only entries are announced."""
+    from backend.research.trend import ewma, ewma_signal
+    from backend.signals.indicators import atr as wilder_atr
+    out = []
+    k, buf = float(p["stop_atr"]), float(p["entry_buffer_atr"])
+    for symbol in p["instruments"]:
+        if held.get(symbol, "flat") != "flat":
+            continue
+        bars = [b for b in bars_for(symbol) if not b.get("partial")]
+        if len(bars) < max(int(p.get("warmup_bars", 300)), int(p["slow"])) + 1:
+            continue
+        closes = [b["close"] for b in bars]
+        fast, slow = ewma(closes, int(p["fast"]))[-1], ewma(closes, int(p["slow"]))[-1]
+        a = wilder_atr(bars, int(p["atr_period"]))[-1]
+        if a is None:
+            continue
+        sig = ewma_signal(fast, slow, a, buf)
+        want = {1: "long", -1: "short", 0: "flat"}[sig]
+        if want == "flat" or (want == "long" and not p.get("long_enabled", True)) \
+                or (want == "short" and not p.get("short_enabled", True)):
+            continue
+        close, sign = closes[-1], 1 if want == "long" else -1
+        gap = (fast - slow) / a
+        out.append({"symbol": symbol, "date": bars[-1]["ts"][:10], "want": want, "have": "flat",
+                    "signal": round(gap, 2), "signal_text": f"EWMA 20 is {gap:+.2f} ATR from EWMA 250",
+                    "close": close, "atr": a, "risk_pts": k * a, "stop": round(close - sign * k * a, 2),
+                    "target": round(close + sign * float(p.get("target_r") or 0) * k * a, 2)
+                    if p.get("target_r") else None})
+    return out
+
+
+def decisions_for(key: str, p: dict):
+    """The decision rule of a strategy's model (time-series momentum or EWMA trend), or None."""
+    from backend.research.trend import model_of
+    return {"tsmom": decisions, "trend_ewma": ewma_decisions}.get(model_of(key, p))
+
+
 def decision_text(label: str, d: dict, pv: float | None, contract: str | None, one_r: float, capital: float) -> str:
     if d["want"] == "flat":
         action = f"EXIT the {d['have']} at the next session's open"
@@ -153,7 +193,7 @@ def decision_text(label: str, d: dict, pv: float | None, contract: str | None, o
     else:
         action = f"FLIP {d['have']} → {_arrow(d['want'])} at the next session's open"
     lines = [_head(label), f"{d['symbol']}: {action}",
-             f"Signal {d['signal']:+.2f} on the {d['date']} close {d['close']:,.2f}"]
+             f"{d.get('signal_text') or 'Signal %+.2f' % d['signal']} on the {d['date']} close {d['close']:,.2f}"]
     if d["want"] != "flat":
         lines.append(f"Estimated stop {d['stop']:,.2f}" + (f" · target {d['target']:,.2f}" if d.get("target") else "")
                      + f" ({d['risk_pts'] / d['atr']:.0f} ATR; final levels from the fill)")
@@ -239,7 +279,8 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
                 f"Result {t['pnl_r']:+.2f}R after costs{rupees}{per}"]))
 
     held = {t["symbol"]: t["direction"] for t in rows if t.get("status") == "open"}
-    for d in decisions(p, bars_for, held):
+    rule = decisions_for(key, p)
+    for d in (rule(p, bars_for, held) if rule else []):
         if d["date"] < start:
             continue
         ref = f"{d['symbol']}|{d['date']}|{d['want']}"
