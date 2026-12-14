@@ -22,6 +22,7 @@ cost_bps:                          # one side (entry or exit), % of traded value
 postmortem:
   enabled: true                    # Saturday from 08:30, after the main post-mortem; one AI call
   min_trades: 30                   # groups with fewer trades are labelled "too early to judge"
+  min_backtest_years: 3            # the review compares with the newest backtest covering this many years
 
 history:
   daily_years: 10                  # "Download research history": MCX continuous + index spot daily
