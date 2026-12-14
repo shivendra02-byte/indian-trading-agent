@@ -205,3 +205,85 @@ class SpreadMtfSwitchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignalTimePricingTests(unittest.TestCase):
+    """11 Dec 2026 (audit): the entry is priced at the signal time from the previous session's chain,
+    and take profit / stop are checked on 1H marks — on the entry day only after the signal."""
+
+    EXPIRY = "2026-12-01"
+
+    def _prev_chain(self):
+        from backend.options import black76
+        rows = []
+        T = 11 / 365
+        for k in (80, 85, 90, 95, 100, 105):
+            for kind in ("CE", "PE"):
+                p = round(black76.price(100.0, k, T, 0.065, 0.2, kind), 2)
+                rows.append({"strike": float(k), "opt_type": kind, "close": p, "settle": p, "volume": 10, "oi": 100,
+                             "iv": 0.2, "forward": 100.0, "days_to_expiry": 11, "lot_size": 65,
+                             "delta": black76.greeks(100.0, k, T, 0.065, 0.2, kind)["delta"]})
+        return rows
+
+    def test_chain_at_reprices_at_the_new_level(self):
+        from backend.options.hourly_marks import chain_at
+        prev = self._prev_chain() + [{"strike": 110.0, "opt_type": "PE", "close": 10, "iv": None, "forward": 100.0}]
+        out = chain_at(prev, 0.95, datetime(2026, 11, 23, 10, 0), self.EXPIRY, 0.065)
+        by = {(r["strike"], r["opt_type"]): r for r in out}
+        self.assertNotIn((110.0, "PE"), by)                         # no IV → left out
+        old = {(r["strike"], r["opt_type"]): r for r in prev}
+        self.assertGreater(by[(95.0, "PE")]["close"], old[(95.0, "PE")]["close"])   # index fell: puts dearer
+        self.assertLess(by[(95.0, "PE")]["delta"], old[(95.0, "PE")]["delta"])        # more negative
+        self.assertEqual(by[(95.0, "PE")]["forward"], 95.0)
+        self.assertEqual(by[(95.0, "PE")]["priced_at"], "2026-11-23T10:00")
+
+    def test_entry_uses_previous_chain_and_hourly_stop_after_the_signal(self):
+        from backend.options import spreads as sp
+        prev = self._prev_chain()
+        seen = {}
+
+        def chain(symbol, day, expiry):
+            return prev if day == "2026-11-20" else []
+
+        def evaluate(regime, h1, h4, m15, now, cfg):
+            fire = now.date() == date(2026, 11, 23) and now.time().hour == 10
+            return {"signal": {"direction": "up", "invalid": 50.0, "signal_ts": m15[-1]["ts"]} if fire else None}
+
+        from backend.options.hourly_marks import _years_to_expiry, estimate_value
+        legs = [{"strike": 95.0, "type": "PE", "side": "short"}, {"strike": 90.0, "type": "PE", "side": "long"}]
+        # credit = the spread's value at the 10:15 mark (index back at 100): neither take profit nor stop there
+        credit = round(estimate_value(legs, {(95.0, "PE"): 0.2, (90.0, "PE"): 0.2}, 100.0,
+                                      _years_to_expiry(datetime(2026, 11, 23, 10, 15), self.EXPIRY), 0.065, False), 2)
+
+        def candidate(symbol, day, cfg, chain_for, expiries_for, regime, vix):
+            seen["expiries"] = expiries_for(day.isoformat())
+            seen["chain"] = chain_for(day.isoformat(), self.EXPIRY)
+            return {"symbol": "NIFTY", "signal_date": day.isoformat(), "expiry": self.EXPIRY, "strategy": "bull_put",
+                    "legs": legs, "credit": credit, "width": 5.0, "lot_size": 65, "lots": 1, "regime": regime, "vix": 12.0,
+                    "exit_by": "2026-11-30", "ok": True}
+
+        # entry day 1H bars: the 09:15 bar opens at 80 (before the signal: ignored), the 10:15 bar closes at 85
+        bars = [{"ts": "2026-11-23T09:15:00", "open": 80.0, "high": 101, "low": 80, "close": 100.0},
+                {"ts": "2026-11-23T10:15:00", "open": 100.0, "high": 100, "low": 85, "close": 85.0}]
+        data = {"h1": hourly(["2026-11-23"]), "h4": [], "m15": mtf_backtest.resample_15(five_min("2026-11-23")),
+                "daily": [{"ts": "2026-11-20T00:00:00", "close": 100.0}], "m15_source": "5minute resampled"}
+        with mock.patch.object(mtf_backtest, "_bars", return_value=data), \
+                mock.patch.object(mtf_backtest, "_regime_before", return_value="STRONG_UP"), \
+                mock.patch("backend.options.spread_mtf.evaluate", side_effect=evaluate), \
+                mock.patch("backend.options.store.expiries", return_value=[self.EXPIRY]), \
+                mock.patch("backend.options.store.chain", side_effect=chain), \
+                mock.patch("backend.options.store.vix_on", return_value=12.0), \
+                mock.patch("backend.options.hourly_marks.HourlyIndex.bars", return_value=(bars, 100.0)), \
+                mock.patch.object(sp, "candidate", side_effect=candidate), \
+                mock.patch("backend.options.spread_research.cost_points", return_value=0.0):
+            res = mtf_backtest.run(date(2026, 11, 23), date(2026, 11, 23), symbols=["NIFTY"],
+                                   variants=[{"name": "live", "pullback_touch_atr": 0.25, "pullback_bars": 6}])
+        self.assertEqual(seen["expiries"], [self.EXPIRY])
+        self.assertTrue(seen["chain"])
+        self.assertTrue(all(r["priced_at"] == "2026-11-23T10:00" for r in seen["chain"]))
+        row = res["variants"][0]
+        self.assertEqual(row["entry_pricing"], {"signal_time": 1})
+        t = row["trades"][0]
+        self.assertEqual((t["exit_date"], t["exit_reason"], t["stop_check"]), ("2026-11-23", "stop", "1h 11:15"))
+        self.assertEqual(t["entry_pricing"], "signal_time")
+        self.assertIn("1h", row["by_stop_check"])

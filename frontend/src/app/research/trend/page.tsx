@@ -36,15 +36,16 @@ export default function ResearchTrendPage() {
       <div>
         <h1 className="text-xl font-semibold">Trend Book (research)</h1>
         <p className="text-sm text-muted-foreground">
-          Slow trend following on daily bars (the GOLDM + SILVERM time-series momentum book sends Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
+          Slow trend following on daily bars (the EWMA book and the GOLDM + SILVERM time-series momentum book send Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
           Lucic, &quot;The Science and Practice of Trend-Following Systems&quot; (2026).
         </p>
         <ShadowNote />
       </div>
       <StrategyPanel
         strategy="trend_ewma"
-        description="Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners."
+        description="Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
         gridKeys={["fast", "slow", "entry_buffer_atr"]}
+        extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
         strategy="tsmom_metals"
