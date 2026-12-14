@@ -36,7 +36,7 @@ export default function ResearchTrendPage() {
       <div>
         <h1 className="text-xl font-semibold">Trend Book (research)</h1>
         <p className="text-sm text-muted-foreground">
-          Slow trend following on daily bars (the EWMA book and the GOLDM + SILVERM time-series momentum book send Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
+          Slow trend following and the MCX squeeze breakout on daily bars (the EWMA book and the GOLDM + SILVERM time-series momentum book send Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
           Lucic, &quot;The Science and Practice of Trend-Following Systems&quot; (2026).
         </p>
         <ShadowNote />
@@ -52,6 +52,12 @@ export default function ResearchTrendPage() {
         description="The same 10×10 time-series momentum rules on GOLDM and SILVERM only, with Telegram alerts: the weekly decision (enter, flip or exit at the next open), each fill, each stop move and each exit. One lot of either risks far more than 1% of capital at the 5 ATR stop; every alert gives the rupee risk of one lot so you can decide the size. Backtest: tick Improvement tests to compare target 2R / 4R / none, breakeven at 1R, long only, half-size shorts, blended 5/10/20 lookbacks, size by signal strength and 3 / 2.5 ATR stops; in the grid, target_r 0 = no target and short_size_mult 0 = long only."
         gridKeys={["target_r", "stop_atr", "breakeven_at_r", "short_size_mult"]}
         improvementTests
+        extra={(d) => <AlertList alerts={d.status?.alerts} />}
+      />
+      <StrategyPanel
+        strategy="donchian_squeeze"
+        description="Volatility breakout on the five MCX minis (daily bars). Wait for a squeeze: ATR(14), as a % of price, in the bottom 25% of its last 60 days on one of the 5 bars before the break. Then a close beyond the 20-day high (long) or low (short) on a bar at least 1.2× ATR wide. Entry at the next open; stop 2 ATR (1R); stop to breakeven at +1R, then the 10-day Donchian low/high; target 3R; out after 15 sessions. Telegram alerts are off until the backtest supports it. Backtest: put squeeze_pct 25 and 100 in the grid to see whether the squeeze filter adds anything over a plain 20-day breakout."
+        gridKeys={["squeeze_pct", "channel_days", "target_r", "stop_atr"]}
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel

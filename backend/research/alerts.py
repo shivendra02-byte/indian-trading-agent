@@ -179,10 +179,47 @@ def ewma_decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
     return out
 
 
+def squeeze_decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
+    """Donchian squeeze breakout (14 Dec 2026): a flat instrument whose last completed daily bar broke
+    its channel after a squeeze (``trend.squeeze_signal``) enters at the next open. Exits come from the
+    stop / target / trail / time stop, so only entries are announced."""
+    from backend.research.trend import atr_pct_ranks, squeeze_signal
+    from backend.signals.indicators import atr as wilder_atr
+    out = []
+    k = float(p["stop_atr"])
+    for symbol in p["instruments"]:
+        if held.get(symbol, "flat") != "flat":
+            continue
+        bars = [b for b in bars_for(symbol) if not b.get("partial")]
+        if len(bars) < int(p["pct_window"]) + int(p["channel_days"]) + 2:
+            continue
+        atrs = wilder_atr(bars, int(p["atr_period"]))
+        ranks = atr_pct_ranks(bars, atrs, int(p["pct_window"]))
+        sig, detail = squeeze_signal(bars, len(bars) - 1, p, atrs, ranks)
+        want = {1: "long", -1: "short", 0: "flat"}[sig]
+        a = atrs[-1]
+        if want == "flat" or a is None or (want == "long" and not p.get("long_enabled", True)) \
+                or (want == "short" and not p.get("short_enabled", True)):
+            continue
+        close, sign = bars[-1]["close"], 1 if want == "long" else -1
+        level = detail["channel_high"] if sign > 0 else detail["channel_low"]
+        text = (f"Close beyond the {p['channel_days']}-day {'high' if sign > 0 else 'low'} {level:,.2f}, "
+                f"bar range {detail['range_atr']:.1f} ATR")
+        if detail.get("squeeze_rank") is not None:
+            text += f", ATR in its bottom {detail['squeeze_rank']:.0f}% before the break"
+        out.append({"symbol": symbol, "date": bars[-1]["ts"][:10], "want": want, "have": "flat",
+                    "signal": float(sign), "signal_text": text, "close": close, "atr": a, "risk_pts": k * a,
+                    "stop": round(close - sign * k * a, 2),
+                    "target": round(close + sign * float(p.get("target_r") or 0) * k * a, 2)
+                    if p.get("target_r") else None})
+    return out
+
+
 def decisions_for(key: str, p: dict):
-    """The decision rule of a strategy's model (time-series momentum or EWMA trend), or None."""
+    """The decision rule of a strategy's model (time-series momentum, EWMA trend, Donchian squeeze), or None."""
     from backend.research.trend import model_of
-    return {"tsmom": decisions, "trend_ewma": ewma_decisions}.get(model_of(key, p))
+    return {"tsmom": decisions, "trend_ewma": ewma_decisions,
+            "donchian_squeeze": squeeze_decisions}.get(model_of(key, p))
 
 
 def decision_text(label: str, d: dict, pv: float | None, contract: str | None, one_r: float, capital: float) -> str:
