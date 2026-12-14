@@ -108,6 +108,36 @@ strategies:
                                    # when alerts start are sent once as "already open"
       stop_move_r: 0.25            # "move your stop" when the trailing stop moves ≥ this many R in favour
 
+  # Volatility breakout / Donchian squeeze expansion (asked 14 Dec 2026): commodities compress into tight
+  # ranges, then a range break runs for days. Daily bars of the five MCX minis (10 years of history in the
+  # research data), holds of a few days to ~3 weeks — longer than the live MCX book's 3-day time stop,
+  # so it is a research book. Judge it with the grid: squeeze_pct [25, 100] = with vs without the
+  # compression filter (does the squeeze add anything over a plain 20-day breakout?).
+  donchian_squeeze:
+    enabled: true
+    model: donchian_squeeze
+    label: "Squeeze breakout — Donchian 20 after ATR compression (MCX)"
+    instruments: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI]
+    atr_period: 14
+    pct_window: 60                 # ATR (as % of the close) ranked over the last 60 days ...
+    squeeze_pct: 25                # ... in its bottom 25% on one of the last 5 bars before the break (100 = no filter)
+    squeeze_within: 5
+    channel_days: 20               # close beyond the prior 20-day high (long) / low (short)
+    range_mult: 1.2                # with a bar range of at least 1.2 x the previous bar's ATR(14)
+    stop_atr: 2.0                  # initial stop 2 ATR from the next open (1R)
+    breakeven_at_r: 1.0            # stop to the entry once a close is +1R
+    trail_days: 10                 # then the 10-day Donchian low (high) of completed bars, never loosens
+    target_r: 3.0                  # null = no target (the trail alone)
+    exit_check: intrabar           # stop + target on the bar's low/high, also on today's partial bar
+    max_hold_days: 15              # sessions; out at the next open
+    long_enabled: true
+    short_enabled: true
+    warmup_bars: 120
+    alerts:
+      enabled: false               # switch on once the backtest supports it (entry, fill, stop moves, exit)
+      from: "2026-12-15"
+      stop_move_r: 0.25
+
   # --- hourly, in the live market (asked 27 Nov 2026) --------------------------------------------
   # Run after every completed 1H bar (NSE and MCX). Initial stop, a fixed target and the live futures
   # books' managed exit: stop to breakeven at 1R, then trail 2 ATR behind the best close.
