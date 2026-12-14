@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from typing import Callable
@@ -305,6 +306,21 @@ def _setup_key(r: dict) -> str:
     return f"{r['setup']} {r['direction']}"
 
 
+def _commodity(r: dict) -> str:
+    """The MCX underlying of a record (GOLDM, SILVERM …), also when the symbol is a contract name."""
+    m = re.match(r"[A-Z]+", str(r.get("symbol") or "").upper())
+    return m.group(0) if m else "?"
+
+
+def mcx_by_commodity_setup(rows: list[dict]) -> dict:
+    """MCX closed records by commodity × setup × direction (asked 14 Dec 2026: MCX lost ₹1.32L over 8 weeks
+    and the review could not say which commodity and setup did it). ``paper`` = the shortlisted/approved
+    book, ``all`` = every tracked MCX record (shadow and near misses included)."""
+    mcx = [r for r in rows if r.get("segment") == "mcx"]
+    key = lambda r: f"{_commodity(r)} · {r['setup']} {r['direction']}"
+    return {"paper": _grouped([r for r in mcx if _book(r) == "paper"], key), "all": _grouped(mcx, key)}
+
+
 def _backtest_expectation(segments: set[str]) -> dict:
     """Latest finished backtest per segment (same rule version preferred)."""
     live_version = get_config().rule_version
@@ -479,6 +495,7 @@ def _rolling(start: date, end: date) -> tuple[dict, list[dict]]:
         "by_setup_all": _grouped(rows, _setup_key),
         "by_segment": _grouped(rows, lambda r: r["segment"]),
         "by_regime": _grouped(rows, _regime),
+        "mcx_by_commodity_setup": mcx_by_commodity_setup(rows),
         "by_stage": by_stage,
         "ai_value": {"approved": approved, "rejected_or_not_sent": others,
                      "evidence": bool(approved.get("evidence") and others.get("evidence"))},
@@ -522,6 +539,7 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
         "stage_labels": STAGES,
         "by_segment": _grouped(closed, lambda r: r["segment"]),
         "by_exit": _grouped(closed, lambda r: r.get("exit_reason") or "?"),
+        "mcx_by_commodity_setup": mcx_by_commodity_setup(closed),
         "tags": {k: tag_counts.get(k, 0) for k in TAGS},
         "paper_tags": {k: paper_tags.get(k, 0) for k in TAGS},
         "tag_labels": TAGS,
@@ -606,6 +624,9 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "as watch ideas. Compare near_miss with the paper book: if near misses failing one check do as well "
         "as paper trades over enough trades and days, that check is costing trades — propose relaxing that "
         "check (name the YAML key). "
+        "'mcx_by_commodity_setup' (this week and in 'rolling') splits MCX results by commodity × setup × "
+        "direction ('paper' = shortlisted/approved, 'all' = every tracked record): when MCX loses, name the "
+        "commodity and setup responsible, using the rolling table and the evidence rule. "
         "'your_trades_vs_system' lists the owner's own futures trades and, for each, whether the system "
         "signalled it (journal decision), rejected it (reasons from the scans in the 4 hours before) or never "
         "scanned it. The owner finds trades the system misses: say which rejection reasons keep blocking "
