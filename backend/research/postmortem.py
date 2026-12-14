@@ -8,6 +8,7 @@ import logging
 from datetime import date, datetime, time, timedelta
 from typing import Callable
 
+from backend import review_memory
 from backend.db import get_db
 from backend.research import config as rcfg
 from backend.research.journal import closed_between, list_trades
@@ -91,16 +92,18 @@ def build_summary(start: date, end: date) -> dict:
 
 
 def _prompt(summary: dict) -> str:
+    from backend.journal.postmortem import _memory_for
     return (
         "You are reviewing one week of RESEARCH strategies for an Indian F&O / MCX / cash trader. They are "
         "shadow only: no real or paper money, no alerts; each re-runs its rules over daily bars and records what "
         "it would have traded. Results are in R (1R = 1% of ₹10 lakh). The strategies come from research papers: "
         "slow trend following (EWMA 20/250 'American' system and time-series momentum, Sepp & Lucic 2026), "
-        "pairs trading with graph matching (Qureshi & Zaman 2024) and GOLDM/SILVERM, Clenow cash momentum, and a "
+        "pairs trading (Qureshi & Zaman 2024; retired 11 Dec 2026), Clenow cash momentum, and a "
         "NIFTY drawdown-risk switch (Berzal & García). 'latest_backtest' is the stored history test; 'bear' is the "
         "result in NIFTY's worst quarters.\n\n"
         "Write a short review in markdown with exactly these headings:\n"
-        "## This week\n## Record so far vs backtest\n## What to watch\n## Proposed experiments\n\n"
+        "## Earlier suggestions\n## This week\n## Record so far vs backtest\n## What to watch\n"
+        "## Proposed experiments\n\n"
         "Rules:\n"
         f"- Any strategy with fewer than {summary.get('min_trades', 30)} trades: say 'too early to judge' and draw "
         "no conclusion from its live record; you may compare it with its backtest.\n"
@@ -109,7 +112,10 @@ def _prompt(summary: dict) -> str:
         "- At most 3 proposed experiments, each naming the research.yaml key, the new value and the backtest to "
         "run. Never suggest moving a research strategy to live money; that is the owner's decision after enough "
         "trades.\n"
-        "- Plain words, numbers with units, under 400 words.\n\n"
+        "- Never propose anything for a strategy in MEMORY 'books_now.retired'.\n"
+        "- Plain words, numbers with units, under 550 words.\n\n"
+        f"{review_memory.INSTRUCTIONS}\n"
+        f"{review_memory.block(_memory_for(summary, 'research'))}\n"
         f"SUMMARY (JSON):\n{json.dumps(summary, default=str)[:24000]}\n"
     )
 
