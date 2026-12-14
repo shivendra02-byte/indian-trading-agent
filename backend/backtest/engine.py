@@ -1331,6 +1331,15 @@ def run_orb(start: date, end: date, symbols: list[dict], nifty: list[dict],
         if funnel is not None:
             funnel.add("in_play_stock_days", sum(len(v) for v in allowed.values()))
 
+    # NIFTY's daily regime known at the open (bars before the day), for the regime tables and blocked_setups
+    nifty_labels = label_series(nifty) if nifty else []
+    nifty_dates = [b["ts"][:10] for b in nifty]
+
+    def nifty_regime(day_key: str) -> str | None:
+        k = bisect.bisect_left(nifty_dates, day_key)
+        return regime_at(nifty_labels, k - 1) if k else None
+
+    blocks = (cfg.instrument("stock_futures").model_extra or {}).get("blocked_setups")
     trades = []
     for n, (_, stock, daily) in enumerate(chosen, 1):
         bars = get_candles(stock["spot_token"], "10minute", limit=200000)
@@ -1363,12 +1372,15 @@ def run_orb(start: date, end: date, symbols: list[dict], nifty: list[dict],
                 if c.get("reject_reason") == "no close outside the opening range":
                     continue
                 if c.get("trackable"):
+                    regime_today = nifty_regime(day_key)
+                    if apply_blocked_setups([c], blocks, regime_today) and funnel is not None:
+                        funnel.add("blocked_setups")
                     path = mark_exit(day_bars[j + 1:], oc["exit_time"], oc["bar_minutes"])
                     if path:
                         fill_until = min(signal_end + timedelta(minutes=oc["entry_valid_bars"] * oc["bar_minutes"]),
                                          datetime.combine(d, cutoff))
                         outcome = _simulate(c, path, fill_until.isoformat(timespec="seconds"), d, "stock_futures")
-                        c["regime"] = None
+                        c["regime"] = regime_today
                         rec = _record(c, stock["symbol"], sig["ts"], _decision(c, min_score), outcome)
                         rec.update(data="10minute", untested=None, stop_type=c["stop_type"],
                                    rel_volume=(allowed or {}).get(stock["symbol"], {}).get(day_key))

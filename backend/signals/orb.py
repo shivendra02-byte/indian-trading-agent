@@ -463,11 +463,16 @@ def run_orb_scan(now: datetime | None = None, client=None, force: bool = False) 
                 r.update(trackable=False, valid=False, reject_reason="liquidity not verified" if spread is None
                          else f"bid-ask spread {spread:.2f}% > {max_spread}%")
                 r["stages"].append(stage("eligibility", "fail", r["reject_reason"]))
+    from backend.signals.market_context import nifty_regime_on
+    from backend.signals.setups import apply_blocked_setups
+    nifty_regime = nifty_regime_on(today)   # context (5 Dec 2026); decides only through blocked_setups
+    # 14 Dec 2026: the stock-futures book's blocked_setups also apply to ORB (live has no ORB entry; the
+    # experiment rule set orb_no_short_strong_up blocks ORB shorts in a STRONG_UP NIFTY)
+    apply_blocked_setups([r for r in rows if r.get("trackable")],
+                         (get_config().instrument("stock_futures").model_extra or {}).get("blocked_setups"), nifty_regime)
     ranked = sorted((r for r in rows if r.get("valid") and r.get("trackable") and r["score"] >= min_score()),
                     key=lambda r: r["score"], reverse=True)
     ranked = choose_shortlist(ranked, None, lambda r: "stock_futures")
-    from backend.signals.market_context import nifty_regime_on
-    nifty_regime = nifty_regime_on(today)   # context only (5 Dec 2026): ORB doesn't use it to decide
     for r in rows:
         if r.get("trackable"):
             r["shortlisted"] = r in ranked
