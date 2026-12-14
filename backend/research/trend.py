@@ -440,8 +440,138 @@ def tsmom_state(bars: list[dict], p: dict) -> dict:
 
 # --- strategy entry points (registry) -----------------------------------------------------------
 
-SIMULATORS = {"trend_ewma": (simulate_ewma, ewma_state), "tsmom": (simulate_tsmom, tsmom_state)}
-GRID_KEYS = {"trend_ewma": ("fast", "slow", "entry_buffer_atr", "stop_atr"),
+# --- Donchian squeeze breakout (asked 14 Dec 2026) ----------------------------------------------
+# Volatility compression, then a range break: ATR(14) — as a % of the close, so a long trend's
+# rising price does not read as rising volatility — in the bottom ``squeeze_pct`` % of its last
+# ``pct_window`` days on one of the ``squeeze_within`` bars before the signal; the signal bar closes
+# beyond the prior ``channel_days`` high (low) with a range of at least ``range_mult`` × the previous
+# bar's ATR. Entry at the next open; stop ``stop_atr`` × ATR (1R); stop to breakeven at
+# ``breakeven_at_r``; then trail the ``trail_days`` Donchian low (high) of completed bars; target
+# ``target_r`` R (null = none); out after ``max_hold_days`` sessions. ``squeeze_pct: 100`` (or null)
+# = no compression filter, for the comparison.
+
+def atr_pct_ranks(bars: list[dict], atrs: list[float | None], window: int) -> list[float | None]:
+    """Percentile (0–100) of today's ATR / close among the last ``window`` values, point in time."""
+    vals = [(a / b["close"]) if a and b["close"] else None for a, b in zip(atrs, bars)]
+    out: list[float | None] = [None] * len(vals)
+    for i in range(window - 1, len(vals)):
+        win = vals[i - window + 1:i + 1]
+        if vals[i] is None or any(v is None for v in win):
+            continue
+        out[i] = round(100.0 * sum(1 for v in win if v <= vals[i]) / window, 1)
+    return out
+
+
+def squeeze_signal(bars: list[dict], i: int, p: dict, atrs: list[float | None],
+                   ranks: list[float | None]) -> tuple[int, dict]:
+    """(+1 long / -1 short / 0, detail) for bar ``i`` (its close known; bars after ``i`` unused)."""
+    ch = int(p["channel_days"])
+    if i < ch + 1 or atrs[i - 1] is None:
+        return 0, {}
+    prior = bars[i - ch:i]
+    hi, lo = max(b["high"] for b in prior), min(b["low"] for b in prior)
+    bar = bars[i]
+    side = 1 if bar["close"] > hi else -1 if bar["close"] < lo else 0
+    if side == 0:
+        return 0, {}
+    rng = bar["high"] - bar["low"]
+    if rng < float(p["range_mult"]) * atrs[i - 1]:
+        return 0, {"reason": "no range expansion"}
+    within = int(p.get("squeeze_within", 5))
+    recent = [r for r in ranks[max(0, i - within):i] if r is not None]
+    pct = p.get("squeeze_pct")
+    squeeze = min(recent) if recent else None
+    if pct is not None and float(pct) < 100 and (squeeze is None or squeeze > float(pct)):
+        return 0, {"reason": "no squeeze before the break"}
+    return side, {"channel_high": round(hi, 2), "channel_low": round(lo, 2), "range_atr": round(rng / atrs[i - 1], 2),
+                  "squeeze_rank": squeeze}
+
+
+def simulate_squeeze(bars: list[dict], p: dict, symbol: str, ctx: dict,
+                     start: str | None = None, end: str | None = None) -> list[dict]:
+    closes = [b["close"] for b in bars]
+    dates = [b["ts"][:10] for b in bars]
+    atrs = wilder_atr(bars, int(p["atr_period"]))
+    ranks = atr_pct_ranks(bars, atrs, int(p["pct_window"]))
+    k, trail_n = float(p["stop_atr"]), int(p["trail_days"])
+    be_r = p.get("breakeven_at_r")
+    max_hold = int(p.get("max_hold_days") or 0)
+    warm = max(int(p.get("warmup_bars", 120)), int(p["pct_window"]) + int(p["channel_days"]) + 2)
+    trades: list[dict] = []
+    pos: dict | None = None
+    stop, held = 0.0, 0
+    for i in range(warm, len(bars)):
+        if pos is not None:
+            sign = 1 if pos["direction"] == "long" else -1
+            if dates[i] >= pos["entry_date"]:
+                hit = intrabar_exit(pos, bars[i], stop)
+                if hit:
+                    reason = "breakeven_stop" if hit[1] == "trailing_stop" and abs(stop - pos["entry_price"]) < 1e-9 \
+                        else hit[1]
+                    trades.append(_close_trade(pos, hit[0], dates[i], reason, ctx))
+                    pos = None
+                    continue
+                _excursion(pos, closes[i])
+                held += 1
+                if bars[i].get("partial"):
+                    continue          # a partial bar can stop the trade, never move the stop or time it out
+                if max_hold and held >= max_hold:
+                    if i + 1 < len(bars):
+                        trades.append(_close_trade(pos, bars[i + 1]["open"], dates[i + 1], "time_stop", ctx))
+                        pos = None
+                    continue
+                if be_r and (closes[i] - pos["entry_price"]) * sign >= float(be_r) * pos["_risk_pts"]:
+                    stop = max(stop, pos["entry_price"]) if sign > 0 else min(stop, pos["entry_price"])
+                win = bars[max(0, i - trail_n + 1):i + 1]
+                trail = min(b["low"] for b in win) if sign > 0 else max(b["high"] for b in win)
+                if (trail - stop) * sign > 0 and (closes[i] - trail) * sign > 0:
+                    stop = trail
+            continue
+        if end and dates[i] > end:
+            break
+        if bars[i].get("partial") or atrs[i] is None or i + 1 >= len(bars):
+            continue
+        sig, detail = squeeze_signal(bars, i, p, atrs, ranks)
+        if sig == 0 or (sig > 0 and not p.get("long_enabled", True)) or (sig < 0 and not p.get("short_enabled", True)):
+            continue
+        entry_date = dates[i + 1]
+        if (start and entry_date < start) or (end and entry_date > end):
+            continue
+        direction = "long" if sig > 0 else "short"
+        pos = _open_trade(symbol, direction, entry_date, bars[i + 1]["open"], k * atrs[i], ctx,
+                          {"signal_date": dates[i], "atr": round(atrs[i], 2), "contract": ctx.get("contract"),
+                           **detail})
+        _set_target(pos, p)
+        stop, held = pos["stop"], 0
+        # the entry bar (i + 1) is checked in the next loop pass
+    if pos is not None:
+        trades.append(_mark_open(pos, closes[-1], dates[-1], stop, ctx))
+    return trades
+
+
+def squeeze_state(bars: list[dict], p: dict) -> dict:
+    """Today's numbers for the page: ATR percentile, the channel and whether the last bar broke it."""
+    full = [b for b in bars if not b.get("partial")]
+    need = int(p["pct_window"]) + int(p["channel_days"]) + 2
+    if len(full) < need:
+        return {"signal": None, "reason": f"only {len(full)} daily bars (need {need}+)"}
+    atrs = wilder_atr(full, int(p["atr_period"]))
+    ranks = atr_pct_ranks(full, atrs, int(p["pct_window"]))
+    i = len(full) - 1
+    sig, detail = squeeze_signal(full, i, p, atrs, ranks)
+    ch = full[i - int(p["channel_days"]):i]
+    pct = p.get("squeeze_pct")
+    return {"signal": {1: "long", -1: "short", 0: "flat"}[sig], "date": full[i]["ts"][:10],
+            "close": round(full[i]["close"], 2), "atr": round(atrs[i], 2) if atrs[i] else None,
+            "atr_rank": ranks[i], "squeezed": ranks[i] is not None and pct is not None and ranks[i] <= float(pct),
+            "channel_high": round(max(b["high"] for b in ch), 2), "channel_low": round(min(b["low"] for b in ch), 2),
+            **({"note": detail["reason"]} if detail.get("reason") else {})}
+
+
+SIMULATORS = {"trend_ewma": (simulate_ewma, ewma_state), "tsmom": (simulate_tsmom, tsmom_state),
+              "donchian_squeeze": (simulate_squeeze, squeeze_state)}
+GRID_KEYS = {"donchian_squeeze": ("squeeze_pct", "channel_days", "stop_atr", "target_r", "range_mult", "trail_days"),
+             "trend_ewma": ("fast", "slow", "entry_buffer_atr", "stop_atr"),
              "tsmom": ("blocks", "block_days", "entry_threshold", "stop_atr", "target_r", "breakeven_at_r",
                        "short_size_mult")}
 
