@@ -56,6 +56,8 @@ SETUP_LABEL = {"mcx_trend": "trend pullback (4H trend, 2H pullback, 1H trigger)"
                "nr7": "NR7 breakout (daily narrowest range, 1H close beyond it)",
                "rsi14_fade": "RSI 14 fade (daily RSI 30/70 extreme, 1H reversal)",
                "rsi2_fade": "RSI 2 fade (daily RSI 10/90 extreme, 1H reversal)",
+               "sweep_trend": "liquidity sweep with the trend (level swept, 1H close back, volume)",
+               "sweep_range": "liquidity sweep in a range (level swept, 1H close back, volume)",
                "trendline_bounce": "trendline bounce (daily chart pattern)",
                "trendline_break": "trendline break (daily chart pattern)",
                "triangle_breakout": "triangle breakout (daily chart pattern)",

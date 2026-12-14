@@ -65,7 +65,7 @@ class BatchRunTests(IsolatedStateTestCase, unittest.TestCase):
 
         def rule(key, start, end, split, progress):
             calls.append(key)
-            if key == "vcp":
+            if key == "sweep_proxy":
                 raise RuntimeError("not enough history")
             return [_trade(key, 1.0, "2026-02-02"), _trade(key, -1.0, "2026-04-02", shortlisted=False)], {"run_id": 3}
 
@@ -93,7 +93,7 @@ class BatchRunTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(cash["headline"]["trades"], 1)            # shortlisted only
         self.assertEqual(cash["all_signals"]["trades"], 2)
         self.assertEqual(cash["period"]["train"]["trades"], 1)
-        self.assertEqual(next(j for j in got["jobs"] if j["key"] == "vcp")["status"], "error")
+        self.assertEqual(next(j for j in got["jobs"] if j["key"] == "sweep_proxy")["status"], "error")
 
     def test_validation_and_restart_recovery(self):
         from backend.backtest import batch
@@ -112,9 +112,10 @@ class BatchRunTests(IsolatedStateTestCase, unittest.TestCase):
     def test_covers_every_trading_setup(self):
         from backend.backtest import batch
         keys = {k for k, _ in batch.JOBS}
-        self.assertTrue({"cash_swing", "vcp", "cash_reversal", "stock_futures_proxy", "index_futures_proxy",
-                         "orb_proxy", "nr7_proxy", "nifty_options_proxy", "mcx", "option_spreads", "spreads_v2",
-                         "momentum"} <= keys)
+        self.assertTrue({"cash_swing", "stock_futures_proxy", "index_futures_proxy", "sweep_proxy", "mcx",
+                         "option_spreads", "spreads_v2", "momentum"} <= keys)
+        # 14 Dec 2026: retired books are no longer in the batch
+        self.assertFalse(keys & batch.RETIRED)
 
 
 class Nr7BacktestTests(IsolatedStateTestCase, unittest.TestCase):
@@ -141,7 +142,7 @@ class Nr7BacktestTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(t["signal_ts"], "2026-11-23T09:15:00")
         self.assertEqual((t["status"], t["exit_reason"]), ("closed", "target"))
         self.assertGreater(t["pnl_r"], 1.5)
-        self.assertIn("nr7_proxy", __import__("backend.backtest.engine", fromlist=["SEGMENTS"]).SEGMENTS)
+        self.assertIn("nr7_proxy", __import__("backend.backtest.engine", fromlist=["SEGMENTS"]).RETIRED_SEGMENTS)
 
 
 class Nr7ShadowTests(IsolatedStateTestCase, unittest.TestCase):

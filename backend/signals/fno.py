@@ -29,7 +29,7 @@ from backend.marketdata.candles import bars_for_timeframe, get_candles, resample
 from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.instruments import active_future, ban_status, fno_universe, spot_instrument
 from backend.marketdata.store import MCX_UNDERLYINGS, SCANNED_INDICES
-from backend.signals import events, mcx_engine, mcx_trend, reversal, rsi_extreme
+from backend.signals import events, liquidity_sweep, mcx_engine, mcx_trend, reversal, rsi_extreme
 from backend.signals.cash_swing import (
     _finish_run, _save, _start_run, data_quality, ensure_scan_tables, expected_last_daily_bar,
 )
@@ -425,6 +425,13 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                                  regime=regime["regime"] if regime else None)
         if seg == "mcx":   # 4H regime: the daily chart as background (block strongly against / half risk)
             mcx_engine.apply_daily_context(candidates, mcx_st, regime, daily)
+        sweep_cfg = liquidity_sweep.config_for(icfg.model_extra)
+        if sweep_cfg:   # liquidity sweep + reclaim (shadow, 14 Dec 2026; stock futures + MCX, no index futures)
+            # range fade: the instrument's own regime (MCX: the commodity's, NSE: the stock's daily)
+            own = regime["regime"] if seg == "mcx" else (current_regime(daily)["regime"] if daily else None)
+            candidates += liquidity_sweep.candidates(hourly, daily, sweep_cfg, directions=tuple(icfg.directions),
+                                                     own_regime=own, regime=regime["regime"] if regime else None,
+                                                     nse=exchange == NSE)
         vol_on = volatility.applies(seg)
         if vol_on:
             if exchange == NSE:   # the stock / index's own daily state; NIFTY's as the market

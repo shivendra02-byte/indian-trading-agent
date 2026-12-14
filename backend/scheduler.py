@@ -74,6 +74,15 @@ def _nifty_options_on() -> bool:
         return False
 
 
+def _orb_on() -> bool:
+    """ORB retired 14 Dec 2026 (``orb_enabled: false``): the scheduler no longer queues its scan."""
+    try:
+        from backend.signals.orb import settings
+        return bool(settings()["enabled"])
+    except Exception:
+        return False
+
+
 def _spreads_intraday() -> dict | None:
     """Entry window of the intraday option-spread scan, or None when it's off."""
     try:
@@ -190,7 +199,7 @@ def due_jobs(now: datetime, state: dict) -> list[str]:
             jobs.append(f"scan:{key}")
     bar10 = latest_closed_bar(NSE, "10minute", now)
     synced10 = done.get("candles:NSE:10minute")
-    if (bar10 and synced10 and synced10 >= bar10 and "candles:NSE:10minute" not in jobs
+    if (state.get("orb", True) and bar10 and synced10 and synced10 >= bar10 and "candles:NSE:10minute" not in jobs
             and ORB_FIRST_SIGNAL_END <= bar10.time() <= ORB_LAST_SIGNAL_END
             and state.get("scans_done", {}).get("orb") != bar10):
         jobs.append("scan:orb")
@@ -295,6 +304,7 @@ class MarketDataScheduler:
             "done": self.done,
             "scans_done": self.scans_done,
             "nifty_options": _nifty_options_on(),
+            "orb": _orb_on(),
             "spreads_intraday": _spreads_intraday(),
             "spreads_v2": _spreads_v2(),
             "fhm": _fhm(now.date()),

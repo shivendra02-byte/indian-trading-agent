@@ -475,11 +475,11 @@ class CashScanTests(AlertsOn, IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(len(trades), 1, trades)
         self.assertEqual(trades[0]["data"], "daily_only")
         self.assertIn("pivot", trades[0]["pattern"])
-        self.assertIn("vcp", engine.SEGMENTS)
+        self.assertIn("vcp", engine.RETIRED_SEGMENTS)
         self.assertIsInstance(engine.run_cash_reversal(date(2026, 1, 1), date(2026, 11, 20),
                                                        [{"symbol": "VCPCO", "spot_token": 501}], flat_nifty(bars),
                                                        daily_only=True), list)
-        self.assertIn("cash_reversal", engine.SEGMENTS)
+        self.assertIn("cash_reversal", engine.RETIRED_SEGMENTS)
 
     def test_exit_warning_stored_for_a_held_long_without_alert(self):
         from backend.journal.store import add_records

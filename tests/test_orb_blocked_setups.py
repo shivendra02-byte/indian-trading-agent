@@ -31,8 +31,11 @@ class OrbBlockTests(unittest.TestCase):
         blocks = exp["instruments"]["stock_futures"]["blocked_setups"]
         self.assertIn({"setup": "orb", "directions": ["short"], "regimes": ["STRONG_UP"]}, blocks)
         exp["instruments"]["stock_futures"]["blocked_setups"] = live["instruments"]["stock_futures"]["blocked_setups"]
+        # ORB retired live on 14 Dec 2026: the archived rule set keeps it on so it can still be replayed
+        self.assertTrue(exp["instruments"]["stock_futures"]["orb_enabled"])
+        exp["instruments"]["stock_futures"]["orb_enabled"] = live["instruments"]["stock_futures"]["orb_enabled"]
         self.assertEqual(exp, live)
-        self.assertIn("orb_proxy", experiment_index()["testing"]["orb_no_short_strong_up"]["segments"])
+        self.assertIn("orb_no_short_strong_up", experiment_index()["archived"])
 
 
 class OrbBacktestBlockTests(IsolatedStateTestCase, unittest.TestCase):
