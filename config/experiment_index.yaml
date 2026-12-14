@@ -7,6 +7,9 @@
 # Move a rule set to `archived` once its question is answered.
 
 testing:
+  orb_no_short_strong_up:
+    segments: [orb_proxy]
+    note: "No ORB shorts while NIFTY is STRONG_UP"
   futures_stop_floor_050:
     segments: [stock_futures_proxy, index_futures_proxy]
     note: "No stop closer than 0.5 daily ATR (gap stops)"
