@@ -567,7 +567,8 @@ def usage_today(today: date) -> dict:
                             "reserved": (g.ai_panel.reserved_after[book].model_dump()
                                          if book in g.ai_panel.reserved_after else None)}
                      for book in REVIEW_BOOKS},
-        "shadow_strategies": list(g.shadow_strategies),
+        "shadow_strategies": list(g.shadow_strategies)
+        + [f"{seg}:{setup}" for seg, sts in g.shadow_setups_by_book.items() for setup in sts],
         "approved_today": _count(_counted("decision = ? AND signal_date = ?")[0],
                                  (APPROVED, today.isoformat(), *uncounted_segments())),
         "max_new_trades_day": g.limits.max_new_trades_day,

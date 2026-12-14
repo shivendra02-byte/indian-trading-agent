@@ -26,6 +26,9 @@ type Stats = {
   days?: number;
   evidence?: boolean;
   ratios_hidden?: boolean;
+  // 14 Dec 2026: ₹ per R on losing / winning trades (MCX lots can risk up to 3.5%, so R hides ₹)
+  rupees_per_r_loss?: number | null;
+  rupees_per_r_win?: number | null;
 };
 type LiveVsBacktest = {
   backtest_run: number | null;
@@ -60,6 +63,7 @@ type Expectation = {
   all_trackable: Stats | null;
 };
 type Summary = {
+  retired_closes?: { n: number; pnl_r: number; pnl_rupees: number; by_setup: Record<string, number> };
   week_start: string;
   week_end: string;
   min_sample: number;
@@ -159,7 +163,7 @@ const BOOK_LABEL: Record<string, string> = {
   shadow_strategies: "Shadow strategies (on trial, never alerted)",
   near_miss: "Near misses (failed one context check, watch ideas)",
   taken: "Marked as taken by you",
-  all: "All closed records",
+  all: "Everything tracked, all books mixed (don't judge the rules on this)",
 };
 
 const VIEW_LABEL: Record<string, string> = {
@@ -185,7 +189,7 @@ function StatsRows({ rows }: { rows: [string, Stats | null | undefined][] }) {
       <table className="w-full text-xs">
         <thead className="text-muted-foreground">
           <tr>
-            {["Group", "Trades", "Days", "Win", "Avg R", "PF", "₹", "Sharpe", "Sortino"].map((h) => (
+            {["Group", "Trades", "Days", "Win", "Avg R", "PF", "₹", "₹/R lost · won", "Sharpe", "Sortino"].map((h) => (
               <th key={h} className={`px-2 py-1 font-medium ${h === "Group" ? "text-left" : "text-right"}`}>{h}</th>
             ))}
           </tr>
@@ -195,7 +199,7 @@ function StatsRows({ rows }: { rows: [string, Stats | null | undefined][] }) {
             <tr key={label} className="border-t">
               <td className="px-2 py-1">{label}</td>
               {!s || s.n === 0 ? (
-                <td colSpan={8} className="px-2 py-1 text-right text-muted-foreground">no closed trades</td>
+                <td colSpan={9} className="px-2 py-1 text-right text-muted-foreground">no closed trades</td>
               ) : (
                 <>
                   <td className="px-2 py-1 text-right">
@@ -209,6 +213,16 @@ function StatsRows({ rows }: { rows: [string, Stats | null | undefined][] }) {
                   <td className={`px-2 py-1 text-right ${(s.avg_r ?? 0) < 0 ? "text-red-600" : "text-emerald-600"}`}>{s.avg_r}R</td>
                   <td className="px-2 py-1 text-right">{s.profit_factor ?? "—"}</td>
                   <td className="px-2 py-1 text-right">{s.pnl_rupees?.toLocaleString("en-IN") ?? "—"}</td>
+                  <td
+                    className={`px-2 py-1 text-right ${
+                      (s.rupees_per_r_loss ?? 0) > 1.25 * (s.rupees_per_r_win ?? Infinity) ? "text-red-600" : ""
+                    }`}
+                    title="₹ per R on losing trades · on winning trades. Red: a lost R costs well over a won R earns"
+                  >
+                    {s.rupees_per_r_loss != null || s.rupees_per_r_win != null
+                      ? `${s.rupees_per_r_loss?.toLocaleString("en-IN") ?? "—"} · ${s.rupees_per_r_win?.toLocaleString("en-IN") ?? "—"}`
+                      : "—"}
+                  </td>
                   {/* 5 Dec 2026: ratios from a week or a few clustered days are noise (a Sortino of 38,493) */}
                   <td className="px-2 py-1 text-right">{isEvidence(s) ? (s.sharpe_annual ?? "—") : "—"}</td>
                   <td className="px-2 py-1 text-right">{isEvidence(s) ? (s.sortino_annual ?? "—") : "—"}</td>
@@ -375,6 +389,12 @@ export default function PostmortemPage() {
                   e.shortlisted,
                 ] as [string, Stats | null]),
               ]} />
+              {(s.retired_closes?.n ?? 0) > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Left out of every number: {s.retired_closes?.n} records closed because their book was retired
+                  (at their last price, {s.retired_closes?.pnl_r}R) — not results of the rules.
+                </p>
+              )}
               <p className="text-xs text-muted-foreground">
                 You marked {s.user_marked.taken} taken and {s.user_marked.skipped} skipped;{" "}
                 {s.user_marked.unmarked_paper} shortlisted trades are unmarked (mark them on the Trade Journal page).

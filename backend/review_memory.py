@@ -111,7 +111,8 @@ def live_books() -> dict:
     return {
         "retired_books": sorted(segments),
         "retired_setups": sorted(f"{seg}:{setup}" for seg, setup in setups) + sorted(retired_any_segment_setups()),
-        "shadow_only": sorted(cfg.global_.shadow_strategies),
+        "shadow_only": sorted(cfg.global_.shadow_strategies)
+        + sorted(f"{seg}:{setup}" for seg, sts in cfg.global_.shadow_setups_by_book.items() for setup in sts),
         "experiments_being_tested": {name: (v or {}).get("note") for name, v in idx["testing"].items()},
         "experiments_archived": idx["archived"],
     }

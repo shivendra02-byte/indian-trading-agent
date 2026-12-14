@@ -30,10 +30,16 @@ def shadow_clause(book: str) -> tuple[str | None, tuple]:
     if book == "all":
         return None, ()
     from backend.decision.config import get_config
-    names = tuple(get_config().global_.shadow_strategies) or ("",)
+    g = get_config().global_
+    names = tuple(g.shadow_strategies) or ("",)
     marks = ", ".join("?" * len(names))
-    cond = f"(segment IN ({marks}) OR setup IN ({marks}))"
-    return (cond if book == "shadow" else f"NOT {cond}"), names + names
+    parts, params = [f"segment IN ({marks})", f"setup IN ({marks})"], list(names + names)
+    for seg, setups in sorted(g.shadow_setups_by_book.items()):   # 14 Dec 2026: per-book shadow setups
+        if setups:
+            parts.append(f"(segment = ? AND setup IN ({', '.join('?' * len(setups))}))")
+            params += [seg, *setups]
+    cond = "(" + " OR ".join(parts) + ")"
+    return (cond if book == "shadow" else f"NOT {cond}"), tuple(params)
 
 
 @router.get("")

@@ -241,8 +241,23 @@ def decision_text(label: str, d: dict, pv: float | None, contract: str | None, o
     return "\n".join(lines)
 
 
+def also_held(key: str, symbol: str, open_trades: list[dict] | None = None) -> str | None:
+    """One line naming the other research books already holding ``symbol`` (14 Dec 2026): when
+    NATGASMINI is long in three books, acting on every alert would triple one bet."""
+    from backend.research import config as rcfg
+    from backend.research import journal
+    rows = open_trades if open_trades is not None else journal.list_trades(status="open", limit=5000)
+    strategies = rcfg.load().get("strategies") or {}
+    found = sorted({f"{(strategies.get(t['strategy']) or {}).get('label', t['strategy'])} {t['direction']}"
+                    for t in rows if t.get("symbol") == symbol and t.get("strategy") != key
+                    and t.get("status", "open") == "open"})
+    if not found:
+        return None
+    return "Already held in: " + "; ".join(found) + " — the same bet, count it once when you size"
+
+
 def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] | None = None,
-           bars_for=None, ctx_for=None, send=None) -> dict:
+           bars_for=None, ctx_for=None, send=None, open_elsewhere: list[dict] | None = None) -> dict:
     """Send what is new for strategy ``key``. Never raises for one bad message."""
     from backend.research import config as rcfg
     from backend.research import journal
@@ -262,6 +277,13 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
     sent = _sent(key)
     out = {"sent": 0, "failed": 0, "messages": []}
     ctxs: dict[str, dict] = {}
+
+    def overlap(symbol: str) -> list[str]:
+        try:
+            line = also_held(key, symbol, open_elsewhere)
+        except Exception:
+            return []
+        return [line] if line else []
 
     def ctx(symbol: str) -> dict:
         if symbol not in ctxs:
@@ -287,12 +309,13 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
         new_entry = str(t.get("entry_date") or "") >= start
         if new_entry and (ref, "entry") not in sent:
             go(ref, "entry", "\n".join([_head(label), f"{t['symbol']}: {_arrow(t['direction'])} filled",
-                                        *_trade_lines(t, c, one_r, capital)]))
+                                        *_trade_lines(t, c, one_r, capital), *overlap(t["symbol"])]))
         if not new_entry and t.get("status") == "open" and (ref, "open") not in sent:
             stop_now = (t.get("extra") or {}).get("stop_now")
             go(ref, "open", "\n".join([_head(label), f"{t['symbol']}: {_arrow(t['direction'])} already open",
                                        *_trade_lines(t, c, one_r, capital)]
-                                      + ([f"Stop now {stop_now:,.2f}"] if stop_now else [])), stop_now)
+                                      + ([f"Stop now {stop_now:,.2f}"] if stop_now else [])
+                                      + overlap(t["symbol"])), stop_now)
         if t.get("status") == "open" and risk > 0:
             stop_now = (t.get("extra") or {}).get("stop_now")
             if stop_now is not None:
@@ -324,5 +347,6 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
         if (ref, "decision") in sent:
             continue
         c = ctx(d["symbol"])
-        go(ref, "decision", decision_text(label, d, c.get("pv"), c.get("contract"), one_r, capital))
+        go(ref, "decision", "\n".join([decision_text(label, d, c.get("pv"), c.get("contract"), one_r, capital),
+                                        *overlap(d["symbol"])]))
     return out

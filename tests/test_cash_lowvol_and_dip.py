@@ -10,7 +10,7 @@ import unittest
 from datetime import date, datetime
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import CashBooksLive, IsolatedStateTestCase
 from tests.test_signals import make_bars, uptrend
 
 
@@ -107,7 +107,7 @@ class LowvolMomTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("not a rebalance day", out["reason"])
 
 
-class RulesOnlyPanelTests(IsolatedStateTestCase, unittest.TestCase):
+class RulesOnlyPanelTests(CashBooksLive, IsolatedStateTestCase, unittest.TestCase):
     NOW = datetime(2026, 11, 30, 16, 0)
 
     def setUp(self):
@@ -167,7 +167,16 @@ class RulesOnlyPanelTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(out["approved"], ["AAA"])
 
 
-class BookConfigTests(IsolatedStateTestCase, unittest.TestCase):
+class BookConfigTests(CashBooksLive, IsolatedStateTestCase, unittest.TestCase):
+    def test_books_are_shadow_since_dec14(self):
+        from backend.decision.config import get_config
+        from backend.journal.panel import is_rules_only
+        g = get_config().global_
+        g.shadow_strategies = g.shadow_strategies + ["winner_dip", "lowvol_mom"]   # undone by CashBooksLive
+        for seg in ("winner_dip", "lowvol_mom"):
+            self.assertTrue(g.is_shadow(seg, seg))
+        self.assertFalse(is_rules_only("lowvol_mom"))      # a shadow book is never approved by rules
+
     def test_books_registered_and_high52_retired(self):
         from backend.backtest import batch, engine
         from backend.decision.config import get_config

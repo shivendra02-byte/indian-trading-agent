@@ -117,7 +117,7 @@ global:
       enabled: true
       max_per_day: 4
       max_per_scan: 1
-      exclude: [fhm, sweep_trend, sweep_range]   # 9 Dec 2026: first-half-hour momentum is shadow but not sent as an idea; 14 Dec: nor the liquidity sweep (quiet shadow)
+      exclude: [fhm, sweep_trend, sweep_range, winner_dip, lowvol_mom, pullback_wide, rsi14_fade, rsi2_fade]   # 9 Dec 2026: first-half-hour momentum is shadow but not sent as an idea; 14 Dec: nor the liquidity sweep (quiet shadow) nor the books moved to shadow after batch #3
   volatility:                      # 9 Dec 2026: volatility state per instrument + its market, separate from the direction regime (backend/signals/volatility.py). OFF live — rule sets vol_states*
     enabled: false
     books: [cash_swing, winner_dip, sector_leaders, high52, stock_futures, index_futures, mcx, option_spreads]
@@ -158,6 +158,13 @@ global:
     - cash_swing                   # 4 Dec 2026 trim: flat before costs (batch #1: 45 trades, 0.00R) → shadow until a trimmed version proves itself
     - sweep_trend                  # 14 Dec 2026: liquidity sweep + reclaim (stock futures, MCX), shadow until backtested
     - sweep_range
+    - winner_dip                   # 14 Dec 2026 (batch #3, 2023-2026 after costs): 389 trades, -0.137R, negative every year -> shadow
+    - lowvol_mom                   # 14 Dec 2026 (batch #3): 117 trades, -0.184R, negative every year -> shadow
+  shadow_setups_by_book:           # 14 Dec 2026: shadow in one book only (other books keep the setup live)
+    stock_futures:
+      - pullback_wide              # batch #3: 74 trades, 16% wins, -0.49R (index futures / MCX keep it)
+      - rsi14_fade                 # batch #3 RSI fade on stock futures: 234 trades, -0.07R (MCX keeps it)
+      - rsi2_fade
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
     interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
     atr_period: 14
@@ -360,7 +367,8 @@ instruments:
       min_daily_bars: 210          # the 200-day average needs them
     liquidity_sweep: &liquidity_sweep   # liquidity sweep + reclaim + volume (asked 14 Dec 2026; backend/signals/liquidity_sweep.py), SHADOW
       enabled: true                # stock futures + MCX minis only (no index futures); journal-tracked, no AI review, no alert
-      setups: [sweep_trend, sweep_range]   # each its own book: trend = sweep against the daily trend, reclaim with it;
+      setups: [sweep_range]        # 14 Dec 2026: sweep_trend retired (batch #3: stock futures 1,420 trades -0.16R, MCX 30 -0.09R);
+                                   # sweep_trend = sweep against the daily trend, reclaim with it (still a known setup for rule sets);
                                    # range = fade a range edge while the instrument's own regime is SIDEWAYS
       swing_bars: 2                # levels: confirmed 1H swings (2 bars each side) of the last 60 bars ...
       level_lookback: 60
