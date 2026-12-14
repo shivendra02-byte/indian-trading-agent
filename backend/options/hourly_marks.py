@@ -120,3 +120,25 @@ def first_hit(sp: dict, day: str, prev_chain: list[dict], hourly: HourlyIndex, r
             if hit(v):
                 return at.isoformat(timespec="minutes"), round(v, 2)
     return None
+
+
+def chain_at(prev_chain: list[dict], ratio: float, at: datetime, expiry: str, r: float) -> list[dict]:
+    """The previous day's chain re-priced at ``at`` (11 Dec 2026, spread trigger backtest): the forward
+    moves with the index (``ratio`` = index now ÷ its previous close), each strike keeps its implied
+    volatility from that chain and time to expiry shrinks to ``at``. Price, delta and forward are
+    replaced; strikes without an IV are left out. Used to price an intraday entry at the signal time
+    instead of on that day's closing prices (which already know the rest of the day)."""
+    f_prev = chain_forward(prev_chain)
+    if not f_prev or not ratio:
+        return []
+    F, T = f_prev * ratio, _years_to_expiry(at, expiry)
+    out = []
+    for row in prev_chain:
+        iv, kind = row.get("iv"), row.get("opt_type")
+        if not iv or kind not in ("CE", "PE"):
+            continue
+        p = round(black76.price(F, row["strike"], T, r, iv, kind), 2)
+        out.append({**row, "close": p, "settle": p, "forward": F,
+                    "delta": black76.greeks(F, row["strike"], T, r, iv, kind)["delta"],
+                    "priced_at": at.isoformat(timespec="minutes")})
+    return out

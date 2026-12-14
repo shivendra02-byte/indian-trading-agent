@@ -12,10 +12,14 @@ How a variant is replayed, per index:
 * every completed 15-minute bar in the entry window is evaluated with only the bars completed by
   its end (1H, 4H resampled from 1H, 15m; 15m resampled from stored 5-minute bars when no 15m
   history is stored); one spread per index at a time, as live;
-* a signal is priced on that day's **end-of-day** option chain (no intraday chains are stored) with
-  the live strike, credit, VIX and sizing rules (``spreads.candidate``), then followed on daily
-  closes: take profit / stop on the day's chain, the invalidation level on that day's 1H closes
-  (exit at that day's close value), and the time exit;
+* a signal is priced at the signal time (11 Dec 2026): the previous session's stored chain, repaired
+  (``spread_v2.repair_chain``) and re-priced with Black-76 at the signal bar's index level
+  (``hourly_marks.chain_at``), with the live strike, credit, VIX and sizing rules
+  (``spreads.candidate``) — before, it used that day's closing prices, which already knew the rest
+  of the day. Without a previous chain it falls back to the day's close (counted in ``entry_pricing``);
+* it is then followed on each 1H open/close of the index with the legs re-priced the same way
+  (take profit / stop, invalidation on 1H closes; from the signal onwards on the entry day), then on
+  the day's closing chain (take profit / stop / time exit);
 * costs from the research cost model.
 
 SENSEX follows NIFTY's bars (as live). Limitations are listed with every result.
@@ -206,6 +210,88 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
 
     from backend.options.spreads import (HIGH_VOL_EFFECTIVE, _vix_sessions_before, high_vol_cfg,
                                          high_vol_sizing, high_vol_state)
+    from backend.decision.config import get_config
+    from backend.options.hourly_marks import (HourlyIndex, chain_at, chain_forward, estimate_value,
+                                              leg_vols, _years_to_expiry)
+    from backend.options.spread_v2 import repair_chain
+
+    rate = get_config().global_.option_data.risk_free_rate
+    hourly = HourlyIndex()
+    hold_entry = bool(cfg.get("hold_entry_day", True))
+    repaired: dict[tuple[str, str, str], list[dict]] = {}
+
+    def prev_session(day: date) -> date:
+        p_ = day - timedelta(days=1)
+        while not is_trading_day(p_):
+            p_ -= timedelta(days=1)
+        return p_
+
+    def repaired_chain(symbol: str, day: str, expiry: str) -> list[dict]:
+        key = (symbol, day, expiry)
+        if key not in repaired:
+            ch = store.chain(symbol, day, expiry)
+            repaired[key] = repair_chain(ch, rate) if ch else []
+        return repaired[key]
+
+    def close_before(daily: list[dict], day: str) -> float | None:
+        i = bisect.bisect_left([b["ts"][:10] for b in daily], day)
+        return daily[i - 1]["close"] if i else None
+
+    def close_trade(book: dict, iso: str, val: float, reason: str, eod_chain: list[dict], check: str) -> dict:
+        prices = sp_mod._prices(eod_chain) if eod_chain else None
+        cost = cost_points(book, prices, costs)
+        res = sp_mod.pnl(book, val, vcfg)
+        one_r = sp_mod.one_r_points(book, vcfg)
+        net = res["pnl_points"] - cost
+        out = {k: v for k, v in book.items() if not k.startswith("_")}
+        return {**out, "exit_date": iso, "exit_value": round(val, 2), "exit_reason": reason, "stop_check": check,
+                "pnl_points": round(net, 2), "pnl_r": round(net / one_r, 3) if one_r else 0.0,
+                "pnl_inr": round(net * book["lot_size"] * book["lots"], 0)}
+
+    def follow(book: dict, iso: str, src: str, entry_day: bool) -> dict | None:
+        """One day of an open spread. Take profit / stop on each 1H open and close of the index with
+        the legs re-priced (Black-76 at the previous day's IVs, ``hourly_marks``), the invalidation on
+        each 1H close (none on the entry day while ``hold_entry_day``), then the day's closing chain
+        (take profit / stop / time exit). On the entry day only prices after the signal count."""
+        use_inval = var.get("use_invalidation", True) and not (entry_day and hold_entry)
+        eod = store.chain(book["symbol"], iso, book["expiry"])
+        vol_chain = book.get("_vol_chain") or []
+        bars, prev_close = hourly.bars(book["symbol"], iso)
+        vols = leg_vols(book["legs"], vol_chain) if vol_chain else None
+        f_prev = chain_forward(vol_chain) if vol_chain else None
+        hourly_ok = bool(bars and prev_close and vols and f_prev)
+        debit = sp_mod.is_debit(book["strategy"])
+        width = float(book.get("width") or 0)
+        if hourly_ok:
+            after = book.get("_entry_at") if entry_day else None
+            for b in bars:
+                start_ = datetime.fromisoformat(b["ts"])
+                points = []
+                if after is None or start_ >= after:
+                    points.append((b["open"], start_, False))
+                if after is None or start_ + timedelta(hours=1) > after:
+                    points.append((b["close"], start_ + timedelta(hours=1), True))
+                for px, at, is_close in points:
+                    v = estimate_value(book["legs"], vols, f_prev * px / prev_close,
+                                       _years_to_expiry(at, book["expiry"]), rate, debit)
+                    if width:
+                        v = min(v, width)
+                    reason = sp_mod.exit_check(book, v, iso, "9999-12-31", vcfg)
+                    if not reason and is_close and use_inval and invalidated(book["invalid"], book["direction"], px):
+                        reason = "invalidated"
+                    if reason:
+                        return close_trade(book, iso, round(v, 2), reason, eod, f"1h {at:%H:%M}")
+        val = sp_mod.value(book["legs"], sp_mod._prices(eod), debit)
+        reason = sp_mod.exit_check(book, val, iso, book["exit_by"], vcfg)
+        if not reason and val is not None and not hourly_ok and use_inval and any(
+                invalidated(book["invalid"], book["direction"], b["close"]) for b in h1_by_day[src][iso]):
+            reason = "invalidated"
+        if reason and val is not None:
+            return close_trade(book, iso, val, reason, eod, "close")
+        if eod:
+            book["_vol_chain"] = repair_chain(eod, rate)
+        return None
+
     results = []
     for vi, var in enumerate(variants):
         mcfg = {**base_mtf, "pullback_touch_atr": float(var["pullback_touch_atr"]),
@@ -213,6 +299,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
         vcfg = variant_cfg(cfg, var, symbols)
         hv_days = int(high_vol_cfg(cfg)["vix_rise_days"])
         trades, signals, skipped = [], 0, defaultdict(int)
+        pricing_counts: dict[str, int] = defaultdict(int)
         first_day: dict[str, date] = {}
         for symbol in symbols:
             src = trend_of[symbol]
@@ -231,21 +318,10 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     continue
                 if progress:
                     progress(f"{var['name']} · {symbol} · {iso} ({vi + 1}/{len(variants)})")
-                if book:            # follow the open spread on this day's close and 1H closes
-                    chain = store.chain(symbol, iso, book["expiry"])
-                    val = sp_mod.value(book["legs"], sp_mod._prices(chain), sp_mod.is_debit(book["strategy"]))
-                    reason = sp_mod.exit_check(book, val, iso, book["exit_by"], vcfg)
-                    if not reason and val is not None and var.get("use_invalidation", True) and any(
-                            invalidated(book["invalid"], book["direction"], b["close"]) for b in h1_by_day[src][iso]):
-                        reason = "invalidated"
-                    if reason and val is not None:
-                        cost = cost_points(book, sp_mod._prices(chain), costs)
-                        res = sp_mod.pnl(book, val, vcfg)
-                        one_r = sp_mod.one_r_points(book, vcfg)
-                        net = res["pnl_points"] - cost
-                        trades.append({**book, "exit_date": iso, "exit_value": round(val, 2), "exit_reason": reason,
-                                       "pnl_points": round(net, 2), "pnl_r": round(net / one_r, 3) if one_r else 0.0,
-                                       "pnl_inr": round(net * book["lot_size"] * book["lots"], 0)})
+                if book:            # follow the open spread: 1H re-priced marks, then the day's close
+                    closed = follow(book, iso, src, entry_day=False)
+                    if closed:
+                        trades.append(closed)
                         book = None
                 if book:
                     d += timedelta(days=1)
@@ -269,6 +345,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     out = evaluate(eff, h1_now, vh4.upto(now, 150), vm15.upto(now, 120), now, mcfg)
                     if out.get("signal"):
                         fired = out["signal"]
+                        fired_at, fired_level = vm15.ends[k], vm15.bars[k]["close"]
                         break
                 if regime == "HIGH_VOL" and var.get("high_vol") and not fired and hv_state:
                     skipped[f"HIGH_VOL {hv_state.replace('_', ' ')}: no signal"] += 1
@@ -288,8 +365,27 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     d += timedelta(days=1)
                     continue
                 ccfg = {**vcfg, **high_vol_sizing(hv_state, cfg)} if hv_state else vcfg
-                c = sp_mod.candidate(symbol, d, ccfg, lambda day, e: store.chain(symbol, day, e), lambda day: exps,
-                                     eff, store.vix_on(iso))
+                # 11 Dec 2026: price the entry at the signal time — the previous session's chain re-priced
+                # with Black-76 at the index level of the signal bar — instead of on today's closing prices.
+                prev_iso = prev_session(d).isoformat()
+                prev_close = close_before(data[src]["daily"], iso)
+                ratio = fired_level / prev_close if prev_close else None
+                prev_exps = [e for e in store.expiries(symbol, prev_iso) if e >= iso] if ratio else []
+                vol_chains: dict[str, list[dict]] = {}
+
+                def at_signal(day, e, _p=prev_iso, _r=ratio, _at=fired_at, _vc=vol_chains):
+                    base_chain = repaired_chain(symbol, _p, e)
+                    _vc[e] = base_chain
+                    return chain_at(base_chain, _r, _at, e, rate) if base_chain else []
+
+                pricing = "signal_time"
+                c = sp_mod.candidate(symbol, d, ccfg, at_signal, lambda day: prev_exps,
+                                     eff, store.vix_on(prev_iso)) if prev_exps else None
+                if c is None or (not c["ok"] and not vol_chains.get(c.get("expiry") or "")):
+                    pricing = "day_close"          # no usable previous chain: the old end-of-day pricing
+                    c = sp_mod.candidate(symbol, d, ccfg, lambda day, e: store.chain(symbol, day, e),
+                                         lambda day: exps, eff, store.vix_on(iso))
+                pricing_counts[pricing] += 1
                 if not c["ok"]:
                     skipped[sp_mod._skip_key(c["reason"], c.get("strategy"))] += 1
                     d += timedelta(days=1)
@@ -298,12 +394,20 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                                           "lot_size", "lots", "regime", "vix", "exit_by")}
                 book.update(direction=fired["direction"], invalid=fired.get("invalid"), signal_ts=fired["signal_ts"],
                             regime=f"HIGH_VOL {hv_state.replace('_', ' ')}" if hv_state else regime,
-                            days_to_expiry=(date.fromisoformat(c["expiry"]) - d).days)
+                            days_to_expiry=(date.fromisoformat(c["expiry"]) - d).days, entry_pricing=pricing,
+                            entry_at=fired_at.isoformat(timespec="minutes"))
+                book["_entry_at"] = fired_at
+                book["_vol_chain"] = (vol_chains.get(c["expiry"]) if pricing == "signal_time"
+                                      else repaired_chain(symbol, prev_iso, c["expiry"]))
+                closed = follow(book, iso, src, entry_day=True)     # the rest of the entry day
+                if closed:
+                    trades.append(closed)
+                    book = None
                 d += timedelta(days=1)
             if book:
                 skipped["still open at the end"] += 1
         results.append({"variant": var, "signals": signals, "trades": trades, "skipped": dict(skipped),
-                        "first_day": first_day})
+                        "first_day": first_day, "pricing": dict(pricing_counts)})
 
     def stats(rows: list[dict]) -> dict:
         s = sp_mod._stats(rows)
@@ -341,9 +445,13 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                                      for k in sorted({x.get("days_to_expiry") for x in t if x.get("days_to_expiry") is not None})},
                "by_exit": {k: stats([x for x in t if x["exit_reason"] == k])
                            for k in sorted({x["exit_reason"] for x in t})},
+               "entry_pricing": r["pricing"],
+               "by_stop_check": {k: stats([x for x in t if (x.get("stop_check") or "close").split(" ")[0] == k])
+                                 for k in sorted({(x.get("stop_check") or "close").split(" ")[0] for x in t})},
                "skipped": dict(sorted(r["skipped"].items(), key=lambda kv: -kv[1])),
                "trades": [{k: x.get(k) for k in ("symbol", "signal_ts", "strategy", "regime", "days_to_expiry", "credit",
-                                                 "width", "exit_date", "exit_reason", "pnl_r", "pnl_inr")} for x in t][-60:]}
+                                                 "width", "entry_pricing", "exit_date", "exit_reason", "stop_check",
+                                                 "pnl_r", "pnl_inr")} for x in t][-60:]}
         if split_date:
             cut = split_date.isoformat()
             row["by_period"] = {"train": stats([x for x in t if x["signal_date"] < cut]),
@@ -353,9 +461,13 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
             "split_date": split_date.isoformat() if split_date else None, "coverage": coverage,
             "variants": out_rows,
             "limitations": [
-                "Entries are priced on the signal day's closing option prices (no intraday option history is stored).",
-                "Take profit and stop are checked on daily closes; the invalidation on that day's 1H closes, exiting "
-                "at the close.",
+                "Entries are priced at the signal time: the previous session's option chain re-priced with Black-76 "
+                "at the signal bar's index level (each strike keeps its implied volatility). An intraday IV change is "
+                "not modelled. Where no previous chain is stored the entry falls back to the day's closing prices "
+                "(see entry pricing).",
+                "Take profit, stop and the invalidation are checked on each 1H open/close of the index with the legs "
+                "re-priced the same way (from the signal onwards on the entry day; no invalidation exit on the entry "
+                "day while hold_entry_day is on), then on the day's closing chain. Hourly values are estimates.",
                 "Only days with stored 1H and 15-minute (or 5-minute) index bars can signal — see coverage.",
                 "RBI/Budget before expiry blocks the spread here (live opens it at half size).",
                 "SENSEX uses NIFTY's bars and regime; BANKNIFTY needs its own 15-minute/5-minute history.",
