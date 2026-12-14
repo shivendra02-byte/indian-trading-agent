@@ -40,10 +40,10 @@ class WorkbookTests(IsolatedStateTestCase, unittest.TestCase):
                 if n.endswith(".xml") or n.endswith(".rels"):
                     ET.fromstring(z.read(n))            # every part is well-formed XML
             summary = z.read("xl/worksheets/sheet1.xml").decode()
-            trades = z.read("xl/worksheets/sheet7.xml").decode()
+            trades = z.read("xl/worksheets/sheet8.xml").decode()
         sheet_names = [s.get("name") for s in wb.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")]
         self.assertEqual(sheet_names, ["Summary", "Train vs test", "By year", "By regime", "By setup", "By exit",
-                                       "Trades", "Notes"])
+                                       "How far trades got", "Trades", "Notes"])
         self.assertIn("Cash swing", summary)
         self.assertIn("MCX &amp; &lt;gold&gt;", summary)       # escaped
         self.assertIn("error: no data", summary)

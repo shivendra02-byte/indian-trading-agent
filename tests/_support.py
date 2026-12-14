@@ -137,6 +137,18 @@ class BeforeDec8:
         self.addCleanup(cm.__exit__, None, None, None)
 
 
+class CashBooksLive:
+    """14 Dec 2026: dip in a winner and low-vol momentum moved to shadow after batch #3. Tests of
+    their live behaviour (AI review, rules-only approval) take them out of the shadow list."""
+    def setUp(self):
+        super().setUp()
+        from backend.decision.config import get_config
+        g = get_config().global_
+        old = list(g.shadow_strategies)
+        g.shadow_strategies = [s for s in old if s not in ("winner_dip", "lowvol_mom")]
+        self.addCleanup(setattr, g, "shadow_strategies", old)
+
+
 class AlertsOn:
     """11 Dec 2026: the alerts section (RSI divergence, chart patterns + their trades, exit warnings)
     was retired in the live YAML. Tests of those features switch them back on."""

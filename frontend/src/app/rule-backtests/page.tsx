@@ -120,17 +120,17 @@ type HistoryProgress = {
 };
 
 const SEGMENT_LABEL: Record<string, string> = {
-  winner_dip: "Dip in a winner (daily, cash) — live",
-  lowvol_mom: "Low-vol momentum portfolio (monthly, cash) — live",
+  winner_dip: "Dip in a winner (daily, cash) — shadow",
+  lowvol_mom: "Low-vol momentum portfolio (monthly, cash) — shadow",
   cash_swing: "Cash swing (daily) — shadow",
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
   high52: "52-week-high breakout (daily, cash) — retired",
-  stock_futures_proxy: "Stock futures 1H: pullback, breakout, range + pullback wide, 10-bar breakout — live",
+  stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — live (pullback wide shadow)",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — live",
   orb_proxy: "Stock ORB on stocks in play (10-min) — retired",
   fhm_proxy: "First-half-hour momentum (NIFTY/BANKNIFTY 10-min, MCX 1H) — shadow",
-  rsi_fade_proxy: "RSI fade with 200-day filter (daily extreme, 1H entry) — live",
-  sweep_proxy: "Liquidity sweep + reclaim (stock futures 1H; MCX in the MCX replay) — shadow",
+  rsi_fade_proxy: "RSI fade with 200-day filter (stock futures; MCX live) — shadow",
+  sweep_proxy: "Liquidity sweep + reclaim, range only (stock futures 1H; MCX in the MCX replay) — shadow",
   cup_handle: "Cup & handle (daily) — retired",
   wolfe: "Wolfe Wave (daily, cash) — retired",
   cash_reversal: "Trend reversal (daily, cash) — retired",

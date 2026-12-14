@@ -218,10 +218,29 @@ def tag_trade(rec: dict, bars_after: list[dict] | None = None, event_names: list
 
 # --- weekly summary ----------------------------------------------------------------------
 
-def _closed_between(first: date, last: date) -> list[dict]:
+def _closed_between(first: date, last: date, retired: bool = False) -> list[dict]:
+    """Closed records of the period. 14 Dec 2026: records closed because their book was retired
+    (``exit_reason = 'retired'``, closed at the tracker's last price) are not outcomes of the rules,
+    so they are left out of every stat; ``retired=True`` returns only those."""
     rows = list_records("track_status = 'closed' AND substr(exit_ts, 1, 10) BETWEEN ? AND ?",
                         (first.isoformat(), last.isoformat()), limit=100_000)
+    rows = [r for r in rows if (r.get("exit_reason") == RETIRED_EXIT) == retired]
     return dedupe_same_trade(rows)   # 3 Dec 2026: two setups on one bar with the same levels = one trade
+
+
+RETIRED_EXIT = "retired"
+
+
+def _rupees_per_r(rows: list[dict]) -> dict:
+    """₹ per R on losing and on winning trades (14 Dec 2026). They differ when the books size
+    differently: an MCX lot may risk up to 3.5% of capital, so its 1R is worth 2–3.5× a normal 1R,
+    and a book slightly negative in R can be the largest loss in rupees."""
+    out = {}
+    for name, keep in (("loss", lambda r: r < 0), ("win", lambda r: r > 0)):
+        rs = [r for r in rows if r.get("pnl_r") is not None and r.get("pnl_rupees") is not None and keep(r["pnl_r"])]
+        total_r = sum(abs(r["pnl_r"]) for r in rs)
+        out[f"rupees_per_r_{name}"] = round(sum(abs(r["pnl_rupees"]) for r in rs) / total_r) if total_r > 0.05 else None
+    return out
 
 
 def _is_shadow_strategy(rec: dict) -> bool:
@@ -245,6 +264,7 @@ def _stats(rows: list[dict]) -> dict:
     (a Sortino of 38,493 on 5 Dec 2026)."""
     rows = [r for r in rows if r.get("pnl_r") is not None]
     out = stats(rows)
+    out.update(_rupees_per_r(rows))
     days = len({(r.get("signal_date") or r.get("signal_ts") or "")[:10] for r in rows})
     out["days"] = days
     out["evidence"] = bool(out["n"] >= MIN_SAMPLE and days >= MIN_DAYS)
@@ -513,6 +533,7 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
     near = [r for r in closed if _book(r) == "near_miss"]
     taken = [r for r in closed if r.get("user_action") == "taken"]
     prev = _closed_between(start - timedelta(days=28), start - timedelta(days=1))
+    retired_closes = _closed_between(start, end, retired=True)
     prev_paper = [r for r in prev if _book(r) == "paper"]
     open_now = [r for r in list_records("track_status = 'open' AND decision IN ('shortlisted', 'approved')", (), limit=1000)
                 if not _is_shadow_strategy(r)]
@@ -525,6 +546,11 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
         "rule_version": get_config().rule_version, "min_sample": MIN_SAMPLE,
         "closed": len(closed),
         "min_days": MIN_DAYS,
+        # 14 Dec 2026: closed because the book was retired, at its last price; not in any stat
+        "retired_closes": {"n": len(retired_closes),
+                           "pnl_r": round(sum(r.get("pnl_r") or 0 for r in retired_closes), 2),
+                           "pnl_rupees": round(sum(r.get("pnl_rupees") or 0 for r in retired_closes)),
+                           "by_setup": dict(Counter(_setup_key(r) for r in retired_closes))},
         "books": {"paper": _stats(paper), "shadow": _stats(shadow), "shadow_strategies": _stats(shadow_strats),
                   "taken": _stats(taken), "near_miss": _stats(near), "all": _stats(closed)},
         "near_miss_by_reason": _grouped(near, _near_reason),
@@ -624,6 +650,10 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "happened. 'days' = separate signal days; trades on one day move together, so a group is evidence only "
         f"when 'evidence' is true (at least {MIN_SAMPLE} trades on at least {MIN_DAYS} days); otherwise say 'too few "
         "trades or days'. Sharpe/Sortino/Calmar are null until a group is evidence: don't mention them then. "
+        "'all' = every closed record of every book (paper + shadow + trials) mixed: never judge the rules on it. "
+        "Records closed because their book was retired are left out of every number ('retired_closes' only counts "
+        "them). 'rupees_per_r_loss' / 'rupees_per_r_win' = ₹ per R on losing / winning trades: when losses cost "
+        "more per R than wins earn (MCX lots may risk up to 3.5% of capital), say so, since R then hides the ₹ result. "
         "'by_stage' / 'rolling.ai_value' compare AI-approved trades with ones the AI rejected or never saw "
         "(not_sent = limit, budget or lower score): that is how to judge whether the AI panel adds value. "
         "'live_vs_backtest' says per segment whether the live paper book is inside the range the latest backtest "

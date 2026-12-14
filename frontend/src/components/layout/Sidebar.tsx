@@ -72,8 +72,6 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Hourly futures and MCX" },
       { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads" },
-      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash: dips in 12-month winners" },
-      { href: "/lowvol-momentum", label: "Low-Vol Momentum", icon: TrendingUp, hint: "Monthly cash portfolio", status: "rules only" },
       { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks, half risk" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
     ],
@@ -101,6 +99,8 @@ const navGroups: NavGroup[] = [
     title: "MORE",
     collapsible: true,
     items: [
+      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash: dips in 12-month winners", status: "shadow" },
+      { href: "/lowvol-momentum", label: "Low-Vol Momentum", icon: TrendingUp, hint: "Monthly cash portfolio", status: "shadow" },
       { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Leaders of trending sectors", status: "shadow" },
       { href: "/swing-scan", label: "Swing Scan", icon: TrendingUp, hint: "Daily cash swing setups", status: "shadow" },
       { href: "/fhm-scan", label: "First-Half-Hour", icon: Zap, hint: "Opening move into the close", status: "shadow" },

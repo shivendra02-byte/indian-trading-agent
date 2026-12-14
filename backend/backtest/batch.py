@@ -35,23 +35,23 @@ from backend.metrics import risk_metrics
 log = logging.getLogger(__name__)
 
 RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say which is which
-    ("winner_dip", "Dip in a winner (daily, cash, live)"),
-    ("lowvol_mom", "Low-vol momentum portfolio (monthly, cash, live)"),
+    ("winner_dip", "Dip in a winner (daily, cash, shadow)"),
+    ("lowvol_mom", "Low-vol momentum portfolio (monthly, cash, shadow)"),
     ("cash_swing", "Cash swing (daily, cash, shadow)"),
     ("sector_leaders", "Sector leaders (trending sector index, top-3 stock, daily, cash, shadow)"),
-    ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range, pullback wide / 10-bar breakout live; "
-                            "trend pullback shadow)"),
+    ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range / 10-bar breakout live; "
+                            "pullback wide and trend pullback shadow)"),
     ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY, same setups)"),
     ("fhm_proxy", "First-half-hour momentum (NIFTY / BANKNIFTY 10-min + MCX 1H, shadow)"),
-    ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme + 200-day filter, 1H entry, live)"),
-    ("sweep_proxy", "Liquidity sweep + reclaim, stock futures (1H, trend and range, shadow)"),
+    ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme + 200-day filter, 1H entry, shadow)"),
+    ("sweep_proxy", "Liquidity sweep + reclaim, stock futures (1H, range, shadow; trend retired)"),
 ]
 OTHER_JOBS = [
     ("mcx", "MCX futures (replay, live rules incl. pullback wide / 10-bar breakout)"),
     ("rsi_fade_mcx", "MCX shadow setups (replay: RSI fade, liquidity sweep)"),
     ("option_spreads", "Option spreads (live rules)"),
     ("spreads_v2", "Shadow option spreads v2 / v3"),
-    ("momentum", "Momentum book (stock futures, shadow)"),
+    ("momentum", "Momentum book (stock futures, live at half risk)"),
 ]
 JOBS = RULE_JOBS + OTHER_JOBS
 LABELS = dict(JOBS)
@@ -143,7 +143,12 @@ def export_dir() -> str:
 
 TRADE_COLUMNS = ["setup_key", "setup_name", "symbol", "setup", "direction", "signal_ts", "exit_ts", "exit_reason",
                  "regime", "score", "entry", "stop", "target", "pnl_r", "pnl_r_gross", "cost_r", "pnl_inr",
+                 "mfe_r", "mae_r", "reached_0_5r", "reached_1r", "reached_1_5r", "reached_2r",
                  "shortlisted", "notes"]
+
+# 14 Dec 2026: how far each trade went in its favour before it ended (MFE, R before costs).
+# Losers that never reach +0.5R point at the entry; losers that reached +1R point at the exit.
+REACHED = (("reached_0_5r", 0.5), ("reached_1r", 1.0), ("reached_1_5r", 1.5), ("reached_2r", 2.0))
 
 
 def cost_r(entry: float | None, stop: float | None, bps_per_side: float) -> float | None:
@@ -179,7 +184,34 @@ def _trade(key: str, **kw) -> dict:
     row = {c: None for c in TRADE_COLUMNS}
     row.update(setup_key=key, setup_name=LABELS.get(key, key))
     row.update({k: v for k, v in kw.items() if k in row})
+    if row.get("mfe_r") is not None:
+        for col, level in REACHED:
+            row[col] = "yes" if row["mfe_r"] >= level else "no"
     return row
+
+
+def path_stats(rows: list[dict]) -> dict:
+    """How far trades went before they ended (14 Dec 2026): share of all trades that reached
+    +0.5 / +1 / +1.5 / +2R, share of losers that never reached +0.5R ("entry") or reached +1R
+    first ("exit"), and average MFE / MAE. Only trades with an MFE are counted."""
+    have = [r for r in rows if r.get("mfe_r") is not None and r.get("pnl_r") is not None]
+    if not have:
+        return {"trades_with_mfe": 0}
+    losers = [r for r in have if r["pnl_r"] <= 0]
+    pct = lambda part, whole: round(100 * part / len(whole), 1) if whole else None
+    out = {"trades_with_mfe": len(have), "losers": len(losers)}
+    for col, level in REACHED:
+        out[col + "_pct"] = pct(sum(r["mfe_r"] >= level for r in have), have)
+    out["losers_never_0_5r_pct"] = pct(sum(r["mfe_r"] < 0.5 for r in losers), losers)
+    out["losers_reached_1r_pct"] = pct(sum(r["mfe_r"] >= 1.0 for r in losers), losers)
+    out["avg_mfe_r"] = round(sum(r["mfe_r"] for r in have) / len(have), 3)
+    maes = [r["mae_r"] for r in have if r.get("mae_r") is not None]
+    out["avg_mae_r"] = round(sum(maes) / len(maes), 3) if maes else None
+    never, reached = out["losers_never_0_5r_pct"], out["losers_reached_1r_pct"]
+    out["reading"] = (None if len(losers) < 20 else
+                      "entry: most losers never moved in favour" if (never or 0) >= 60 else
+                      "exit: many losers were +1R first" if (reached or 0) >= 30 else "mixed")
+    return out
 
 
 def stats(rows: list[dict]) -> dict:
@@ -236,7 +268,7 @@ def _run_rule(key: str, start: date, end: date, split: date | None, progress) ->
                            signal_ts=t.get("signal_ts"), exit_ts=t.get("exit_ts"), exit_reason=t.get("exit_reason"),
                            regime=t.get("regime"), score=t.get("score"), entry=t.get("entry"), stop=t.get("stop"),
                            target=t.get("target"), pnl_r=t.get("pnl_r"), shortlisted=bool(t.get("shortlisted")),
-                           notes=t.get("decision")))
+                           mfe_r=t.get("mfe_r"), mae_r=t.get("mae_r"), notes=t.get("decision")))
     groups = summary.get("groups") or {}
     return rows, {"run_id": run_id, "limitations": summary.get("limitations") or [],
                   "all_trackable": groups.get("all_trackable"), "passed_all_rules": groups.get("passed_all_rules"),
@@ -259,6 +291,7 @@ def _run_mcx(start: date, end: date, split, progress, shadow: bool = False) -> t
                            signal_ts=s.get("signal_ts"), exit_ts=s.get("exit_ts"), exit_reason=s.get("exit_reason"),
                            regime=s.get("regime"), score=s.get("score"), entry=s.get("entry"), stop=s.get("stop"),
                            target=s.get("target"), pnl_r=s.get("pnl_r"), shortlisted=True,
+                           mfe_r=s.get("mfe_r"), mae_r=s.get("mae_r"),
                            notes=f"{s.get('lots')} lot(s), {s.get('session')}"))
     return rows, {"limitations": ["Replays the stored (stitched) MCX 1H bars of each mini contract; history is short "
                                   "(about 90 days of 1H bars), so the start date is limited by the data.",
@@ -476,6 +509,22 @@ def build_sheets(jobs: list[dict], rows: list[dict], extras: dict, start: date, 
     else:
         period.append(["No split date was set for this run.", None])
 
+    path_cols = ["trades_with_mfe", "losers", "reached_0_5r_pct", "reached_1r_pct", "reached_1_5r_pct",
+                 "reached_2r_pct", "losers_never_0_5r_pct", "losers_reached_1r_pct", "avg_mfe_r", "avg_mae_r", "reading"]
+    paths = [["Setup", "Setup / direction", *path_cols]]
+    for j in jobs:
+        taken = [r for r in by_key.get(j["key"], []) if r.get("shortlisted")]
+        if not any(r.get("mfe_r") is not None for r in taken):
+            continue
+        paths.append([j["label"], "all", *[path_stats(taken).get(c) for c in path_cols]])
+        by_setup: dict[str, list[dict]] = {}
+        for r in taken:
+            by_setup.setdefault(f"{r.get('setup') or '?'} {r.get('direction') or ''}".strip(), []).append(r)
+        for name, rs in sorted(by_setup.items()):
+            paths.append([j["label"], name, *[path_stats(rs).get(c) for c in path_cols]])
+    if len(paths) == 1:
+        paths.append(["No setup in this run recorded how far its trades went (MFE).", None])
+
     trades = [TRADE_COLUMNS] + [[r.get(c) for c in TRADE_COLUMNS]
                                 for r in sorted(rows, key=lambda r: (r["setup_key"], str(r.get("signal_ts"))))]
 
@@ -502,7 +551,7 @@ def build_sheets(jobs: list[dict], rows: list[dict], extras: dict, start: date, 
             ("By regime", grouped("Regime", lambda r: r.get("regime") or "n/a")),
             ("By setup", grouped("Setup / direction", lambda r: f"{r.get('setup') or '?'} {r.get('direction') or ''}".strip())),
             ("By exit", grouped("Exit", lambda r: r.get("exit_reason") or "?")),
-            ("Trades", trades), ("Notes", notes)]
+            ("How far trades got", paths), ("Trades", trades), ("Notes", notes)]
 
 
 def _col(n: int) -> str:

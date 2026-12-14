@@ -294,7 +294,8 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                             row.update(lots=max(1, lots), result=outcome + (" · add-on" if is_add_on else "")
                                        + (" · second trade, half size" if is_second else ""),
                                        taken=filled, pnl_r=out.get("pnl_r"), add_on=is_add_on,
-                                       exit_reason=out.get("exit_reason"), exit_ts=out.get("exit_ts"))
+                                       exit_reason=out.get("exit_reason"), exit_ts=out.get("exit_ts"),
+                                       mfe_r=out.get("mfe_r"), mae_r=out.get("mae_r"))
                         else:
                             row.update(result=f"BLOCKED: {why} · would have been: {outcome}", blocked_taken=filled,
                                        blocked_r=out.get("pnl_r"))

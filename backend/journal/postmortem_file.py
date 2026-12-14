@@ -18,7 +18,7 @@ from typing import Any, Iterable
 from backend.backtest.batch import export_dir, write_workbook
 
 STAT_HEADER = ["Trades", "Days", "Win %", "Avg R", "Total R", "Profit factor", "Avg MFE R", "Avg MAE R",
-               "₹", "Enough evidence"]
+               "₹", "₹ per R lost", "₹ per R won", "Enough evidence"]
 
 
 def _stat_cells(s: dict | None) -> list:
@@ -27,7 +27,7 @@ def _stat_cells(s: dict | None) -> list:
     avg = s.get("avg_r")
     return [n, s.get("days"), s.get("win_rate"), avg, round(avg * n, 2) if avg is not None and n else None,
             s.get("profit_factor"), s.get("avg_mfe_r"), s.get("avg_mae_r"), s.get("pnl_rupees"),
-            s.get("evidence") if "evidence" in s else s.get("sufficient")]
+            s.get("rupees_per_r_loss"), s.get("rupees_per_r_win"), s.get("evidence") if "evidence" in s else s.get("sufficient")]
 
 
 def stats_sheet(label: str, groups: dict | None) -> list[list]:
@@ -71,7 +71,9 @@ def postmortem_sheets(item: dict) -> list[tuple[str, list[list]]]:
     header = [("Week", _week_label(item)), ("Built", item.get("created_at")),
               ("Rule version", s.get("rule_version")), ("Closed trades", s.get("closed")),
               ("AI review", item.get("ai_status")), ("AI model", item.get("ai_model")),
-              ("Evidence rule", f"{s.get('min_sample')} trades on {s.get('min_days')} days before ratios count")]
+              ("Evidence rule", f"{s.get('min_sample')} trades on {s.get('min_days')} days before ratios count"),
+              ("Retired-book closes (left out of every number)",
+               (s.get("retired_closes") or {}).get("n"))]
     books = [["Book", "Period", *STAT_HEADER]]
     for period, src in (("this week", s.get("books")), (f"last {rolling.get('weeks', 8)} weeks", rolling.get("books")),
                         ("previous 4 weeks", s.get("previous_4_weeks"))):

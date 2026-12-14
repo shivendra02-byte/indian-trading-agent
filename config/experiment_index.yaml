@@ -94,6 +94,7 @@ archived:
   - mcx_no_second_trade              # baseline (MCX replay)
   - mcx_silver_cap_25k               # baseline (MCX replay)
   - mcx_single_trade                 # baseline (MCX replay)
+  - mcx_one_lot_2pct                 # 14 Dec: MCX one-lot limit 2% instead of 3.5% — being tested in the MCX replay (not a Rule Backtest segment)
   - pullback_near_ema_1_5            # looser twin of pullback_near_ema
   - regime_hv_trend_nse              # 9 Dec regime idea
   - regime_hysteresis                # 27 Nov regime idea

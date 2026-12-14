@@ -244,7 +244,8 @@ class AiPanelCfg(_Strict):
 SHADOW_NAMES = ("cup_handle", "wolfe", "orb", "momentum", "cash_swing", "stock_futures",
                 "index_futures", "mcx", "option_spreads", "cash_reversal", "vcp", "reversal", "nr7",
                 "rsi14_fade", "rsi2_fade", "trendline_bounce", "trendline_break", "triangle_breakout",
-                "sector_leaders", "sweep_trend", "sweep_range")
+                "sector_leaders", "sweep_trend", "sweep_range", "winner_dip", "lowvol_mom",
+                "pullback_wide")
 
 
 class IdeasCfg(_Strict):
@@ -499,11 +500,16 @@ class GlobalCfg(_Strict):
                                     "cash_reversal", "vcp", "reversal", "nr7", "rsi14_fade",
                                     "rsi2_fade", "trendline_bounce", "trendline_break",
                                     "triangle_breakout", "sector_leaders", "fhm", "sweep_trend",
-                                    "sweep_range"]] = []
+                                    "sweep_range", "winner_dip", "lowvol_mom"]] = []
+    # 14 Dec 2026: a setup in shadow for one book only (journal segment -> setups), e.g. pullback
+    # wide and the RSI fades on stock futures while index futures / MCX keep them live.
+    shadow_setups_by_book: dict[str, list[str]] = {}
 
     def is_shadow(self, segment: str, setup: str | None = None) -> bool:
         names = set(self.shadow_strategies)
-        return segment in names or (setup is not None and setup in names)
+        if segment in names or (setup is not None and setup in names):
+            return True
+        return setup is not None and setup in self.shadow_setups_by_book.get(segment, [])
 
 
 class InstrumentCfg(BaseModel):

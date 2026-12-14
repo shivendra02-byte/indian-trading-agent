@@ -171,7 +171,10 @@ class BacktestTests(unittest.TestCase):
                 after.append({"ts": f"{d}T{h}:00", "open": price - 0.3, "high": price + 0.2,
                               "low": price - 0.4, "close": price, "volume": 1000})
         bars = {"day": daily, "60minute": hourly + after}
-        with mock.patch.object(engine, "get_candles", lambda token, interval, limit=0: bars[interval]):
+        real = ls.config_for
+        both = lambda extra: {**real(extra), "setups": list(ls.SETUPS)}   # 14 Dec 2026: sweep_trend retired live
+        with mock.patch.object(engine, "get_candles", lambda token, interval, limit=0: bars[interval]), \
+                mock.patch.object(ls, "config_for", both):
             trades = engine.run_sweep(date(2026, 1, 1), date(2027, 1, 1), [{"symbol": "TEST", "spot_token": 1}], [])
         mine = [t for t in trades if t["signal_ts"] == hourly[-1]["ts"]]
         self.assertEqual([t["setup"] for t in mine], ["sweep_trend"])   # range: the stock isn't sideways
