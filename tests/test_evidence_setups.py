@@ -242,9 +242,12 @@ class High52Tests(unittest.TestCase):
 class BacktestSetupTests(IsolatedStateTestCase, unittest.TestCase):
     def test_every_current_setup_is_backtestable(self):
         from backend.backtest import batch, engine
-        for seg in ("high52", "fhm_proxy", "orb_proxy", "rsi_fade_proxy", "stock_futures_proxy", "index_futures_proxy"):
+        for seg in ("fhm_proxy", "rsi_fade_proxy", "stock_futures_proxy", "index_futures_proxy"):
             self.assertIn(seg, engine.SEGMENTS)
             self.assertIn(seg, dict(batch.JOBS))
+        for seg in ("high52", "orb_proxy"):   # retired (8 / 14 Dec 2026): off the menu and the batch
+            self.assertIn(seg, engine.RETIRED_SEGMENTS)
+            self.assertNotIn(seg, dict(batch.JOBS))
         self.assertEqual(engine.SEGMENTS[0], "winner_dip")                # live setups first in the menu (8 Dec 2026)
         self.assertIn("nifty_options_proxy", batch.RETIRED)
         from backend.decision.config import available_rule_sets

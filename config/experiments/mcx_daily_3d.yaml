@@ -117,7 +117,7 @@ global:
       enabled: true
       max_per_day: 4
       max_per_scan: 1
-      exclude: [fhm]               # 9 Dec 2026: first-half-hour momentum is shadow but not sent as an idea
+      exclude: [fhm, sweep_trend, sweep_range]   # 9 Dec 2026: first-half-hour momentum is shadow but not sent as an idea; 14 Dec: nor the liquidity sweep (quiet shadow)
   volatility:                      # 9 Dec 2026: volatility state per instrument + its market, separate from the direction regime (backend/signals/volatility.py). OFF live — rule sets vol_states*
     enabled: false
     books: [cash_swing, winner_dip, sector_leaders, high52, stock_futures, index_futures, mcx, option_spreads]
@@ -156,6 +156,8 @@ global:
                                    # 7 Dec 2026: orb (stocks in play), rsi14_fade and rsi2_fade (200-day filter) are LIVE
     - sector_leaders               # 9 Dec 2026: strongest stocks of trending sectors (cash), shadow until its backtest's test half shows an edge
     - cash_swing                   # 4 Dec 2026 trim: flat before costs (batch #1: 45 trades, 0.00R) → shadow until a trimmed version proves itself
+    - sweep_trend                  # 14 Dec 2026: liquidity sweep + reclaim (stock futures, MCX), shadow until backtested
+    - sweep_range
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
     interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
     atr_period: 14
@@ -284,7 +286,7 @@ instruments:
                                    # checks is journaled as near_miss and alerted as a watch idea (rules only)
     blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
-    orb_enabled: true              # opening range breakout on the most liquid stocks (shares the F&O book limits)
+    orb_enabled: false             # RETIRED 14 Dec 2026 (owner); was: opening range breakout on stocks in play. Open ORB trades are closed by backend/retire.py
     orb_universe_size: 25          # top F&O stocks by 20-day turnover
     nr7_enabled: false             # retired 4 Dec 2026: −0.02R over 1,368 trades before costs, 88R drawdown (batch #1)
     primary_tf: 60minute
@@ -356,6 +358,31 @@ instruments:
       min_rr: 1.0                  # target = the daily mean (target_ema); rejected when it is under 1R away
       max_rr: 3.0
       min_daily_bars: 210          # the 200-day average needs them
+    liquidity_sweep: &liquidity_sweep   # liquidity sweep + reclaim + volume (asked 14 Dec 2026; backend/signals/liquidity_sweep.py), SHADOW
+      enabled: true                # stock futures + MCX minis only (no index futures); journal-tracked, no AI review, no alert
+      setups: [sweep_trend, sweep_range]   # each its own book: trend = sweep against the daily trend, reclaim with it;
+                                   # range = fade a range edge while the instrument's own regime is SIDEWAYS
+      swing_bars: 2                # levels: confirmed 1H swings (2 bars each side) of the last 60 bars ...
+      level_lookback: 60
+      prev_day_levels: true        # ... and the previous session's low / high; a level counts while no bar has traded through it
+      min_depth_atr: 0.1           # sweep: 0.1-0.5 1H ATR through the level (more = a real break)
+      max_depth_atr: 0.5
+      reclaim_bars: 3              # reclaim: a 1H close back beyond the level on the sweep bar or the next 2
+      volume: sweep                # none | sweep (sweep bar) | reclaim (reclaim bar): same-slot volume >= volume_mult x
+      volume_mult: 1.5
+      volume_lookback: 20
+      entry: reclaim               # reclaim = at the reclaim close; confirm = the next 1H close beyond the reclaim bar's high/low
+      trend_ema_fast: 20           # sweep_trend: daily EMA20 beyond EMA50 and close beyond EMA50
+      trend_ema_slow: 50
+      range_regimes: [SIDEWAYS]    # sweep_range: own regime (stock daily / MCX commodity)
+      atr_period: 14
+      stop_buffer_atr: 0.25        # stop beyond the sweep extreme + 0.25 1H ATR (at least 0.5, at most 3 ATR)
+      min_stop_atr: 0.5
+      max_stop_atr: 3.0
+      target_r: 2.0                # then the book's exit (breakeven at 1R, 1.5 ATR trail; MCX 3-day time stop)
+      max_hold_trading_days: 5     # backtest safety exit (stock futures proxy)
+      min_daily_bars: 60
+      skip_event_days: true        # NSE: no signal on an RBI / Budget day (MCX: the scan's US data windows)
   index_futures:
     min_stop_daily_atr: null       # 10 Dec 2026 experiment (off live): no stop closer than this many daily ATR(14) (hourly-ATR stops held overnight are gapped through); sizing keeps 1% risk
     shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
@@ -436,6 +463,7 @@ instruments:
       long_regimes: [STRONG_UP, MODERATE_UP, HIGH_VOL]        # moderate uptrend allowed since 27 Nov 2026
     reversal: *reversal_intraday     # each commodity's own daily stage (continuous daily bars)
     rsi_extreme: *rsi_extreme        # RSI fade on each commodity's continuous daily + stitched 1H (shadow, 6 Dec 2026)
+    liquidity_sweep: *liquidity_sweep   # liquidity sweep on each commodity's stitched 1H (shadow, 14 Dec 2026)
   fhm:                             # first-half-hour momentum (asked 7 Dec 2026; backend/signals/fhm.py), LIVE — journal segments index_futures / mcx
     enabled: true                  # Gao, Han, Li & Zhou (JFE 2018): the first half hour's move from the previous close predicts the last half hour
     nse_enabled: true

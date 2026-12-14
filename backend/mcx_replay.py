@@ -46,7 +46,7 @@ from backend.marketdata.candles import get_candles, resample_hours
 from backend.marketdata.instruments import active_future
 from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.store import MCX_UNDERLYINGS
-from backend.signals import events, mcx_engine, mcx_trend, rsi_extreme, volatility
+from backend.signals import events, liquidity_sweep, mcx_engine, mcx_trend, rsi_extreme, volatility
 from backend.signals.fno import (
     breakdown_shorts, exchange_days_after, hourly_quality, last_session_before, mcx_value_per_point, oi_signal,
     risk_per_trade,
@@ -119,6 +119,10 @@ def candidates_at(rule_set: str, name: str, hourly: list[dict], h2: list[dict], 
     if rsi_cfg:   # RSI fade (shadow, 6 Dec 2026): after the daily context, which is for the trend setups only
         cands += rsi_extreme.candidates(hourly, daily, rsi_cfg, directions=tuple(inst.directions),
                                         regime=regime["regime"])
+    sweep_cfg = liquidity_sweep.config_for(extra)
+    if sweep_cfg:   # liquidity sweep + reclaim (shadow, 14 Dec 2026), the commodity's own regime for the range fade
+        cands += liquidity_sweep.candidates(hourly, daily, sweep_cfg, directions=tuple(inst.directions),
+                                            own_regime=regime["regime"], regime=regime["regime"], nse=False)
     return cands, regime
 
 

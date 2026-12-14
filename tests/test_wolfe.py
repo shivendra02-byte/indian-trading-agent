@@ -81,8 +81,8 @@ class WolfeTests(unittest.TestCase):
         from backend.journal import panel, postmortem, tracker
         for mod in (tracker, panel, postmortem):
             self.assertIn("wolfe", mod.CASH_SEGMENTS)
-        from backend.backtest.engine import SEGMENTS
-        self.assertIn("wolfe", SEGMENTS)
+        from backend.backtest.engine import RETIRED_SEGMENTS
+        self.assertIn("wolfe", RETIRED_SEGMENTS)
 
 
 if __name__ == "__main__":

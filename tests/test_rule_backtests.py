@@ -196,7 +196,8 @@ class EndToEndTests(IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual(client.get("/api/rule-backtests").json()["runs"], [])
             self.assertEqual(client.get("/api/rule-backtests/99").status_code, 404)
             self.assertEqual(client.get("/api/rule-backtests/history").json()["status"], "idle")
-            self.assertIn("cup_handle", sets["segments"])
+            self.assertIn("cash_swing", sets["segments"])
+            self.assertNotIn("cup_handle", sets["segments"])   # retired books are off the menu (14 Dec 2026)
 
 
 class IndexAndDailyOnlyTests(EndToEndTests):

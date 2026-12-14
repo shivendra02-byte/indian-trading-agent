@@ -9,8 +9,9 @@ setup, run one after another in a background thread, then **one Excel file** wit
 * Trades — every closed trade of every setup in one table (``setup`` column).
 * Notes — per setup: what was tested, its limitations, errors.
 
-Setups (``JOBS``): the rule-engine segments (52-week high, cash swing, VCP, cash reversal, stock
-futures, index futures, ORB, first-half-hour momentum, RSI fade, NR7, NIFTY option buying — shortlisted trades = what the live book would
+Setups (``JOBS``): the rule-engine segments of the live and shadow books (dip in a winner, low-vol
+momentum, cash swing, sector leaders, stock futures, index futures, first-half-hour momentum, RSI
+fade, liquidity sweep — retired books were removed on 14 Dec 2026) — shortlisted trades = what the live book would
 take, all through ``engine.run_backtest`` with the live rule set ``current``, so each also
 appears in the Rule Backtest run list), the MCX replay (live rules), live option spreads,
 shadow spreads v2/v3 and the momentum book. Research books are not included. Nothing here
@@ -38,35 +39,31 @@ RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say 
     ("lowvol_mom", "Low-vol momentum portfolio (monthly, cash, live)"),
     ("cash_swing", "Cash swing (daily, cash, shadow)"),
     ("sector_leaders", "Sector leaders (trending sector index, top-3 stock, daily, cash, shadow)"),
-    ("high52", "52-week-high breakout (daily, cash, retired)"),
-    ("vcp", "VCP breakout (daily, cash, retired)"),
-    ("cash_reversal", "Trend reversal (daily, cash, retired)"),
     ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range, pullback wide / 10-bar breakout live; "
                             "trend pullback shadow)"),
     ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY, same setups)"),
-    ("orb_proxy", "Stock ORB on stocks in play (10-min, live)"),
-    ("fhm_proxy", "First-half-hour momentum (NIFTY / BANKNIFTY 10-min + MCX 1H, live)"),
+    ("fhm_proxy", "First-half-hour momentum (NIFTY / BANKNIFTY 10-min + MCX 1H, shadow)"),
     ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme + 200-day filter, 1H entry, live)"),
-    ("nr7_proxy", "NR7 breakout (daily NR7, 1H trigger, retired)"),
-    ("nifty_options_proxy", "NIFTY option buying (5-min, retired)"),
+    ("sweep_proxy", "Liquidity sweep + reclaim, stock futures (1H, trend and range, shadow)"),
 ]
 OTHER_JOBS = [
     ("mcx", "MCX futures (replay, live rules incl. pullback wide / 10-bar breakout)"),
-    ("rsi_fade_mcx", "RSI fade, MCX (replay, live)"),
+    ("rsi_fade_mcx", "MCX shadow setups (replay: RSI fade, liquidity sweep)"),
     ("option_spreads", "Option spreads (live rules)"),
     ("spreads_v2", "Shadow option spreads v2 / v3"),
     ("momentum", "Momentum book (stock futures, shadow)"),
 ]
 JOBS = RULE_JOBS + OTHER_JOBS
 LABELS = dict(JOBS)
-# Retired on 4 Dec 2026 (batch #1): still backtestable with ``only``, left out of the default run.
-RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy",   # + NIFTY option buying, 7 Dec 2026
-           "high52"}                                                     # + 52-week high, 8 Dec 2026
+# Retired books (removed from the batch on 14 Dec 2026, "remove from rule backtest all the retired
+# strategy"): VCP, cash reversal, NR7, NIFTY option buying (4–7 Dec), 52-week high (8 Dec), ORB (14 Dec).
+# Their backtest code is kept (engine.RETIRED_SEGMENTS); they are no longer offered or run here.
+RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy"}
 # Costs per side in basis points of the traded value, from config/research.yaml ``cost_bps``
 # (the spread books already include their own cost model; NIFTY option buying is index R only).
 COST_KIND = {"high52": "cash", "winner_dip": "cash", "sector_leaders": "cash", "lowvol_mom": "cash", "fhm_proxy": "index_futures", "cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",
              "orb_proxy": "stock_futures", "nr7_proxy": "stock_futures", "momentum": "stock_futures",
-             "rsi_fade_proxy": "stock_futures", "rsi_fade_mcx": "mcx",
+             "rsi_fade_proxy": "stock_futures", "rsi_fade_mcx": "mcx", "sweep_proxy": "stock_futures",
              "index_futures_proxy": "index_futures", "mcx": "mcx"}
 
 _lock = threading.Lock()
@@ -272,7 +269,8 @@ def _run_mcx(start: date, end: date, split, progress, shadow: bool = False) -> t
 
 
 def _run_rsi_fade_mcx(start: date, end: date, split, progress) -> tuple[list[dict], dict]:
-    """The RSI fade's MCX half (shadow, 6 Dec 2026): replayed with the MCX rules, own book per setup."""
+    """The MCX shadow setups (RSI fade 6 Dec 2026, liquidity sweep 14 Dec 2026): replayed with the MCX
+    rules, own book per setup."""
     return _run_mcx(start, end, split, progress, shadow=True)
 
 
@@ -400,7 +398,7 @@ def run_batch(batch_id: int, start: date, end: date, split: date | None, keys: l
                            costs_included=key in COST_KIND or key in ("option_spreads", "spreads_v2"))
                 # one line per book / setup (7 Dec 2026: also the futures and MCX setups, so the new live
                 # variants pullback_wide / breakout_10 show next to the old ones)
-                if key in ("spreads_v2", "rsi_fade_proxy", "rsi_fade_mcx", "stock_futures_proxy", "index_futures_proxy",
+                if key in ("spreads_v2", "rsi_fade_proxy", "rsi_fade_mcx", "sweep_proxy", "stock_futures_proxy", "index_futures_proxy",
                            "mcx", "fhm_proxy"):
                     books: dict[str, list[dict]] = {}
                     for r in taken:

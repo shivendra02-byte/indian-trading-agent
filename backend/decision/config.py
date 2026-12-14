@@ -244,7 +244,7 @@ class AiPanelCfg(_Strict):
 SHADOW_NAMES = ("cup_handle", "wolfe", "orb", "momentum", "cash_swing", "stock_futures",
                 "index_futures", "mcx", "option_spreads", "cash_reversal", "vcp", "reversal", "nr7",
                 "rsi14_fade", "rsi2_fade", "trendline_bounce", "trendline_break", "triangle_breakout",
-                "sector_leaders")
+                "sector_leaders", "sweep_trend", "sweep_range")
 
 
 class IdeasCfg(_Strict):
@@ -498,7 +498,8 @@ class GlobalCfg(_Strict):
                                     "index_futures", "mcx", "option_spreads", "nifty_options", "trend_pullback",
                                     "cash_reversal", "vcp", "reversal", "nr7", "rsi14_fade",
                                     "rsi2_fade", "trendline_bounce", "trendline_break",
-                                    "triangle_breakout", "sector_leaders", "fhm"]] = []
+                                    "triangle_breakout", "sector_leaders", "fhm", "sweep_trend",
+                                    "sweep_range"]] = []
 
     def is_shadow(self, segment: str, setup: str | None = None) -> bool:
         names = set(self.shadow_strategies)

@@ -70,7 +70,7 @@ const navGroups: NavGroup[] = [
   {
     title: "TRADING",
     items: [
-      { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Hourly futures, MCX and ORB" },
+      { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Hourly futures and MCX" },
       { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads" },
       { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash: dips in 12-month winners" },
       { href: "/lowvol-momentum", label: "Low-Vol Momentum", icon: TrendingUp, hint: "Monthly cash portfolio", status: "rules only" },

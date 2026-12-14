@@ -38,9 +38,13 @@ from backend.signals.setups import (_relative_strength_points, apply_blocked_set
                                     htf_trend)
 from tradingagents.utils.market_calendar import NSE, is_trading_day
 
-# 7 Dec 2026: live setups first, then shadow, then retired (the order of the page's segment menu)
-SEGMENTS = ("winner_dip", "lowvol_mom", "stock_futures_proxy", "index_futures_proxy", "orb_proxy", "fhm_proxy", "rsi_fade_proxy",
-            "cash_swing", "sector_leaders", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy", "nr7_proxy")
+# 7 Dec 2026: live setups first, then shadow (the order of the page's segment menu).
+# 14 Dec 2026 ("remove from rule backtest all the retired strategy"): retired books are off the menu and
+# the API; their runners stay so old runs still open and the code can be revived.
+SEGMENTS = ("winner_dip", "lowvol_mom", "stock_futures_proxy", "index_futures_proxy", "rsi_fade_proxy",
+            "cash_swing", "sector_leaders", "fhm_proxy", "sweep_proxy")
+RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy",
+                    "nr7_proxy")
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -151,6 +155,14 @@ LIMITATIONS = {
         "Hourly history covers about 12 months, so earlier extremes are skipped. MCX is replayed separately "
         "(MCX replay), on its stored 1H bars.",
         "Each variant (RSI 14 / RSI 2) is its own book: one open trade per stock per variant.",
+        *_COMMON],
+    "sweep_proxy": [
+        _SURVIVORSHIP,
+        "Stock futures are approximated by the spot stock (sweep, reclaim and exit on spot 1H bars), because "
+        "expired contracts cannot be downloaded; no F&O ban list, bid-ask spreads, lot sizing or results dates.",
+        "Hourly history covers about 12 months. MCX is replayed separately (MCX replay, shadow setups).",
+        "Each setup (trend sweep / range sweep) is its own book: one open trade per stock per setup.",
+        "R is before costs.",
         *_COMMON],
     "nifty_options_proxy": [
         "Results are in R on the NIFTY index (5-minute bars): the option's premium can't be replayed, because "
@@ -446,7 +458,8 @@ class Funnel:
 # backtest segment -> the live instrument whose rules (and exit) it replays
 SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_proxy": "index_futures",
                       "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options",
-                      "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures", "fhm_proxy": "index_futures"}
+                      "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures", "fhm_proxy": "index_futures",
+                      "sweep_proxy": "stock_futures"}
 
 
 def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segment: str | None = None) -> dict:
@@ -1511,6 +1524,7 @@ _SHORTLIST = {
     "nifty_options_proxy": ("nifty_options", "ts"),
     "nr7_proxy": ("stock_futures", "ts"),
     "rsi_fade_proxy": ("stock_futures", "ts"),
+    "sweep_proxy": ("stock_futures", "ts"),
     "high52": ("high52", "ts"),
     "winner_dip": ("winner_dip", "ts"), "lowvol_mom": ("lowvol_mom", "ts"),
     "sector_leaders": ("sector_leaders", "ts"),
@@ -1788,6 +1802,86 @@ def run_rsi_fade(start: date, end: date, symbols: list[dict], nifty: list[dict],
     return trades
 
 
+def _sweep_settings() -> dict | None:
+    from backend.signals import liquidity_sweep
+    return liquidity_sweep.config_for(instrument_or_live("stock_futures").model_extra)
+
+
+def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
+              progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
+              funnel: Funnel | None = None) -> list[dict]:
+    """Liquidity sweep + reclaim (14 Dec 2026, shadow) on **spot** 1H bars of the F&O stocks: the
+    bars that first trade through an intact level are found once per stock
+    (``liquidity_sweep.sweep_bars``); for each possible reclaim (or confirmation) bar after them the
+    live ``liquidity_sweep.build()`` runs on the bars up to it (point in time). A trigger is entered
+    at its close (limit for ``entry_valid_bars`` bars) and followed on spot 1H bars with the
+    stock-futures exit, up to ``max_hold_trading_days``. Each setup is its own book. Signal bars
+    ending in the last 30 minutes are skipped, like the live scan."""
+    from backend.signals import liquidity_sweep
+
+    p = _sweep_settings()
+    if not p:
+        raise RuntimeError("instruments.stock_futures.liquidity_sweep is not enabled in this rule set")
+    funnel = funnel or Funnel()
+    entry_bars = int((instrument_or_live("stock_futures").model_extra or {}).get("entry_valid_bars", 2))
+    nifty_index = [b["ts"][:10] for b in nifty]
+    reach = int(p["reclaim_bars"]) - 1 + (1 if p["entry"] == "confirm" else 0)
+    trades = []
+    for n, stock in enumerate(symbols, 1):
+        daily = get_candles(stock["spot_token"], "day", limit=5000)
+        hourly = get_candles(stock["spot_token"], "60minute", limit=20000)
+        if len(daily) < p["min_daily_bars"] + 5 or not hourly:
+            funnel.add("skipped: not enough history")
+            continue
+        d_index = [b["ts"][:10] for b in daily]
+        labels = label_series(daily)
+        for direction in ("long", "short"):
+            bars_to_check = sorted({w + x for w in liquidity_sweep.sweep_bars(hourly, direction, p)
+                                    for x in range(reach + 1) if w + x < len(hourly)})
+            for j in bars_to_check:
+                bar = hourly[j]
+                day = bar["ts"][:10]
+                if day < start.isoformat() or day > end.isoformat():
+                    continue
+                if bar["ts"][11:16] >= "14:15":          # entry would start in the last 30 minutes
+                    continue
+                k = bisect.bisect_left(d_index, day)     # completed daily bars are [0, k)
+                if k < 1:
+                    continue
+                h_window = hourly[max(0, j - 399):j + 1]
+                d_window = daily[max(0, k - 300):k]
+                own = regime_at(labels, k - 1)
+                q = bisect.bisect_left(nifty_index, day)
+                regime = current_regime(nifty[max(0, q - 300):q])["regime"] if q >= 250 else None
+                for setup in p["setups"]:
+                    c = liquidity_sweep.build(h_window, d_window, setup, direction, p,
+                                              own_regime=own, regime=regime, nse=True)
+                    if c.get("quiet"):
+                        continue
+                    if not c.get("trackable"):
+                        funnel.add(f"{setup} rejected: " + _reason_key(c.get("reject_reason")))
+                        continue
+                    funnel.add(f"{setup} triggered")
+                    trigger_day = date.fromisoformat(day)
+                    hold = [trigger_day] + _next_days(trigger_day, c["max_hold_trading_days"] - 1)
+                    path = mark_eod([x for x in hourly[j + 1:] if x["ts"][:10] <= hold[-1].isoformat()])
+                    if not path:
+                        funnel.add("skipped: no bars after the trigger")
+                        continue
+                    fill_until = datetime.fromisoformat(bar["ts"]) + timedelta(hours=1 + entry_bars)
+                    outcome = _simulate(c, path, fill_until.isoformat(timespec="seconds"), hold[-1], "stock_futures")
+                    rec = _record(c, stock["symbol"], bar["ts"], _decision(c, 0), outcome)
+                    pat = c.get("pattern") or {}
+                    rec.update(data="hourly", untested=None, book=f"{setup}:{stock['symbol']}",
+                               level_kind=pat.get("level_kind"), depth_atr=pat.get("depth_atr"),
+                               volume_sweep=pat.get("volume_sweep"), volume_reclaim=pat.get("volume_reclaim"),
+                               stop_type="beyond the sweep extreme", target_type=f"{p['target_r']:g}R")
+                    trades.append(rec)
+        if n % 10 == 0:
+            progress(f"Liquidity sweep {n}/{len(symbols)} stocks")
+    return trades
+
+
 def max_drawdown_r(trades: list[dict]) -> float:
     """Largest peak-to-trough fall of cumulative R, trades counted in exit order."""
     equity = peak = dd = 0.0
@@ -2010,6 +2104,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "stock_futures_proxy": run_futures_proxy, "index_futures_proxy": run_index_futures,
                       "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7,
                       "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm,
+                      "sweep_proxy": run_sweep,
                       "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom,
                       "sector_leaders": run_sector_leaders}[segment]
             funnel = Funnel()
@@ -2022,7 +2117,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                 per_scan = (cup_handle_settings()["shortlist"] if segment == "cup_handle"
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
-                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy")
+                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy")
                             # every NIFTY option signal is a trade (one book per setup); the option
                             # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
                             else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"

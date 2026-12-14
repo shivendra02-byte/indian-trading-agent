@@ -64,6 +64,7 @@ SETUP_NAMES = {"pullback_wide": "pullback (wide)", "breakout_10": "10-bar breako
                "fhm": "first-half-hour momentum", "high52": "52-week-high breakout", "winner_dip": "dip in a winner", "lowvol_mom": "low-vol momentum", "sector_leaders": "sector leaders (shadow)", "mcx_trend": "trend pullback", "trend_pullback": "trend pullback (shadow)", "range_reversal": "range reversal", "mean_reversion": "mean reversion",
                "fib_pullback": "fib pullback", "choch_flip": "CHoCH flip", "reversal": "reversal (shadow)",
                "vcp": "VCP (shadow)", "rsi14_fade": "RSI 14 fade", "rsi2_fade": "RSI 2 fade",
+               "sweep_trend": "liquidity sweep, trend (shadow)", "sweep_range": "liquidity sweep, range (shadow)",
                "trendline_bounce": "Trendline bounce (chart, shadow)", "trendline_break": "Trendline break (chart, shadow)",
                "triangle_breakout": "Triangle breakout (chart, shadow)"}
 
