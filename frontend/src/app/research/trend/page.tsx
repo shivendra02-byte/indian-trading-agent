@@ -37,7 +37,7 @@ export default function ResearchTrendPage() {
       <div>
         <h1 className="text-xl font-semibold">Trend Book (research)</h1>
         <p className="text-sm text-muted-foreground">
-          Slow trend following and the MCX squeeze breakout on daily bars (the EWMA book and the GOLDM + SILVERM time-series momentum book send Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
+          Slow trend following and the MCX squeeze breakout on daily bars, plus two classic rules on 1H bars (the EWMA book and the GOLDM + SILVERM time-series momentum book send Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
           Lucic, &quot;The Science and Practice of Trend-Following Systems&quot; (2026).
         </p>
         <ShadowNote />
@@ -66,6 +66,16 @@ export default function ResearchTrendPage() {
         description="Volatility breakout on the five MCX minis (daily bars). Wait for a squeeze: ATR(14), as a % of price, in the bottom 25% of its last 60 days on one of the 5 bars before the break. Then a close beyond the 20-day high (long) or low (short) on a bar at least 1.2× ATR wide. Entry at the next open; stop 2 ATR (1R); stop to breakeven at +1R, then the 10-day Donchian low/high; target 3R; out after 15 sessions. Telegram alerts are off until the backtest supports it. Backtest: put squeeze_pct 25 and 100 in the grid to see whether the squeeze filter adds anything over a plain 20-day breakout."
         gridKeys={["squeeze_pct", "channel_days", "target_r", "stop_atr"]}
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
+      />
+      <StrategyPanel
+        strategy="ma_cross_1h"
+        description="Donchian's 5/20-day rule on the MCX minis, rules only: long while the 5-day average of 1H closes is above the 20-day average, short while below. A cross fills at the next 1H open and reverses the position. No stop, target or time stop (1R = 2 × the 20-day ATR, used for size only, so a loss can exceed 1R). Only crosses after the book started are journaled. Backtest: the main table uses daily bars (years of history); the settings grid adds doubled costs and the short 1H history."
+        gridKeys={["fast_days", "slow_days"]}
+      />
+      <StrategyPanel
+        strategy="donchian_1h"
+        description="The classic 20/10-day channel breakout on the MCX minis, rules only: a 1H close beyond the previous 20 sessions' high (long) or low (short) enters at the next 1H open. Fixed stop 2 × the 20-day ATR (1R); exit at the next open after a 1H close beyond the previous 10 sessions' opposite extreme. No target, trail, pyramiding or time stop. Compare it with the squeeze breakout: does the filter add anything?"
+        gridKeys={["entry_days", "exit_days", "stop_atr"]}
       />
       <StrategyPanel
         strategy="tsmom"

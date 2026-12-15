@@ -543,7 +543,7 @@ class StoredResearchTests(IsolatedStateTestCase, unittest.TestCase):
         seen = []
         out = registry.run_hourly("mcx", runner=lambda e: seen.append(e["key"]) or {"status": "ok"})
         self.assertEqual(set(seen), {"trend_ewma", "tsmom", "tsmom_metals", "donchian_squeeze", "trend_4h",
-                                     "trend_portfolio"})    # htf_pullback retired 7 Dec 2026; squeeze 14 Dec; portfolio 15 Dec
+                                     "trend_portfolio", "ma_cross_1h", "donchian_1h"})    # htf_pullback retired 7 Dec 2026; squeeze 14 Dec; portfolio + classic 1H 15 Dec
         self.assertEqual(out["strategies"]["trend_4h"]["status"], "ok")
 
     def test_partial_today_from_stitched_mcx_hours(self):
