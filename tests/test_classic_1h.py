@@ -142,6 +142,27 @@ class SharedTests(unittest.TestCase):
             self.assertEqual([b["ts"] for b in c1.hourly_series("GOLDM")], [b["ts"] for b in rec])
 
 
+class DataGapTests(unittest.TestCase):
+    """15 Dec 2026: a trade was carried over a hole of years in a contract's history."""
+
+    def test_no_trade_is_carried_over_a_hole(self):
+        before = daily(FLAT + [(100, 100, 97, 98), (97.5, 98, 97, 97)])
+        after = [{**b, "ts": b["ts"].replace("2025", "2027"), **{k: b[k] + 50 for k in ("open", "high", "low", "close")}}
+                 for b in daily(FLAT + [(100, 103, 100, 102), (102.5, 103, 102, 103)])]
+        for key in c1.KEYS:
+            first = run(key, before + after)[0]
+            self.assertEqual((first["exit_reason"], first["exit_price"], first["exit_date"]),
+                             ("data_gap", 97, before[-1]["ts"][:10]))
+            self.assertGreater(first["pnl_r"], -1)
+            later = [t for t in run(key, before + after) if t["entry_date"] >= "2027"]
+            self.assertEqual([t["key"] for t in later], [t["key"] for t in run(key, after)])    # fresh warm-up
+        self.assertLess(run("donchian_1h", before + after, max_gap_days=0)[0]["pnl_r"], -5)     # the old behaviour
+
+    def test_weekends_and_holidays_are_not_holes(self):
+        self.assertEqual(len(c1.segments(daily(FLAT), 10)), 1)
+        self.assertEqual(c1.segments([], 10), [])
+
+
 class BookTests(IsolatedStateTestCase, unittest.TestCase):
     def test_registered_shadow_books_without_alerts(self):
         from backend.research.registry import all_entries

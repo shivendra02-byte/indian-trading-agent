@@ -192,6 +192,7 @@ strategies:
     backtest_timeframe: day        # day | 1h
     long_enabled: true
     short_enabled: true
+    max_gap_days: 10               # no trade is carried over a longer hole in the price history
     journal_from: "2026-12-15"     # trades entered before the book existed are never journaled
 
   donchian_1h:
@@ -205,6 +206,7 @@ strategies:
     backtest_timeframe: day
     long_enabled: true
     short_enabled: true
+    max_gap_days: 10               # no trade is carried over a longer hole in the price history
     journal_from: "2026-12-15"
 
   # --- hourly, in the live market (asked 27 Nov 2026) --------------------------------------------

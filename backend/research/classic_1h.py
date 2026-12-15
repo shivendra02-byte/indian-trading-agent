@@ -20,7 +20,8 @@ Channels and averages are in days on both, so 20 days is 300 hourly bars, never 
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from itertools import pairwise
 from typing import Callable
 
 from backend.research import config as rcfg
@@ -68,6 +69,20 @@ def sessions(bars: list[dict]) -> tuple[list[dict], list[int]]:
             s.update(high=max(s["high"], b["high"]), low=min(s["low"], b["low"]), close=b["close"])
         idx.append(len(out) - 1)
     return out, idx
+
+
+def segments(bars: list[dict], max_gap_days: int) -> list[list[dict]]:
+    """``bars`` cut wherever two neighbours are more than ``max_gap_days`` calendar days apart (a contract
+    that stopped trading and came back years later). 0 = never cut."""
+    out: list[list[dict]] = []
+    last = None
+    for b in bars:
+        d = date.fromisoformat(b["ts"][:10])
+        if last is None or (max_gap_days and d - last > timedelta(days=max_gap_days)):
+            out.append([])
+        out[-1].append(b)
+        last = d
+    return out
 
 
 def sma(values: list[float], n: int) -> list[float | None]:
@@ -123,6 +138,17 @@ def donchian_rule(bars: list[dict], p: dict, days: list[dict], idx: list[int]) -
 
 def simulate(key: str, bars: list[dict], p: dict, symbol: str, ctx: dict, timeframe: str,
              start: str | None = None, end: str | None = None) -> list[dict]:
+    """``_simulate`` on each unbroken stretch of history: a position is closed at the last close before a
+    hole in the data (``data_gap``), and the averages, channels and ATR start afresh after it."""
+    parts = segments(bars, int(p.get("max_gap_days") or 0))
+    trades = []
+    for n, part in enumerate(parts):
+        trades += _simulate(key, part, p, symbol, ctx, timeframe, start, end, final=n == len(parts) - 1)
+    return trades
+
+
+def _simulate(key: str, bars: list[dict], p: dict, symbol: str, ctx: dict, timeframe: str,
+              start: str | None = None, end: str | None = None, final: bool = True) -> list[dict]:
     """Bar by bar. Orders decided on a close fill at the next bar's open. The position is followed from
     the first usable bar; only trades entered within ``start``–``end`` are returned, so a crossover
     already running at ``start`` is not reported as a new trade."""
@@ -169,6 +195,8 @@ def simulate(key: str, bars: list[dict], p: dict, symbol: str, ctx: dict, timefr
             want = 0
         if leave or want:
             order = (leave, want, {**detail, "atr": round(a, 4) if a else None, "signal_ts": bar["ts"]})
+    if pos is not None and not final:
+        close(bars[-1]["close"], bars[-1]["ts"], "data_gap")
     if pos is not None:
         t = _mark_open(pos, bars[-1]["close"], bars[-1]["ts"], pos["stop"], ctx)
         t["extra"]["last_ts"] = bars[-1]["ts"]
@@ -186,6 +214,8 @@ def _finish(t: dict, has_stop: bool) -> dict:
 
 def state(key: str, bars: list[dict], p: dict, timeframe: str) -> dict:
     """The numbers on the last bar, for the page."""
+    parts = segments(bars, int(p.get("max_gap_days") or 0))
+    bars = parts[-1] if parts else []
     need = int(p["slow_days"] if key == "ma_cross_1h" else p["entry_days"]) + 1
     days, idx = sessions(bars)
     if len(days) <= need:
@@ -275,7 +305,10 @@ def backtest(key: str, params: dict, progress: Callable[[str], None] | None = No
             progress(f"grid {change}")
         rows.append({"params": {"bars": main_tf, **change}, **stats(run(key, p, main_tf, start, end, cache=cache))})
     coverage = {f"{s} {tf}": {"bars": len(b), "from": b[0]["ts"][:10] if b else None,
-                              "to": b[-1]["ts"][:10] if b else None} for (s, tf), b in cache.items()}
+                              "to": b[-1]["ts"][:10] if b else None,
+                              "gaps": [f"{x[-1]['ts'][:10]} → {y[0]['ts'][:10]}" for x, y in pairwise(
+                                  segments(b, int(base.get("max_gap_days") or 0)))]}
+                for (s, tf), b in cache.items()}
     return {"trades": trades, "grid": rows, "settings": base,
             "extra": {"sizing": sizing_table(trades), "coverage": coverage, "timeframe": main_tf}}
 
@@ -283,6 +316,8 @@ def backtest(key: str, params: dict, progress: Callable[[str], None] | None = No
 LIMITS = [
     "The main table is the DAILY-bar version of the rule: Kite gives years of continuous MCX history only on "
     "daily bars. The '1h' rows use the stored hourly bars (a few months), so treat them as a check, not evidence.",
+    "Holes in the price history longer than max_gap_days (a contract that wasn't traded) are never traded "
+    "across: the position closes at the last price before the hole (data_gap) and the rule warms up again.",
     "Daily history is the front contract joined at each expiry, not back-adjusted. These rules hold for weeks, so "
     "a trade held over a roll includes the price jump between contracts (with far months dearer, this flatters "
     "longs and hurts shorts). The 1H series is back-adjusted.",
