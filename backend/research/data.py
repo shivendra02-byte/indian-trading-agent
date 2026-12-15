@@ -24,17 +24,20 @@ from backend.marketdata.store import MCX_UNDERLYINGS
 from tradingagents.utils.market_calendar import IST, MCX, NSE
 
 INDICES = ("NIFTY", "BANKNIFTY")
+# 15 Dec 2026: MCX markets kept for the trend portfolio only (continuous daily, never scanned)
+RESEARCH_MCX_EXTRA = ("COPPER",)
+MCX_RESEARCH = (*MCX_UNDERLYINGS, *RESEARCH_MCX_EXTRA)
 PROGRESS: dict = {"status": "idle"}
 
 
 def group_of(symbol: str) -> str:
     """Which evening/hourly run updates ``symbol``: "mcx" or "nse"."""
     first = symbol.split("/")[0]
-    return "mcx" if first in MCX_UNDERLYINGS else "nse"
+    return "mcx" if first in MCX_RESEARCH else "nse"
 
 
 def kind_of(symbol: str) -> str:
-    return "mcx" if symbol in MCX_UNDERLYINGS else "index_futures" if symbol in INDICES else "stock_futures"
+    return "mcx" if symbol in MCX_RESEARCH else "index_futures" if symbol in INDICES else "stock_futures"
 
 
 def ensure_tables() -> None:
@@ -47,7 +50,7 @@ def series_token(symbol: str) -> tuple[int | None, bool, str]:
     """(token, continuous, exchange) of the daily series used for ``symbol``."""
     from backend.marketdata.instruments import active_future, spot_instrument
     ensure_tables()
-    if symbol in MCX_UNDERLYINGS:
+    if symbol in MCX_RESEARCH:
         fut = active_future(symbol, segment="MCX-FUT")
         return (fut["instrument_token"] if fut else None), True, MCX
     spot = spot_instrument(symbol)
@@ -62,7 +65,7 @@ def daily_bars(symbol: str, limit: int = 4000) -> list[dict]:
 def point_value(symbol: str) -> tuple[float | None, str | None]:
     """₹ per point per lot and the contract used for it."""
     from backend.marketdata.instruments import active_future
-    if symbol in MCX_UNDERLYINGS:
+    if symbol in MCX_RESEARCH:
         from backend.signals.fno import mcx_value_per_point
         fut = active_future(symbol, segment="MCX-FUT")
         return mcx_value_per_point().get(symbol), fut["tradingsymbol"] if fut else None
@@ -99,7 +102,7 @@ def backfill_daily(client, token: int, start: datetime, continuous: bool, exchan
 
 
 def research_symbols() -> list[str]:
-    return [*MCX_UNDERLYINGS, *INDICES]
+    return [*MCX_RESEARCH, *INDICES]
 
 
 def download_history(client, years: float | None = None, symbols: list[str] | None = None,

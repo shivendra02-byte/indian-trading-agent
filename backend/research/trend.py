@@ -570,7 +570,9 @@ def squeeze_state(bars: list[dict], p: dict) -> dict:
 
 SIMULATORS = {"trend_ewma": (simulate_ewma, ewma_state), "tsmom": (simulate_tsmom, tsmom_state),
               "donchian_squeeze": (simulate_squeeze, squeeze_state)}
-GRID_KEYS = {"donchian_squeeze": ("squeeze_pct", "channel_days", "stop_atr", "target_r", "range_mult", "trail_days"),
+GRID_KEYS = {"trend_portfolio": ("stop_atr", "max_lot_risk_pct", "max_open_risk_pct", "partial_mult", "capital",
+                                 "target_r"),
+             "donchian_squeeze": ("squeeze_pct", "channel_days", "stop_atr", "target_r", "range_mult", "trail_days"),
              "trend_ewma": ("fast", "slow", "entry_buffer_atr", "stop_atr"),
              "tsmom": ("blocks", "block_days", "entry_threshold", "stop_atr", "target_r", "breakeven_at_r",
                        "short_size_mult")}
@@ -611,8 +613,21 @@ def bars_with_today(symbol: str) -> list[dict]:
 def run_trades(key: str, p: dict, start: str | None = None, end: str | None = None,
                bars_for: Callable[[str], list[dict]] | None = None,
                symbols: list[str] | None = None) -> tuple[list[dict], dict]:
-    sim, state_fn = SIMULATORS[model_of(key, p)]
     bars_for = bars_for or daily_bars
+    if model_of(key, p) == "trend_portfolio":
+        # 15 Dec 2026: one book over all markets (cross-market risk caps), so every market is
+        # simulated together; ``symbols`` only filters which trades are returned.
+        from backend.research import trend_portfolio
+        series = {sym: bars_for(sym) for sym in p["instruments"]}
+        trades, report = trend_portfolio.simulate(series, p, start, end)
+        states = trend_portfolio.state(series, p)
+        for sym, bars in series.items():
+            if len(bars) < int(p.get("warmup_bars", 300)) + 5:
+                states.setdefault(sym, {})["note"] = f"{len(bars)} daily bars stored — download research history"
+        if symbols is not None:
+            trades = [t for t in trades if t["symbol"] in symbols]
+        return trades, {**states, "_portfolio": report}
+    sim, state_fn = SIMULATORS[model_of(key, p)]
     trades, states = [], {}
     for symbol in p["instruments"]:
         if symbols is not None and symbol not in symbols:
@@ -658,8 +673,13 @@ def backtest(key: str, params: dict, progress: Callable[[str], None] | None = No
     selection) and the base combination's trades are returned."""
     base = {**rcfg.strategy(key), **(params.get("overrides") or {})}
     start, end = params.get("start_date"), params.get("end_date")
-    trades, _ = run_trades(key, base, start, end)
+    trades, states = run_trades(key, base, start, end)
     extra = {"sizing": sizing_table(trades)}
+    if model_of(key, base) == "trend_portfolio":
+        from backend.research import trend_portfolio as tp
+        extra.update(portfolio=states.get("_portfolio"), by_market=tp.by_market(trades),
+                     split=tp.split_stats(trades, params.get("split_date")),
+                     compare=tp.compare_books(start, end, params.get("split_date")))
     if params.get("preset") == "improvements" and model_of(key, base) == "tsmom":
         extra["improvements"] = improvement_rows(key, base, start, end, params.get("split_date"), progress)
     grid_rows = []
@@ -724,6 +744,14 @@ def status(key: str) -> dict:
     """Signal state per instrument now (nothing stored)."""
     p = rcfg.strategy(key)
     states = {}
+    if model_of(key, p) == "trend_portfolio":
+        from backend.research import trend_portfolio
+        series = {sym: daily_bars(sym) for sym in p["instruments"]}
+        states = trend_portfolio.state(series, p)
+        for sym, bars in series.items():
+            states.setdefault(sym, {})["bars"] = len(bars)
+        _, report = trend_portfolio.simulate(series, p, rcfg.live_start())
+        return {"settings": p, "states": states, "lot_risk": report["lot_risk"]}
     _, state_fn = SIMULATORS[model_of(key, p)]
     for symbol in p["instruments"]:
         bars = daily_bars(symbol)

@@ -79,6 +79,12 @@ def build_sync_plan(today: date | None = None) -> list[dict]:
         fut = active_future(name, segment="MCX-FUT", today=today)
         add(f"{name} FUT", fut, "60minute", MCX, 90, oi=True)
         add(f"{name} FUT", fut, "day", MCX, 400, continuous=True)
+    try:  # 15 Dec 2026: continuous daily of the research-only MCX markets (trend portfolio)
+        from backend.research.data import RESEARCH_MCX_EXTRA
+        for name in RESEARCH_MCX_EXTRA:
+            add(f"{name} FUT", active_future(name, segment="MCX-FUT", today=today), "day", MCX, 400, continuous=True)
+    except Exception:  # never let it break the main sync plan
+        pass
     try:  # NIFTY option buying: index 5-minute bars + the options of pending/open signals
         from backend.signals.nifty_options import open_option_contracts, settings as opt_settings
         if opt_settings()["enabled"]:

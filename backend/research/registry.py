@@ -33,7 +33,7 @@ def _trend(key: str) -> dict:
 
 def _entries() -> dict[str, dict]:
     out = {"trend_ewma": _trend("trend_ewma"), "tsmom": _trend("tsmom"), "tsmom_metals": _trend("tsmom_metals"),
-           "donchian_squeeze": _trend("donchian_squeeze")}
+           "donchian_squeeze": _trend("donchian_squeeze"), "trend_portfolio": _trend("trend_portfolio")}
     try:
         from backend.research import intraday
         for key in intraday.HOURLY_KEYS:
