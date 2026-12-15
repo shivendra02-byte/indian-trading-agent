@@ -32,7 +32,7 @@ from itertools import product
 from typing import Callable
 
 from backend.research import config as rcfg
-from backend.research.data import daily_bars, kind_of, point_value
+from backend.research.data import daily_bars, kind_of, point_value, segments
 from backend.signals.indicators import atr as wilder_atr
 
 
@@ -95,6 +95,10 @@ def _close_trade(t: dict, exit_price: float, exit_date: str, reason: str, ctx: d
 
 
 def _mark_open(t: dict, last_close: float, last_date: str, stop: float, ctx: dict) -> dict:
+    """A trade still open on the last bar. Before a hole in the history (``ctx["data_gap"]``) it is closed
+    at that last price instead."""
+    if ctx.get("data_gap"):
+        return _close_trade(t, last_close, last_date, "data_gap", ctx)
     sign = 1 if t["direction"] == "long" else -1
     risk = t["_risk_pts"]
     entry_cost = t["entry_price"] * ctx["cost_bps"] / 1e4
@@ -594,6 +598,28 @@ IMPROVEMENT_TESTS: dict[str, dict] = {
 }
 
 
+def stretches(bars: list[dict], p: dict) -> list[list[dict]]:
+    """The unbroken stretches of a market's history (``max_gap_days``; unset = never cut, the old way)."""
+    return segments(bars, int(p.get("max_gap_days") or 0))
+
+
+def recent_stretch(bars: list[dict], p: dict) -> list[dict]:
+    """The history since the last hole: all that today's signal may be computed from."""
+    parts = stretches(bars, p)
+    return parts[-1] if parts else []
+
+
+def _state_of(state_fn: Callable, bars: list[dict], p: dict) -> dict:
+    """Today's signal numbers on the recent stretch, naming the last hole in the history if there is one."""
+    parts = stretches(bars, p)
+    if not parts:
+        return {"signal": None, "reason": "no daily bars stored"}
+    st = state_fn(parts[-1], p)
+    if len(parts) > 1:
+        st["no_prices"] = f"{parts[-2][-1]['ts'][:10]} → {parts[-1][0]['ts'][:10]}"
+    return st
+
+
 def model_of(key: str, p: dict | None = None) -> str:
     """The simulator a strategy uses: its ``model`` (``tsmom_metals`` → ``tsmom``), else its own key."""
     return str((p or {}).get("model") or key)
@@ -633,9 +659,14 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         if symbols is not None and symbol not in symbols:
             continue
         bars = bars_for(symbol)
-        states[symbol] = state_fn(bars, p) if bars else {"signal": None, "reason": "no daily bars stored"}
-        if len(bars) < int(p.get("warmup_bars", 300)) + 5:
+        states[symbol] = _state_of(state_fn, bars, p)
+        parts = stretches(bars, p)
+        need = int(p.get("warmup_bars", 300)) + 5
+        if len(parts) > 1 and len(parts[-1]) < need:
+            states[symbol]["note"] = f"{len(parts[-1])} daily bars since the last hole in the history (need {need})"
+        elif len(bars) < need:
             states[symbol]["note"] = f"{len(bars)} daily bars stored — download research history"
+        if max((len(x) for x in parts), default=0) < need:
             continue
         ctx = _ctx(symbol)
         trail = p.get("trail") or {}
@@ -644,7 +675,9 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
                 ctx["bars_2h_by_day"] = bars_2h_by_day(symbol, trail)
             except Exception:             # no hourly series: the daily trail alone
                 ctx["bars_2h_by_day"] = {}
-        trades += sim(bars, p, symbol, ctx, start, end)
+        for n, part in enumerate(parts, 1):      # each stretch starts afresh; no trade crosses a hole
+            if len(part) >= need:
+                trades += sim(part, p, symbol, {**ctx, "data_gap": n < len(parts)}, start, end)
     return trades, states
 
 
@@ -755,7 +788,7 @@ def status(key: str) -> dict:
     _, state_fn = SIMULATORS[model_of(key, p)]
     for symbol in p["instruments"]:
         bars = daily_bars(symbol)
-        states[symbol] = state_fn(bars, p) if bars else {"signal": None, "reason": "no daily bars stored"}
+        states[symbol] = _state_of(state_fn, bars, p)
         states[symbol]["bars"] = len(bars)
     out = {"settings": p, "states": states}
     if (p.get("alerts") or {}).get("enabled"):
