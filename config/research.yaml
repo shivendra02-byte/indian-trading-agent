@@ -136,6 +136,7 @@ strategies:
     long_enabled: true
     short_enabled: true
     warmup_bars: 120
+    max_gap_days: 10               # 15 Dec 2026: no trade is carried over a longer hole in the price history
     alerts:
       enabled: false               # switch on once the backtest supports it (entry, fill, stop moves, exit)
       from: "2026-12-15"
@@ -177,6 +178,7 @@ strategies:
     long_enabled: true
     short_enabled: true
     warmup_bars: 300
+    max_gap_days: 10               # 15 Dec 2026: no trade is carried over a longer hole in the price history
     alerts:
       enabled: false               # switch on only after the backtest's test half supports it
 

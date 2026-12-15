@@ -648,7 +648,7 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         trades, report = trend_portfolio.simulate(series, p, start, end)
         states = trend_portfolio.state(series, p)
         for sym, bars in series.items():
-            if len(bars) < int(p.get("warmup_bars", 300)) + 5:
+            if len(bars) < int(p.get("warmup_bars", 300)) + 5 and not (states.get(sym) or {}).get("no_prices"):
                 states.setdefault(sym, {})["note"] = f"{len(bars)} daily bars stored — download research history"
         if symbols is not None:
             trades = [t for t in trades if t["symbol"] in symbols]

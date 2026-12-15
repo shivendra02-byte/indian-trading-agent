@@ -1,4 +1,4 @@
-"""EWMA and 10×10 momentum books never trade across a hole in the price history (15 Dec 2026)."""
+"""The daily trend books never trade across a hole in the price history (15 Dec 2026)."""
 
 import random
 import unittest
@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from unittest import mock
 
 from backend.research import alerts, trend
+from backend.research import trend_portfolio as tp
 from backend.research import config as rcfg
 from backend.research.data import segments
 
@@ -77,6 +78,53 @@ class AlertTests(unittest.TestCase):
             self.assertEqual(rule(p, lambda s: BEFORE + AFTER[:60], {}), [])          # still warming up
 
 
+class SqueezeTests(unittest.TestCase):
+    def test_no_trade_crosses_the_hole(self):
+        crossed = cut = 0
+        for seed in range(30):
+            a = walk(420, date(2017, 1, 2), 1000, -0.0015, seed)
+            bars = a + walk(420, date(2021, 1, 4), a[-1]["close"] * 1.8, 0.0012, seed + 500)
+            old, _ = run("donchian_squeeze", bars, max_gap_days=0)
+            new, _ = run("donchian_squeeze", bars)
+            crossed += len([t for t in old if t["entry_date"] < "2021" <= (t["exit_date"] or "9999")])
+            self.assertFalse([t for t in new if t["entry_date"] < "2021" <= (t["exit_date"] or "9999")])
+            cut += len([t for t in new if t["exit_reason"] == "data_gap"])
+        self.assertGreater(crossed, 0)
+        self.assertGreater(cut, 0)
+
+
+class PortfolioTests(unittest.TestCase):
+    def sim(self, series, **over):
+        p = {**rcfg.strategy("trend_portfolio"), "max_lot_risk_pct": 100, "max_open_risk_pct": 1000,
+             "max_group_risk_pct": 1000, **over}
+        return tp.simulate(series, p, ctx_for=lambda s: dict(CTX))[0], tp.state(series, p)
+
+    def test_position_closes_before_the_hole_and_the_rule_starts_afresh(self):
+        bars = {"GOLDM": BEFORE + AFTER}
+        old, _ = self.sim(bars, max_gap_days=0)
+        self.assertTrue([t for t in old if t["entry_date"] < "2021" <= (t["exit_date"] or "9999")])
+        new, st = self.sim(bars)
+        self.assertFalse([t for t in new if t["entry_date"] < "2021" <= (t["exit_date"] or "9999")])
+        cut = [t for t in new if t["exit_reason"] == "data_gap"]
+        self.assertEqual([(t["exit_date"], t["exit_price"]) for t in cut],
+                         [(BEFORE[-1]["ts"][:10], round(BEFORE[-1]["close"], 2))])
+        alone, st_alone = self.sim({"GOLDM": AFTER})
+        self.assertTrue(alone)
+        self.assertEqual([t for t in new if t["entry_date"] >= "2021"], alone)
+        self.assertEqual(st["GOLDM"].pop("no_prices"), f"{BEFORE[-1]['ts'][:10]} → 2021-01-04")
+        self.assertEqual(st, st_alone)
+
+    def test_a_hole_in_one_market_leaves_the_others_alone(self):
+        other = walk(1400, date(2017, 1, 2), 500, 0.001, 9)
+        both, _ = self.sim({"GOLDM": BEFORE + AFTER, "CRUDEOILM": other})
+        alone, _ = self.sim({"CRUDEOILM": other})
+        self.assertTrue(alone)
+        self.assertEqual([t for t in both if t["symbol"] == "CRUDEOILM"], alone)
+
+    def test_unbroken_history_is_unchanged(self):
+        self.assertEqual(self.sim({"GOLDM": AFTER}), self.sim({"GOLDM": AFTER}, max_gap_days=0))
+
+
 class SegmentTests(unittest.TestCase):
     def test_todays_partial_bar_after_a_late_sync_is_not_a_hole(self):
         bars = AFTER[:5] + [{**AFTER[30], "partial": True}]
@@ -84,7 +132,7 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(len(segments(AFTER[:5] + [AFTER[30]], 10)), 2)
 
     def test_live_books_have_the_setting(self):
-        self.assertTrue(all(rcfg.strategy(k)["max_gap_days"] == 10 for k in KEYS))
+        self.assertTrue(all(rcfg.strategy(k)["max_gap_days"] == 10 for k in (*KEYS, "donchian_squeeze", "trend_portfolio")))
 
 
 if __name__ == "__main__":
