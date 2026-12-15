@@ -71,6 +71,7 @@ type Summary = {
   closed: number;
   books: Record<"paper" | "shadow" | "taken" | "all", Stats> & { shadow_strategies?: Stats; near_miss?: Stats };
   near_miss_by_reason?: Record<string, Stats>;
+  other_books?: OtherBooks; // 15 Dec 2026: option spreads and momentum; older reports lack it
   your_trades_vs_system?: YourTradesVsSystem;
   previous_4_weeks: { paper: Stats; all: Stats };
   by_setup: Record<string, Stats>;
@@ -109,6 +110,15 @@ type Summary = {
   open_at_week_end: { symbol: string; segment: string; setup: string; direction: string; mfe_r: number | null }[];
   backtest_expectation: Record<string, Expectation>;
   adherence: { approved_week?: number; shortlisted_week?: number; max_open_at_once: number; issues: string[] };
+};
+type OtherBooks = {
+  error?: string;
+  labels?: Record<string, string>;
+  note?: string;
+  week?: Record<string, Stats>;
+  rolling?: Record<string, Stats>;
+  rolling_by_kind?: Record<string, Stats>;
+  open_now?: Record<string, number>;
 };
 type SystemView = {
   symbol: string;
@@ -233,6 +243,40 @@ function StatsRows({ rows }: { rows: [string, Stats | null | undefined][] }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+// Option spreads and the momentum book keep their trades outside the Trade Journal (15 Dec 2026).
+function OtherBooksCard({ books, weeks }: { books: OtherBooks; weeks: number }) {
+  const named = (group?: Record<string, Stats>) =>
+    Object.entries(group ?? {}).map(([k, v]) => [books.labels?.[k] ?? k, v] as [string, Stats]);
+  const open = Object.entries(books.open_now ?? {}).filter(([, n]) => n > 0);
+  return (
+    <Card>
+      <CardHeader className="pb-2"><CardTitle className="text-sm">Option spreads, momentum and the live total</CardTitle></CardHeader>
+      <CardContent className="space-y-3">
+        {books.error ? (
+          <p className="text-xs text-red-600">Could not read these books: {books.error}</p>
+        ) : (
+          <>
+            <p className="text-xs font-medium">This week</p>
+            <StatsRows rows={named(books.week)} />
+            <p className="text-xs font-medium">Last {weeks} weeks</p>
+            <StatsRows rows={named(books.rolling)} />
+            {Object.keys(books.rolling_by_kind ?? {}).length > 0 && (
+              <>
+                <p className="text-xs font-medium">Last {weeks} weeks, by type</p>
+                <StatsRows rows={named(books.rolling_by_kind)} />
+              </>
+            )}
+            <p className="text-xs text-muted-foreground">
+              {books.note}
+              {open.length > 0 && ` Open when this report was built: ${open.map(([k, n]) => `${books.labels?.[k] ?? k} ${n}`).join(", ")}.`}
+            </p>
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -401,6 +445,8 @@ export default function PostmortemPage() {
               </p>
             </CardContent>
           </Card>
+
+          {s.other_books && <OtherBooksCard books={s.other_books} weeks={s.rolling?.weeks ?? 8} />}
 
           {s.rolling && (
             <Card>
