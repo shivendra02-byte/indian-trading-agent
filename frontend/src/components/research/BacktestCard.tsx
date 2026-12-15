@@ -27,6 +27,48 @@ type SizingRow = {
   capital_for_1_lot: number;
 };
 const rupees = (x: number) => `₹${Math.round(x).toLocaleString("en-IN")}`;
+// 15 Dec 2026: the combined trend portfolio's own results
+type LotRiskRow = { lot_risk_rupees?: number; pct_of_capital?: number; tradable?: boolean; capital_for_1r?: number; note?: string };
+type PortfolioReport = {
+  funnel?: Record<string, number>;
+  skips?: Record<string, number>;
+  capital?: number;
+  lot_risk?: Record<string, LotRiskRow>;
+};
+type CompareRow = { book: string; book_r?: RStats; test_book_r?: RStats; error?: string };
+
+export function LotRiskTable({ rows, capital }: { rows?: Record<string, LotRiskRow>; capital?: number }) {
+  if (!rows || !Object.keys(rows).length) return null;
+  return (
+    <div className="overflow-x-auto">
+      <p className="mb-1 text-xs text-muted-foreground">
+        One lot at today&apos;s stop{capital ? ` (capital ${rupees(capital)})` : ""} — a market that is not tradable is skipped.
+      </p>
+      <table className="w-full text-xs">
+        <thead className="text-muted-foreground">
+          <tr>
+            <th className="py-1 pr-3 text-left font-normal">Market</th>
+            <th className="py-1 pr-3 text-right font-normal">1 lot risks</th>
+            <th className="py-1 pr-3 text-right font-normal">% of capital</th>
+            <th className="py-1 pr-3 text-left font-normal">Tradable</th>
+            <th className="py-1 text-right font-normal">Capital for 1 lot at 1%</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(rows).map(([sym, z]) => (
+            <tr key={sym} className="border-t">
+              <td className="py-1 pr-3">{sym}</td>
+              <td className="py-1 pr-3 text-right">{z.lot_risk_rupees != null ? rupees(z.lot_risk_rupees) : z.note ?? "—"}</td>
+              <td className="py-1 pr-3 text-right">{z.pct_of_capital != null ? `${z.pct_of_capital}%` : "—"}</td>
+              <td className={`py-1 pr-3 ${z.tradable ? "text-green-600" : "text-red-600"}`}>{z.tradable == null ? "—" : z.tradable ? "yes" : "no"}</td>
+              <td className="py-1 text-right">{z.capital_for_1r != null ? rupees(z.capital_for_1r) : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 type Run = {
   id: number;
   strategy: string;
@@ -130,6 +172,9 @@ export function BacktestCard({
   const s = current?.summary;
   const sizing = s?.extra?.sizing as Record<string, SizingRow> | undefined;
   const improvements = s?.extra?.improvements as ImprovementRow[] | undefined;
+  const portfolio = s?.extra?.portfolio as PortfolioReport | undefined;
+  const byMarket = s?.extra?.by_market as Record<string, RStats> | undefined;
+  const compare = s?.extra?.compare as CompareRow[] | undefined;
 
   return (
     <Card>
@@ -223,6 +268,41 @@ export function BacktestCard({
                 {s.open} trade(s) still open at the end, marked at the last close:{" "}
                 <span className={tone(s.open_r)}>{num(s.open_r)}R</span> (not in the table).
               </p>
+            )}
+            {portfolio && (
+              <details open>
+                <summary className="cursor-pointer text-xs text-muted-foreground">
+                  Portfolio: entries, skips, markets and the separate books (R = rupees ÷ 1% of capital)
+                </summary>
+                <div className="mt-2 space-y-3 text-xs">
+                  <p>
+                    Signals {portfolio.funnel?.signals ?? 0} · opened {portfolio.funnel?.opened ?? 0} · skipped{" "}
+                    {portfolio.funnel?.skipped ?? 0}
+                  </p>
+                  {portfolio.skips && Object.keys(portfolio.skips).length > 0 && (
+                    <ul className="list-disc pl-4">
+                      {Object.entries(portfolio.skips).map(([why, n]) => <li key={why}>{why}: {n}</li>)}
+                    </ul>
+                  )}
+                  {byMarket && <StatsTable rows={Object.entries(byMarket)} />}
+                  <LotRiskTable rows={portfolio.lot_risk} capital={portfolio.capital} />
+                  {compare && compare.length > 0 && (
+                    <div>
+                      <p className="mb-1 text-muted-foreground">
+                        The separate books, same period, 1 lot each, in the same rupee R (they do not size, so
+                        their R swings with each market&apos;s lot):
+                      </p>
+                      <StatsTable
+                        rows={compare.flatMap((c) =>
+                          c.error
+                            ? []
+                            : ([[`${c.book} · all`, c.book_r], ...(c.test_book_r ? [[`${c.book} · test`, c.test_book_r]] : [])] as [string, RStats | undefined][]),
+                        )}
+                      />
+                    </div>
+                  )}
+                </div>
+              </details>
             )}
             {s.by_symbol_period && (
               <details open>

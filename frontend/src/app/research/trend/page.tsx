@@ -2,6 +2,7 @@
 
 import { StrategyPanel } from "@/components/research/StrategyPanel";
 import { ShadowNote } from "@/components/research/shared";
+import { LotRiskTable } from "@/components/research/BacktestCard";
 
 type SentAlert = { ref: string; kind: string; text: string; sent_at: string };
 
@@ -41,6 +42,12 @@ export default function ResearchTrendPage() {
         </p>
         <ShadowNote />
       </div>
+      <StrategyPanel
+        strategy="trend_portfolio"
+        description="One trend book over GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, COPPER, NIFTY and BANKNIFTY instead of separate books trading the same markets. Each Friday every market gets two votes: the EWMA 20/250 trend and the 10×10 time-series momentum. Both long = full-size long, one long and one flat = half size, the two disagreeing = no position (never long in one book and short in another). Stop 4 ATR (the trade's 1R), trailing behind each close; no target. Every market is sized to the same rupee risk (1% of capital; one lot may go up to 2% when even one lot is over 1%, else the market is skipped); open risk is capped at 6% in total and 2.5% per group (gold + silver, crude + gas, zinc + copper, NIFTY + BANKNIFTY). R here = rupees ÷ 1% of capital, so trades of different sizes add up. Research only, no alerts until the backtest's test half supports it — run it from 2018 with a 2023 split, and use the capital grid (e.g. 1000000, 2500000) to see what more capital would let it trade."
+        gridKeys={["stop_atr", "max_lot_risk_pct", "capital", "max_open_risk_pct"]}
+        extra={(d) => <LotRiskTable rows={d.status?.lot_risk as Parameters<typeof LotRiskTable>[0]["rows"]} />}
+      />
       <StrategyPanel
         strategy="trend_ewma"
         description="Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
