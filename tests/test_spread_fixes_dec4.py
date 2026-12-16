@@ -24,7 +24,7 @@ def _bars(n, start=100.0, step=0.0, rng=1.0, atr_shrink=False):
 class LiveRuleTests(unittest.TestCase):
     def test_live_values(self):
         cfg = spreads.settings()
-        self.assertEqual(cfg["min_credit_ratio_single"], 0.15)
+        self.assertEqual(cfg["min_credit_ratio_single"], 0.10)
         self.assertEqual(cfg["stop_multiple"], 1.5)
         self.assertFalse(cfg["high_vol_rules"]["enabled"])
         self.assertTrue(cfg["moderate_up_credit_only"])

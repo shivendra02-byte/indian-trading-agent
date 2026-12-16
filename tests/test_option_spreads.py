@@ -65,7 +65,7 @@ class PureTests(unittest.TestCase):
         self.assertEqual(len(ic["legs"]), 4)
 
     def test_credit_too_small(self):
-        built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, self.cfg)
+        built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, {**self.cfg, "min_credit_ratio_single": None})
         self.assertIsNone(built)
         self.assertIn("credit", why)
 
@@ -124,17 +124,17 @@ class DebitSpreadTests(unittest.TestCase):
         built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, cfg)   # credit 20 = 10% of 200
         self.assertTrue(built, why)
 
-    def test_live_single_minimum_is_15_pct(self):
-        # 4 Dec 2026: back to 15% (was 12% from 26 Nov; 12% added losing trades after costs)
+    def test_live_single_minimum_is_10_pct(self):
+        # 16 Dec 2026: 10%, the owner's choice (12% from 26 Nov, 15% from 4 Dec); the condor keeps 15%
         live = spreads.settings()
-        self.assertEqual(live["min_credit_ratio_single"], 0.15)
+        self.assertEqual(live["min_credit_ratio_single"], 0.10)
         self.assertEqual(live["min_credit_ratio"], 0.15)
         cfg = {**self.cfg, "min_credit_ratio_single": live["min_credit_ratio_single"]}
-        built, why = spreads.build(chain("2025-11-19", 40, 10), "bull_put", RULE, cfg)   # credit 30 = 15%
+        built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, cfg)   # credit 20 = 10%
         self.assertTrue(built, why)
-        built, why = spreads.build(chain("2025-11-19", 35, 10), "bull_put", RULE, cfg)   # credit 25 = 12.5%
+        built, why = spreads.build(chain("2025-11-19", 28, 10), "bull_put", RULE, cfg)   # credit 18 = 9%
         self.assertIsNone(built)
-        self.assertIn("0.15", why)
+        self.assertIn("0.1 ", why)
 
 
 def _store(rows):

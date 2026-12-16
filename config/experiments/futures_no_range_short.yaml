@@ -558,7 +558,7 @@ instruments:
     take_profit_pct: 50            # buy back at 50% of the credit
     stop_multiple: 1.5             # 4 Dec 2026 (research run #6: better in train and test than 2x): stop when the spread costs 1.5x the credit (1R = half a credit)
     max_vix: 25.0                  # no new spread above this India VIX
-    min_credit_ratio_single: 0.15  # 4 Dec 2026: back to 15% (12% added 46 trades, PF 0.87, −₹14,232 after costs); null = min_credit_ratio
+    min_credit_ratio_single: 0.10  # 16 Dec 2026: 10%, the owner's choice for more trades (was 15%; the test 2024-06 → 2026-11 at 10%: 83 trades, −0.03R, PF 0.96, −₹7,311 after costs); null = min_credit_ratio
     blocked_strategies:            # 4 Dec 2026: NIFTY bear call in STRONG_DOWN lost in train and test (research #6: −0.45R n16, −0.25R n13)
       - {strategy: bear_call, regimes: [STRONG_DOWN], symbols: [NIFTY]}
     moderate_up_credit_only: true  # 10 Dec 2026, live (was built off 4 Dec): MODERATE_UP never buys a bull call (research #7: 17 trades, 12% wins, −14.5R); no bull put ≥ min credit = no spread
