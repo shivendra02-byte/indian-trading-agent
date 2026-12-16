@@ -181,13 +181,16 @@ def resample_15(rows: list[dict]) -> list[dict]:
 def _bars(name: str) -> dict:
     from backend.marketdata.candles import get_candles, resample_4h
     from backend.marketdata.instruments import spot_instrument
+    from backend.options.hourly_marks import HourlyIndex
     from tradingagents.utils.market_calendar import NSE
 
     inst = spot_instrument(name)
     if not inst:
         return {"h1": [], "h4": [], "m15": [], "daily": [], "m15_source": None}
     tok = inst["instrument_token"]
-    h1 = get_candles(tok, "60minute")
+    # 16 Dec 2026: days before the stored 1H history come from 5- or 10-minute bars (1H reached back to
+    # 17 Nov 2025 only, so every preset silently had no 2025 signals)
+    h1 = HourlyIndex(use_10min=True).all_bars(name)
     m15 = get_candles(tok, "15minute")
     source = "15minute"
     five = get_candles(tok, "5minute")
@@ -275,13 +278,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
     from backend.options.spread_v2 import repair_chain
 
     rate = get_config().global_.option_data.risk_free_rate
-    hourly = HourlyIndex()
-    hourly_condor, views_condor = None, {}
-    if any(v.get("condor_entry") for v in variants):   # 1H bars are enough: also from 10-minute history
-        hourly_condor = HourlyIndex(use_10min=True)
-        views_condor = {src: _View(hourly_condor.all_bars(src), 60) for src in data}
-        for src, v in views_condor.items():
-            coverage[src]["h1_from"] = v.bars[0]["ts"][:10] if v.bars else None
+    hourly = HourlyIndex(use_10min=True)
     hold_entry = bool(cfg.get("hold_entry_day", True))
     repaired: dict[tuple[str, str, str], list[dict]] = {}
 
@@ -321,7 +318,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
         use_inval = var.get("use_invalidation", True) and not (entry_day and hold_entry)
         eod = store.chain(book["symbol"], iso, book["expiry"])
         vol_chain = book.get("_vol_chain") or []
-        bars, prev_close = (hourly_condor if var.get("condor_entry") else hourly).bars(book["symbol"], iso)
+        bars, prev_close = hourly.bars(book["symbol"], iso)
         vols = leg_vols(book["legs"], vol_chain) if vol_chain else None
         f_prev = chain_forward(vol_chain) if vol_chain else None
         hourly_ok = bool(bars and prev_close and vols and f_prev)
@@ -373,7 +370,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
             if var.get("confirm_tf") == "2h":
                 vh4 = views_2h[src]
             condor = var.get("condor_entry")
-            m15 = views_condor[src].bars if condor else data[src]["m15"]   # sets the first day only
+            m15 = vh1.bars if condor else data[src]["m15"]   # sets the first day only
             if condor and not m15:
                 skipped[f"{symbol}: no 1H history"] += 1
                 continue
@@ -416,7 +413,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 lo = bisect.bisect_left(vm15.ends, datetime.combine(d, time(0, 0)))
                 hi = bisect.bisect_right(vm15.ends, datetime.combine(d, time(23, 59)))
                 fired, eff, hv_state = None, regime, None
-                if condor and (found := condor_signal(condor, iso, views_condor[src], mcfg, regime)):
+                if condor and (found := condor_signal(condor, iso, vh1, mcfg, regime)):
                     fired, fired_at, fired_level = found
                     if exited_at and fired_at < exited_at:     # the last condor was still open at that moment
                         skipped["signal before the open condor was closed"] += 1
@@ -509,7 +506,8 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
             return s
         gains = sum(x["pnl_r"] for x in rows if x["pnl_r"] > 0)
         losses = -sum(x["pnl_r"] for x in rows if x["pnl_r"] < 0)
-        return {**s, "profit_factor": round(gains / losses, 2) if losses else None,
+        # SENSEX is timed on NIFTY's bars, so one signal often opens two trades: that is one bet
+        return {**s, "bets": len({(x["signal_ts"], x["direction"]) for x in rows}), "profit_factor": round(gains / losses, 2) if losses else None,
                 "total_inr": round(sum(x["pnl_inr"] for x in rows), 0),
                 "avg_inr": round(sum(x["pnl_inr"] for x in rows) / len(rows), 0)}
 
@@ -562,6 +560,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 "Take profit, stop and the invalidation are checked on each 1H open/close of the index with the legs "
                 "re-priced the same way (from the signal onwards on the entry day; no invalidation exit on the entry "
                 "day while hold_entry_day is on), then on the day's closing chain. Hourly values are estimates.",
+                "1H bars before the stored 1H history are built from 5- or 10-minute bars.",
                 "Only days with stored 1H and 15-minute (or 5-minute) index bars can signal — see coverage.",
                 "RBI/Budget before expiry blocks the spread here (live opens it at half size).",
                 "SENSEX uses NIFTY's bars and regime; BANKNIFTY needs its own 15-minute/5-minute history.",

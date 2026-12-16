@@ -324,6 +324,55 @@ class CondorEntryTests(unittest.TestCase):
         self.assertEqual(rows[7]["close"], 100.0)                                     # 20 Nov keeps its 1H bars
 
 
+class LongerHistoryTests(unittest.TestCase):
+    """16 Dec 2026: 1H / 4H signal bars before the stored 1H history, and separate signals."""
+
+    def test_signal_bars_reach_back_on_five_minute_history(self):
+        stored = hourly(["2026-11-20"])
+        fives = five_min("2026-11-19") + five_min("2026-11-20", start=900.0)
+
+        def get(token, interval, **kw):
+            return {"60minute": stored, "5minute": fives}.get(interval, [])
+        with mock.patch("backend.marketdata.candles.get_candles", side_effect=get), \
+                mock.patch("backend.marketdata.instruments.spot_instrument", return_value={"instrument_token": 1}):
+            d = mtf_backtest._bars("NIFTY")
+        self.assertEqual([b["ts"][:10] for b in d["h1"]], ["2026-11-19"] * 7 + ["2026-11-20"] * 7)
+        # 09:15-10:15 = twelve 5-minute bars: opens 100, last close 112, high 113, low 99
+        self.assertEqual([d["h1"][0][k] for k in ("open", "high", "low", "close")], [100, 113, 99, 112])
+        self.assertEqual(d["h1"][6]["ts"], "2026-11-19T15:15:00")
+        self.assertEqual(d["h1"][7]["close"], 100.0)                 # a stored 1H day is never replaced
+        self.assertEqual([b["ts"][8:16] for b in d["h4"]], ["19T09:15", "19T13:15", "20T09:15", "20T13:15"])
+
+    def test_nifty_and_sensex_on_one_signal_are_one_bet(self):
+        from backend.options import spreads as sp
+        days = ["2026-11-23", "2026-11-25"]
+        data = {"h1": hourly(days), "h4": [], "m15": mtf_backtest.resample_15(five_min(days[0]) + five_min(days[1])),
+                "daily": [{"ts": "2026-11-20T00:00:00", "close": 1}], "m15_source": "5minute resampled"}
+
+        def evaluate(reg, h1, h4, m15, now, cfg):
+            fire = now.date() == date(2026, 11, 23) and now.time().hour == 10
+            return {"signal": {"direction": "up", "invalid": 90.0, "signal_ts": m15[-1]["ts"]} if fire else None}
+
+        def candidate(symbol, *a, **k):
+            return {"symbol": symbol, "signal_date": "2026-11-23", "expiry": "2026-12-01", "strategy": "bull_put",
+                    "legs": [], "credit": 30.0, "width": 200, "lot_size": 65, "lots": 1, "regime": "STRONG_UP",
+                    "vix": 12.0, "exit_by": "2026-11-30", "ok": True}
+        with mock.patch.object(mtf_backtest, "_bars", return_value=data), \
+                mock.patch.object(mtf_backtest, "_regime_before", return_value="STRONG_UP"), \
+                mock.patch("backend.options.spread_mtf.evaluate", side_effect=evaluate), \
+                mock.patch("backend.options.store.expiries", return_value=["2026-12-01"]), \
+                mock.patch("backend.options.store.chain", return_value=[]), \
+                mock.patch("backend.options.store.vix_on", return_value=12.0), \
+                mock.patch.object(sp, "candidate", side_effect=candidate), \
+                mock.patch.object(sp, "value", return_value=15.0), \
+                mock.patch("backend.options.spread_research.cost_points", return_value=1.0):
+            res = mtf_backtest.run(date(2026, 11, 23), date(2026, 11, 25), symbols=["NIFTY", "SENSEX"],
+                                   split_date=date(2026, 11, 24), variants=[mtf_backtest.VARIANTS_H4_CHECK[0]])
+        row = res["variants"][0]
+        self.assertEqual((row["all"]["trades"], row["all"]["bets"]), (2, 1))
+        self.assertEqual(row["by_period"]["train"]["bets"], 1)
+
+
 class SpreadMtfSwitchTests(unittest.TestCase):
     """The new live switches (default off): no 4H check / 1H trend / 1H trigger."""
 
