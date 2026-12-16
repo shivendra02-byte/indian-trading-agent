@@ -65,7 +65,7 @@ class PureTests(unittest.TestCase):
         self.assertEqual(len(ic["legs"]), 4)
 
     def test_credit_too_small(self):
-        built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, self.cfg)
+        built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, {**self.cfg, "min_credit_ratio_single": None})
         self.assertIsNone(built)
         self.assertIn("credit", why)
 
