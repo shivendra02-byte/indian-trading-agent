@@ -77,8 +77,7 @@ export function PremiumRecordingCard() {
         <CardDescription>
           Every trading day after {data?.after ?? "15:45"} the 5-minute bars of the calls and puts within{" "}
           {data?.strikes_each_side ?? 6} strikes of the day&apos;s range ({data?.symbols.join(", ") ?? "NIFTY"}, nearest{" "}
-          {data?.expiries ?? 2} expiries) are stored, because expired options can&apos;t be downloaded later. Once a few
-          weeks are recorded, the Rule Backtest for NIFTY option buying shows the real premium result next to the index R.
+          {data?.expiries ?? 2} expiries) are stored, because expired options can&apos;t be downloaded later.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">

@@ -7,16 +7,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/utils";
-import { WolfeChart, type WolfePattern } from "@/components/scans/WolfeChart";
 
 type Factors = Record<string, number | null>;
-type Pattern = {
-  pivot: number;
-  cup_weeks: number;
-  cup_depth_pct: number;
-  handle_days: number;
-  handle_depth_pct: number;
-};
 type ReversalPattern = {
   kind: "reversal";
   extreme: number;
@@ -29,16 +21,8 @@ type ReversalPattern = {
   mean_level: number | null;
   daily_stage: string | null;
 };
-type VcpPattern = {
-  kind: "vcp";
-  pivot: number;
-  contractions: { high: number; low: number; depth_pct: number }[];
-  base_days: number;
-  dryup_ratio: number | null;
-  breakout_volume: number;
-  daily_stage: string | null;
-};
-type AnyPattern = Pattern | WolfePattern | ReversalPattern | VcpPattern;
+// Other setups store their own pattern details, which have no text here.
+type AnyPattern = ReversalPattern | Record<string, unknown>;
 type Candidate = {
   id: number;
   symbol: string;
@@ -64,9 +48,6 @@ type Candidate = {
     oi_change_pct?: number | null;
     pattern?: AnyPattern | null;
     token?: number | null;
-    or_high?: number | null;
-    or_low?: number | null;
-    stop_type?: string | null;
     penalties?: Record<string, number> | null;
   };
 };
@@ -96,12 +77,9 @@ const SETUP_LABEL: Record<string, string> = {
   breakout: "Volume breakout",
   range_reversal: "Range reversal",
   mean_reversion: "Mean reversion (band)",
-  cup_handle: "Cup and handle",
-  orb: "Opening range breakout",
   mcx_trend: "Trend pullback (4H → 2H → 1H)",
   trend_pullback: "Trend pullback (4H → 2H → 1H, shadow)",
   reversal: "Trend reversal (shadow)",
-  vcp: "VCP breakout (shadow)",
 };
 const FACTOR_LABEL: [string, string, number][] = [
   ["htf_trend", "Higher-timeframe trend", 25],
@@ -110,23 +88,7 @@ const FACTOR_LABEL: [string, string, number][] = [
   ["rr_stop", "Reward:risk & stop", 15],
   ["regime_fit", "Regime fit", 10],
   ["relative_strength", "Strength vs NIFTY", 10],
-  // cup and handle
-  ["breakout_volume", "Breakout volume", 25],
-  ["handle_tightness", "Handle tightness", 20],
-  ["cup_depth", "Cup depth", 15],
-  ["handle_dry_up", "Handle volume dry-up", 10],
-  ["near_pivot", "Close near pivot", 10],
-  // opening range breakout
   ["volume", "Breakout volume", 30],
-  ["nifty_alignment", "NIFTY same direction", 25],
-  ["range_quality", "Range quality", 15],
-  ["close_strength", "Close strength", 15],
-  // Wolfe Wave
-  ["symmetry", "Wave symmetry", 25],
-  ["reward_risk", "Reward:risk", 25],
-  ["sweet_zone", "Point 5 in sweet zone", 15],
-  ["convergence", "Lines converge", 15],
-  ["rsi_divergence", "RSI divergence at 5", 20],
   // trend reversal
   ["stretch", "Stretch (z-score)", 20],
   ["exhaustion", "Divergence / swing failure", 25],
@@ -134,38 +96,19 @@ const FACTOR_LABEL: [string, string, number][] = [
   ["daily_stage", "Daily stage", 20],
   ["adx", "ADX turning", 10],
   ["trigger_bar", "Trigger bar", 10],
-  // VCP
-  ["contractions", "Contractions", 20],
-  ["tightness", "Last contraction tight", 20],
-  ["dryup", "Volume dry-up", 20],
-  ["near_high", "Near the 52-week high", 20],
 ];
 
-function isWolfe(p: AnyPattern | null | undefined): p is WolfePattern {
-  return !!p && "points" in p;
-}
-
 function isReversal(p: AnyPattern | null | undefined): p is ReversalPattern {
-  return !!p && "kind" in p && p.kind === "reversal";
-}
-
-function isVcp(p: AnyPattern | null | undefined): p is VcpPattern {
-  return !!p && "kind" in p && p.kind === "vcp";
+  return !!p && p.kind === "reversal";
 }
 
 function patternText(p: AnyPattern): string {
-  if (isWolfe(p)) {
-    return `Points ${p.points.map((q) => q.price).join(" → ")} · span ${p.span_bars} bars · symmetry ${p.time_ratio} · point 5 ${p.overshoot_atr} ATR below 1–3 line${p.rsi_divergence ? " · RSI divergence" : ""} · `;
-  }
   if (isReversal(p)) {
     const evidence = [p.divergence ? `RSI divergence (${p.divergence.first_rsi} → ${p.divergence.rsi})` : "",
       p.sfp ? `swing failure of ${p.sfp.swing_price}` : ""].filter(Boolean).join(" + ");
     return `Extreme ${p.extreme} · z ${p.z} · ${evidence} · trigger ${p.trigger_level}${p.mean_level !== null ? ` · mean ${p.mean_level}` : ""}${p.daily_stage ? ` · ${p.daily_stage}` : ""} · `;
   }
-  if (isVcp(p)) {
-    return `Pivot ${p.pivot} · ${p.contractions.map((x) => `${x.depth_pct}%`).join(" → ")} over ${p.base_days} d${p.dryup_ratio !== null ? ` · dry-up ${p.dryup_ratio}×` : ""} · `;
-  }
-  return `Pivot ${p.pivot} · cup ${p.cup_weeks} wk, ${p.cup_depth_pct}% deep · handle ${p.handle_days} d, ${p.handle_depth_pct}% deep · `;
+  return "";
 }
 
 function pct(a: number, b: number) {
@@ -236,7 +179,7 @@ function SetupCard({ c, label = "Shortlisted for AI" }: { c: Candidate; label?: 
               c.factors && c.factors[key] !== null && c.factors[key] !== undefined ? (
                 <div key={key} className="flex items-center justify-between gap-2 rounded bg-muted/50 px-2 py-1">
                   <span className="text-muted-foreground">{label}</span>
-                  <span className="font-medium tabular-nums">{c.factors[key]}/{c.setup === "orb" && key === "relative_strength" ? 15 : max}</span>
+                  <span className="font-medium tabular-nums">{c.factors[key]}/{max}</span>
                 </div>
               ) : null,
             )}
@@ -245,10 +188,7 @@ function SetupCard({ c, label = "Shortlisted for AI" }: { c: Candidate; label?: 
         <p className="text-xs text-muted-foreground">
           {c.extra.tradingsymbol ? `${c.extra.tradingsymbol} · ${c.extra.lots} lot(s) · ` : ""}
           {c.direction === "short" ? "Short · " : ""}
-          {c.extra.or_high !== undefined && c.extra.or_high !== null
-            ? `Opening range ${c.extra.or_low}–${c.extra.or_high} · stop at ${c.extra.stop_type === "midpoint" ? "range midpoint" : "other side"} · `
-            : ""}
-          {c.extra.pattern
+          {isReversal(c.extra.pattern)
             ? patternText(c.extra.pattern)
             : c.extra.stop_atr !== undefined && c.extra.stop_atr !== null ? `Stop ${c.extra.stop_atr} ATR · ` : ""}
           {c.extra.vol_ratio !== undefined && c.extra.vol_ratio !== null ? `volume ${c.extra.vol_ratio}×` : ""}
@@ -257,9 +197,6 @@ function SetupCard({ c, label = "Shortlisted for AI" }: { c: Candidate; label?: 
           {c.extra.rs_vs_nifty_pct !== undefined && c.extra.rs_vs_nifty_pct !== null ? ` · vs NIFTY ${c.extra.rs_vs_nifty_pct}%` : ""}
           {c.extra.turnover_cr ? ` · turnover ₹${c.extra.turnover_cr} cr` : ""}
         </p>
-        {isWolfe(c.extra.pattern) && c.extra.token ? (
-          <WolfeChart token={c.extra.token} pattern={c.extra.pattern} entry={c.entry} stop={c.stop} target={c.target} />
-        ) : null}
       </CardContent>
     </Card>
   );

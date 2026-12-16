@@ -185,14 +185,7 @@ export const getSchedulerStatus = () => fetchAPI(`/api/scheduler/status`);
 export const getCashSwingScan = (signalDate?: string) =>
   fetchAPI(`/api/scans/cash-swing${signalDate ? `?signal_date=${encodeURIComponent(signalDate)}` : ""}`);
 export const runCashSwingScan = () => fetchAPI(`/api/scans/cash-swing/run`, { method: "POST" });
-export const getCupHandleScan = () => fetchAPI(`/api/scans/cup-handle`);
-export const runCupHandleScan = () => fetchAPI(`/api/scans/cup-handle/run`, { method: "POST" });
 export const getHourlyScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/hourly/${group}`);
-export const getOrbScan = () => fetchAPI(`/api/scans/orb`);
-export const runOrbScan = () => fetchAPI(`/api/scans/orb/run`, { method: "POST" });
-export const getNr7 = () => fetchAPI(`/api/scans/nr7`);
-export const runNr7Shortlist = () => fetchAPI(`/api/scans/nr7/shortlist`, { method: "POST" });
-export const runNr7Trigger = () => fetchAPI(`/api/scans/nr7/trigger`, { method: "POST" });
 export const runHourlyScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/hourly/${group}/run`, { method: "POST" });
 export const getJournal = (params: {
   segment?: string; decision?: string; status?: string; limit?: number;
@@ -276,38 +269,10 @@ export const runBackup = (data: { kind: "essentials" | "full"; to_telegram?: boo
 export const backupDownloadUrl = (name: string) => `${getApiBase()}/api/backups/${encodeURIComponent(name)}/download`;
 
 // RSI divergence alerts (information only)
-export const getDivergence = (status?: "open" | "closed") =>
-  fetchAPI(`/api/divergence${status ? `?status=${status}` : ""}`);
-export const runDivergenceScan = (group: "nse" | "mcx") =>
-  fetchAPI(`/api/divergence/run?group=${group}`, { method: "POST" });
-export const getDivergenceStudy = () => fetchAPI(`/api/divergence/study`);
-export const runDivergenceStudy = () => fetchAPI(`/api/divergence/study`, { method: "POST" });
 
 // Chart patterns (trendline bounce / break, triangle breakout; information only)
-export const getChartPatterns = () => fetchAPI(`/api/chart-patterns`);
-export const runChartPatternScan = (group: "nse" | "mcx") =>
-  fetchAPI(`/api/chart-patterns/run?group=${group}`, { method: "POST" });
-export const getChartPatternStudy = () => fetchAPI(`/api/chart-patterns/study`);
-export const startChartPatternStudy = () => fetchAPI(`/api/chart-patterns/study`, { method: "POST" });
 
 // Ideas tracker
-export type IdeaInput = {
-  symbol: string;
-  direction: "long" | "short";
-  entry_type?: "market" | "limit" | "breakout";
-  entry?: number | null;
-  invalid: number;
-  target?: number | null;
-  idea_date?: string;
-  horizon_days?: number;
-  source?: string;
-  pattern?: string;
-  note?: string;
-};
-export const listIdeas = () => fetchAPI(`/api/ideas`);
-export const addIdea = (data: IdeaInput) => fetchAPI(`/api/ideas`, { method: "POST", body: JSON.stringify(data) });
-export const deleteIdea = (id: number) => fetchAPI(`/api/ideas/${id}`, { method: "DELETE" });
-export const refreshIdeas = () => fetchAPI(`/api/ideas/refresh`, { method: "POST" });
 
 // Your own futures trades (system-calculated trailing stop)
 export type MyTradeInput = {
@@ -333,9 +298,7 @@ export const refreshMyTrades = () => fetchAPI(`/api/my-trades/refresh`, { method
 export const closeMyTrade = (id: number, exit_price: number) =>
   fetchAPI(`/api/my-trades/${id}/close`, { method: "POST", body: JSON.stringify({ exit_price }) });
 export const deleteMyTrade = (id: number) => fetchAPI(`/api/my-trades/${id}`, { method: "DELETE" });
-// Trend reversal (cash, replaces Wolfe) and Minervini VCP scans, both shadow; exit warnings
-export const getReversalScan = () => fetchAPI(`/api/scans/reversal`);
-export const runReversalScan = () => fetchAPI(`/api/scans/reversal/run`, { method: "POST" });
+// Cash books and first-half-hour momentum scans
 export const getWinnerDipScan = () => fetchAPI(`/api/scans/winner-dip`);
 export const runWinnerDipScan = () => fetchAPI(`/api/scans/winner-dip/run`, { method: "POST" });
 export const getSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders`);
@@ -345,18 +308,8 @@ export const refreshSizeLists = () => fetchAPI(`/api/sectors/size-lists/refresh`
 export const fetchSectorIndexData = () => fetchAPI(`/api/sectors/fetch-data`, { method: "POST" });
 export const getLowvolMomScan = () => fetchAPI(`/api/scans/lowvol-mom`);
 export const runLowvolMomScan = () => fetchAPI(`/api/scans/lowvol-mom/run`, { method: "POST" });
-export const getHigh52Scan = () => fetchAPI(`/api/scans/high52`);
-export const runHigh52Scan = () => fetchAPI(`/api/scans/high52/run`, { method: "POST" });
 export const getFhmScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/fhm/${group}`);
 export const runFhmScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/fhm/${group}/run`, { method: "POST" });
-export const getVcpScan = () => fetchAPI(`/api/scans/vcp`);
-export const runVcpScan = () => fetchAPI(`/api/scans/vcp/run`, { method: "POST" });
-export const getExitWarnings = () => fetchAPI(`/api/exit-warnings`);
-// Wolfe Wave scan (cash, long only; retired 25 Nov 2026) + stored candles for pattern charts
-export const getWolfeScan = () => fetchAPI(`/api/scans/wolfe`);
-export const runWolfeScan = () => fetchAPI(`/api/scans/wolfe/run`, { method: "POST" });
-export const getStoredCandles = (token: number, interval: string, limit: number) =>
-  fetchAPI(`/api/marketdata/candles?token=${token}&interval=${interval}&limit=${limit}`);
 // Momentum book (weekly relative-strength ranking, stock futures, paper)
 export const getMomentum = () => fetchAPI(`/api/momentum/`);
 export const getTodayPnl = () => fetchAPI(`/api/pnl/today`);
@@ -445,8 +398,6 @@ export const spreadResearchCsvUrl = (id: number, which: "baseline" | "all_strate
   `${getApiBase()}/api/options/spreads/research/${id}/trades.csv?which=${which}`;
 
 // NIFTY option buying (5-minute, shadow)
-export const getNiftyOptions = () => fetchAPI(`/api/scans/nifty-options`);
-export const runNiftyOptions = () => fetchAPI(`/api/scans/nifty-options/run`, { method: "POST" });
 export const getOptionPremiums = () => fetchAPI(`/api/options/premiums`);
 export const runOptionPremiums = () => fetchAPI(`/api/options/premiums/run`, { method: "POST" });
 
@@ -784,7 +735,7 @@ export function connectBacktestWS<T = unknown>(backtestId: string, onEvent: (eve
 // Research section (shadow strategies from the research papers, 27 Nov 2026)
 export const getResearchOverview = () => fetchAPI(`/api/research/`);
 export const getResearchJournal = (strategy?: string, status?: "open" | "closed") => {
-  const q = new URLSearchParams();
+  const q = new URLSearchParams({ active_only: "true" });
   if (strategy) q.set("strategy", strategy);
   if (status) q.set("status", status);
   return fetchAPI(`/api/research/journal${q.toString() ? `?${q}` : ""}`);

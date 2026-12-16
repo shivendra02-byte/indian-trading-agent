@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { getResearchJournal, getResearchOverview } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/utils";
 import {
@@ -37,7 +36,9 @@ export default function ResearchJournalPage() {
     let alive = true;
     getResearchOverview()
       .then((res) => {
-        if (alive) setOverview(res as Overview);
+        if (!alive) return;
+        const r = res as Overview;
+        setOverview({ ...r, strategies: r.strategies.filter((s) => s.enabled) });   // retired ones stay out
       })
       .catch((e) => toast.error(errorMessage(e, "Could not load research strategies")));
     return () => {
@@ -90,7 +91,6 @@ export default function ResearchJournalPage() {
                 <tr key={s.key} className="border-t">
                   <td className="py-1 pr-3">
                     <Link href={`/research/${s.page}`} className="font-medium hover:underline">{s.label}</Link>
-                    {!s.enabled && <Badge variant="secondary" className="ml-1">off</Badge>}
                   </td>
                   <td className="pr-3 text-right">{s.kind === "trades" ? s.record.n : "—"}</td>
                   <td className="pr-3 text-right">{s.kind === "trades" ? s.open : "—"}</td>
