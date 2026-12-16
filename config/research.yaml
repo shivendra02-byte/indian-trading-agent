@@ -48,6 +48,24 @@ trend_day:
   exit_time: "15:15"               # always out the same day
   skip_event_days: true            # RBI / Budget days
 
+# 30-minute opening range, 15-minute entries (asked 16 Dec 2026; backend/backtest/orb15.py, Rule
+# Backtest segment "orb15_proxy"). BACKTEST ONLY: no scan, journal or alert reads this block. The
+# values were fixed before the first run; don't tune them on its result.
+orb15:
+  history_enabled: true            # "Download history" keeps 15-minute bars for history_pool stocks + the indices
+  history_pool: 60                 # most liquid today; the test then picks the most liquid before its start date
+  stocks: 30
+  retest_bars: 3                   # the retest must come within 3 bars (45 minutes) of the breakout
+  last_signal: "13:30"             # end of the last bar that may signal (breakout and retest)
+  exit_time: "15:15"
+  target_r: 2.0                    # fixed target and fixed stop, the same for both versions
+  mid_stop_above_atr: 0.6          # stop = other side of the range; its middle when wider than this (daily ATR)
+  min_range_atr: 0.15
+  max_range_atr: 2.0
+  max_gap_pct: 8
+  atr_period: 14
+  skip_event_days: true            # RBI / Budget days
+
 strategies:
   # Sepp & Lucic (2026) "American" trend system: EWMA crossover with an ATR buffer to enter,
   # an ATR trailing stop, and an exit only when the stop is hit AND the signal is off.
