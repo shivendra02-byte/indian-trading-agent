@@ -16,6 +16,9 @@ LIMITS_FUTURES = [
     "rolls can show as small price jumps.",
     "NIFTY/BANKNIFTY: traded on the index's own daily bars (spot); futures basis not modelled, a monthly "
     "roll cost is charged instead.",
+    "Daily trend books: holes in the price history longer than max_gap_days (a contract that wasn't "
+    "traded) are never traded across: the trade closes at the last price before the hole (data_gap) and the rule "
+    "warms up again.",
     "Fills at the next day's open; no slippage beyond the cost model; lot sizes are today's.",
 ]
 

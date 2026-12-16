@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import time as _time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 from backend.marketdata.candles import INTERVALS, REQUEST_GAP_SECONDS, _naive_ist, completed, count_stored, \
@@ -60,6 +60,21 @@ def series_token(symbol: str) -> tuple[int | None, bool, str]:
 def daily_bars(symbol: str, limit: int = 4000) -> list[dict]:
     token, _, _ = series_token(symbol)
     return get_candles(token, "day", limit=limit) if token else []
+
+
+def segments(bars: list[dict], max_gap_days: int) -> list[list[dict]]:
+    """``bars`` cut wherever two neighbours are more than ``max_gap_days`` calendar days apart (a contract
+    that stopped trading and came back years later). 0 = never cut. Today's partial bar never starts a
+    new stretch: a late daily sync is not a hole in the market."""
+    out: list[list[dict]] = []
+    last = None
+    for b in bars:
+        d = date.fromisoformat(b["ts"][:10])
+        if last is None or (max_gap_days and not b.get("partial") and d - last > timedelta(days=max_gap_days)):
+            out.append([])
+        out[-1].append(b)
+        last = d
+    return out
 
 
 def point_value(symbol: str) -> tuple[float | None, str | None]:

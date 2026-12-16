@@ -20,12 +20,12 @@ Channels and averages are in days on both, so 20 days is 300 hourly bars, never 
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from itertools import pairwise
 from typing import Callable
 
 from backend.research import config as rcfg
-from backend.research.data import daily_bars, group_of
+from backend.research.data import daily_bars, group_of, segments
 from backend.research.trend import _close_trade, _ctx, _excursion, _mark_open, _open_trade, sizing_table
 from backend.signals.indicators import atr as wilder_atr
 
@@ -69,20 +69,6 @@ def sessions(bars: list[dict]) -> tuple[list[dict], list[int]]:
             s.update(high=max(s["high"], b["high"]), low=min(s["low"], b["low"]), close=b["close"])
         idx.append(len(out) - 1)
     return out, idx
-
-
-def segments(bars: list[dict], max_gap_days: int) -> list[list[dict]]:
-    """``bars`` cut wherever two neighbours are more than ``max_gap_days`` calendar days apart (a contract
-    that stopped trading and came back years later). 0 = never cut."""
-    out: list[list[dict]] = []
-    last = None
-    for b in bars:
-        d = date.fromisoformat(b["ts"][:10])
-        if last is None or (max_gap_days and d - last > timedelta(days=max_gap_days)):
-            out.append([])
-        out[-1].append(b)
-        last = d
-    return out
 
 
 def sma(values: list[float], n: int) -> list[float | None]:

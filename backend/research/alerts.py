@@ -113,12 +113,12 @@ def _head(label: str) -> str:
 def decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
     """Rebalance decisions on each instrument's last completed daily bar (pure apart from ``bars_for``).
     ``held``: symbol → open direction. Returns one dict per instrument whose position should change."""
-    from backend.research.trend import is_rebalance, signal_series
+    from backend.research.trend import is_rebalance, recent_stretch, signal_series
     from backend.signals.indicators import atr as wilder_atr
     out = []
     thr, k = float(p["entry_threshold"]), float(p["stop_atr"])
     for symbol in p["instruments"]:
-        bars = [b for b in bars_for(symbol) if not b.get("partial")]
+        bars = recent_stretch([b for b in bars_for(symbol) if not b.get("partial")], p)
         if len(bars) < int(p.get("warmup_bars", 150)) + 5:
             continue
         dates = [b["ts"][:10] for b in bars]
@@ -149,14 +149,14 @@ def ewma_decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
     """EWMA trend book (live 14 Dec 2026): a flat instrument whose last completed daily bar has the
     fast EWMA beyond the slow one by the entry buffer enters at the next open — the same rule as
     ``trend.simulate_ewma``. Exits come from the stop / target, so only entries are announced."""
-    from backend.research.trend import ewma, ewma_signal
+    from backend.research.trend import ewma, ewma_signal, recent_stretch
     from backend.signals.indicators import atr as wilder_atr
     out = []
     k, buf = float(p["stop_atr"]), float(p["entry_buffer_atr"])
     for symbol in p["instruments"]:
         if held.get(symbol, "flat") != "flat":
             continue
-        bars = [b for b in bars_for(symbol) if not b.get("partial")]
+        bars = recent_stretch([b for b in bars_for(symbol) if not b.get("partial")], p)
         if len(bars) < max(int(p.get("warmup_bars", 300)), int(p["slow"])) + 1:
             continue
         closes = [b["close"] for b in bars]
@@ -183,14 +183,14 @@ def squeeze_decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
     """Donchian squeeze breakout (14 Dec 2026): a flat instrument whose last completed daily bar broke
     its channel after a squeeze (``trend.squeeze_signal``) enters at the next open. Exits come from the
     stop / target / trail / time stop, so only entries are announced."""
-    from backend.research.trend import atr_pct_ranks, squeeze_signal
+    from backend.research.trend import atr_pct_ranks, recent_stretch, squeeze_signal
     from backend.signals.indicators import atr as wilder_atr
     out = []
     k = float(p["stop_atr"])
     for symbol in p["instruments"]:
         if held.get(symbol, "flat") != "flat":
             continue
-        bars = [b for b in bars_for(symbol) if not b.get("partial")]
+        bars = recent_stretch([b for b in bars_for(symbol) if not b.get("partial")], p)
         if len(bars) < int(p["pct_window"]) + int(p["channel_days"]) + 2:
             continue
         atrs = wilder_atr(bars, int(p["atr_period"]))

@@ -39,7 +39,7 @@ from typing import Callable
 
 from backend.research import config as rcfg
 from backend.research.trend import (_ctx, _excursion, _months_between, ewma, ewma_signal, intrabar_exit,
-                                    is_rebalance, signal_series)
+                                    is_rebalance, signal_series, stretches)
 from backend.signals.indicators import atr as wilder_atr
 
 KEY = "trend_portfolio"
@@ -54,17 +54,28 @@ def _money(p: dict) -> tuple[float, float]:
 
 
 def _prepare(bars: list[dict], p: dict) -> dict:
-    closes = [b["close"] for b in bars]
+    """A market's bars and indicators. Every unbroken stretch of the history (``max_gap_days``) is computed
+    on its own: ``since`` = bars since the stretch began (the warm-up), ``gap_end`` = the last bar before
+    each hole."""
     mom_p = {"blocks": p["blocks"], "block_days": p["block_days"], "vol_span": p["vol_span"]}
-    return {"bars": bars, "dates": [b["ts"][:10] for b in bars], "closes": closes,
-            "fast": ewma(closes, int(p["fast"])), "slow": ewma(closes, int(p["slow"])),
-            "atr": wilder_atr(bars, int(p["atr_period"])), "mom": signal_series(closes, mom_p)}
+    out: dict = {"bars": bars, "dates": [b["ts"][:10] for b in bars], "closes": [b["close"] for b in bars],
+                 "fast": [], "slow": [], "atr": [], "mom": [], "since": [], "gap_end": set()}
+    for part in stretches(bars, p):
+        if out["since"]:
+            out["gap_end"].add(len(out["since"]) - 1)
+        closes = [b["close"] for b in part]
+        out["fast"] += ewma(closes, int(p["fast"]))
+        out["slow"] += ewma(closes, int(p["slow"]))
+        out["atr"] += wilder_atr(part, int(p["atr_period"]))
+        out["mom"] += signal_series(closes, mom_p)
+        out["since"] += range(len(part))
+    return out
 
 
 def votes(s: dict, i: int, p: dict) -> tuple[int, int] | None:
     """(EWMA vote, momentum vote) at bar ``i``; None while an indicator is not ready."""
     a, m = s["atr"][i], s["mom"][i]
-    if a is None or m is None or i < int(p["slow"]):
+    if a is None or m is None or s["since"][i] < int(p["slow"]):
         return None
     ew = ewma_signal(s["fast"][i], s["slow"][i], a, float(p["entry_buffer_atr"]))
     thr = float(p["entry_threshold"])
@@ -196,6 +207,10 @@ def simulate(series: dict[str, list[dict]], p: dict, start: str | None = None, e
                 pending_close.pop(sym, None)
                 continue
             _excursion(t, bar["close"])
+            if i in s["gap_end"]:              # no prices for a long time after this bar: out at its close
+                trades.append(_close(pos.pop(sym), bar["close"], day, "data_gap", ctx, one_r))
+                pending_close.pop(sym, None)
+                continue
             if not bar.get("partial"):
                 sign = 1 if t["direction"] == "long" else -1
                 new = bar["close"] - sign * k * s["atr"][i]
@@ -209,7 +224,7 @@ def simulate(series: dict[str, list[dict]], p: dict, start: str | None = None, e
             i = index[sym].get(day)
             if i is None or i + 1 >= len(s["dates"]) or s["bars"][i].get("partial") or s["bars"][i + 1].get("partial"):
                 continue
-            if not is_rebalance(s["dates"], i, wd):
+            if i in s["gap_end"] or not is_rebalance(s["dates"], i, wd):
                 continue
             sc = score_of(votes(s, i, p))
             held = pos.get(sym)
@@ -293,9 +308,12 @@ def state(series: dict[str, list[dict]], p: dict) -> dict:
     """Each market's votes and score on its last completed bar (nothing stored)."""
     out = {}
     for sym, bars in series.items():
-        full = [b for b in bars if not b.get("partial")]
+        parts = stretches([b for b in bars if not b.get("partial")], p)
+        full = parts[-1] if parts else []
+        hole = ({"no_prices": f"{parts[-2][-1]['ts'][:10]} → {full[0]['ts'][:10]}"} if len(parts) > 1 else {})
         if len(full) < int(p["slow"]) + 5:
-            out[sym] = {"signal": None, "reason": f"only {len(full)} daily bars (need {int(p['slow']) + 5}+)"}
+            out[sym] = {"signal": None, **hole, "reason": f"only {len(full)} daily bars"
+                        f"{' since the last hole in the history' if hole else ''} (need {int(p['slow']) + 5}+)"}
             continue
         s = _prepare(full, p)
         v = votes(s, len(full) - 1, p)
@@ -303,7 +321,7 @@ def state(series: dict[str, list[dict]], p: dict) -> dict:
         out[sym] = {"date": s["dates"][-1], "close": round(s["closes"][-1], 2),
                     "ewma_vote": v[0] if v else None, "momentum_vote": v[1] if v else None, "score": sc,
                     "signal": "long" if sc > 0 else "short" if sc < 0 else "flat",
-                    "size": {2: "full", 1: "half"}.get(abs(sc), "—"), "group": group_of_market(sym, p)}
+                    "size": {2: "full", 1: "half"}.get(abs(sc), "—"), "group": group_of_market(sym, p), **hole}
     return out
 
 
