@@ -43,7 +43,7 @@ type NavItem = {
   label: string;
   icon: LucideIcon;
   hint?: string;
-  status?: "live" | "shadow" | "retired" | "rules only";
+  status?: Status;
 };
 
 type NavGroup = {
@@ -53,12 +53,11 @@ type NavGroup = {
 };
 
 // Frontend tidy-up (11 Dec 2026): grouped by the day — the live books first, then review and
-// research (the alerts group was retired 11 Dec 2026); shadow, retired and rarely used pages sit under "More" (closed unless you are on one of them).
-// Pages off the sidebar still open by URL: the old upstream tools (Top Picks, Market Scan, Strategies,
-// News, Deep Analysis, Performance, Top Picks Tracker, Learning Insights, Signal Performance, Confidence
-// Calibration, Shadow Trades, Memory Admin, AI Backtest, My Trades), Reversals, VCP, NR7, 52-Week High,
-// Pairs, RSI Divergence, Chart Patterns, Exit Warnings and Ideas (retired).
-type Status = "live" | "shadow" | "retired" | "rules only";
+// research; shadow and rarely used pages sit under "More" (closed unless you are on one of them).
+// The old upstream tools still open by URL: Top Picks, Market Scan, Strategies, News, Deep Analysis,
+// Performance, Top Picks Tracker, Learning Insights, Signal Performance, Confidence Calibration, Shadow
+// Trades, Memory Admin, AI Backtest. Pages of retired strategies were removed on 16 Dec 2026.
+type Status = "live" | "shadow" | "rules only";
 
 const navGroups: NavGroup[] = [
   {
@@ -109,7 +108,6 @@ const navGroups: NavGroup[] = [
       { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option history, IV, delta" },
       { href: "/equity-portfolio-analysis", label: "Equity Portfolio", icon: PieChart, hint: "Kite holdings review" },
       { href: "/charts", label: "Charts", icon: CandlestickChart, hint: "Candlestick charts" },
-      { href: "/nifty-options", label: "NIFTY Option Buying", icon: Zap, hint: "Old records", status: "retired" },
     ],
   },
   {
@@ -122,7 +120,6 @@ const navGroups: NavGroup[] = [
 const STATUS_STYLE: Record<Status, string> = {
   live: "border-green-500/40 text-green-700 dark:text-green-400",
   shadow: "border-amber-500/40 text-amber-700 dark:text-amber-400",
-  retired: "border-muted-foreground/30 text-muted-foreground",
   "rules only": "border-sky-500/40 text-sky-700 dark:text-sky-400",
 };
 const MORE_KEY = "sidebar.more";

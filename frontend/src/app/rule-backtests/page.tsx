@@ -89,22 +89,6 @@ type Summary = {
   by_period?: { train: PeriodBlock; test: PeriodBlock; split_date: string };
   stacked_signals?: number;
   one_open_trade_per_instrument?: boolean;
-  premium?: PremiumSummary;
-};
-type PremiumSide = {
-  trades: number;
-  index_avg_r?: number;
-  premium_avg_r?: number;
-  premium_win_rate?: number;
-  premium_inr_per_lot?: number;
-  avg_premium_move_pct?: number;
-};
-type PremiumSummary = {
-  closed_trades: number;
-  with_premiums: number;
-  all: PremiumSide;
-  by_setup: Record<string, PremiumSide>;
-  note: string;
 };
 type RunDetail = RunRow & { summary: Summary | null };
 type HistoryProgress = {
@@ -124,20 +108,15 @@ const SEGMENT_LABEL: Record<string, string> = {
   lowvol_mom: "Low-vol momentum portfolio (monthly, cash) — shadow",
   cash_swing: "Cash swing (daily) — shadow",
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
-  high52: "52-week-high breakout (daily, cash) — retired",
   stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — live (pullback wide shadow)",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — live",
-  orb_proxy: "Stock ORB on stocks in play (10-min) — retired",
   fhm_proxy: "First-half-hour momentum (NIFTY/BANKNIFTY 10-min, MCX 1H) — shadow",
   rsi_fade_proxy: "RSI fade with 200-day filter (stock futures; MCX live) — shadow",
   sweep_proxy: "Liquidity sweep + reclaim, range only (stock futures 1H; MCX in the MCX replay) — shadow",
-  cup_handle: "Cup & handle (daily) — retired",
-  wolfe: "Wolfe Wave (daily, cash) — retired",
-  cash_reversal: "Trend reversal (daily, cash) — retired",
-  vcp: "VCP breakout (daily, cash) — retired",
-  nifty_options_proxy: "NIFTY option buying (5-min, R on the index) — retired",
-  nr7_proxy: "NR7 breakout (daily NR7, 1H trigger) — retired",
 };
+
+// Rule sets that only ever tested a retired strategy.
+const RETIRED_RULE_SET = /^(vcp|reversal|orb)_/;
 
 function formatEta(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return "";
@@ -383,44 +362,6 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             <StatsTable rows={Object.entries(s.by_year)} />
           </div>
         )}
-        {s.premium && (
-          <div>
-            <p className="mb-1 text-xs font-medium">
-              Real option premiums: {s.premium.with_premiums} of {s.premium.closed_trades} trades could be priced on the
-              recorded ATM option
-            </p>
-            {s.premium.with_premiums > 0 ? (
-              <table className="w-full text-xs">
-                <thead className="text-muted-foreground">
-                  <tr className="border-b text-left">
-                    <th className="py-1 pr-2">Setup</th>
-                    <th className="py-1 pr-2 text-right">Trades</th>
-                    <th className="py-1 pr-2 text-right">Index avg R</th>
-                    <th className="py-1 pr-2 text-right">Premium avg R</th>
-                    <th className="py-1 pr-2 text-right">Premium win %</th>
-                    <th className="py-1 pr-2 text-right">Avg premium move %</th>
-                    <th className="py-1 pr-2 text-right">₹ per lot (before costs)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[["All", s.premium.all] as const, ...Object.entries(s.premium.by_setup)].map(([k, v]) => (
-                    <tr key={k} className="border-b last:border-0">
-                      <td className="py-1 pr-2">{k}</td>
-                      <td className="py-1 pr-2 text-right">{v.trades}</td>
-                      <td className="py-1 pr-2 text-right">{v.index_avg_r ?? "—"}</td>
-                      <td className="py-1 pr-2 text-right">{v.premium_avg_r ?? "—"}</td>
-                      <td className="py-1 pr-2 text-right">{v.premium_win_rate ?? "—"}</td>
-                      <td className="py-1 pr-2 text-right">{v.avg_premium_move_pct ?? "—"}</td>
-                      <td className="py-1 pr-2 text-right">{v.premium_inr_per_lot?.toLocaleString("en-IN") ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p className="text-xs text-muted-foreground">{s.premium.note}</p>
-            )}
-          </div>
-        )}
         {s.by_vol_state && (
           <div>
             <p className="mb-1 text-xs font-medium">By volatility state (instrument | market)</p>
@@ -486,6 +427,7 @@ export default function RuleBacktestsPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [segments, setSegments] = useState<string[]>([]);
   const [runs, setRuns] = useState<RunRow[]>([]);
+  const [hiddenRuns, setHiddenRuns] = useState(0);
   const [selected, setSelected] = useState<RunDetail[]>([]);
   const [segment, setSegment] = useState("cash_swing");
   const [ruleSet, setRuleSet] = useState("current");
@@ -528,7 +470,9 @@ export default function RuleBacktestsPage() {
         setRuleSets(sets.rule_sets);
         setTesting(sets.testing ?? []);
         setSegments(sets.segments);
-        setRuns(list.runs);
+        const shownRuns = list.runs.filter((r) => sets.segments.includes(r.segment));   // no retired strategies
+        setRuns(shownRuns);
+        setHiddenRuns(list.runs.length - shownRuns.length);
         setPeriod(p);
         setRange(r);
       })
@@ -560,10 +504,10 @@ export default function RuleBacktestsPage() {
   }, [running, fetchData]);
 
   // Rule-set list (11 Dec 2026): `current` + the experiments still being tested for this segment;
-  // the rest (decided, baselines, retired books) only with "Show archived".
+  // the rest (decided, baselines) only with "Show archived".
   const forSegment = testing.filter((t) => t.segments.length === 0 || t.segments.includes(segment));
   const shown = new Set(["current", ...forSegment.map((t) => t.name)]);
-  const archivedSets = ruleSets.filter((s) => !shown.has(s));
+  const archivedSets = ruleSets.filter((s) => !shown.has(s) && !RETIRED_RULE_SET.test(s));
   const chosen = shown.has(ruleSet) || (showArchived && archivedSets.includes(ruleSet)) ? ruleSet : "current";
   const chosenNote = testing.find((t) => t.name === chosen)?.note;
 
@@ -722,11 +666,11 @@ export default function RuleBacktestsPage() {
           <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
             Runs
             <PeriodFilter value={period} onChange={changePeriod} />
-            <span className="text-xs font-normal text-muted-foreground">{runs.length} · made {describeRange(range)}</span>
+            <span className="text-xs font-normal text-muted-foreground">{runs.length} · made {describeRange(range)}{hiddenRuns > 0 ? ` · ${hiddenRuns} of retired strategies not shown` : ""}</span>
             {runs.some((r) => r.status !== "running") && (
               <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs text-red-600" onClick={() => remove("all")}>
                 <Trash2 className="mr-1 h-3 w-3" />
-                {armed === "all" ? "Click again to delete all finished runs" : "Delete all finished"}
+                {armed === "all" ? "Click again to delete all finished runs (retired ones too)" : "Delete all finished"}
               </Button>
             )}
           </CardTitle>

@@ -572,6 +572,12 @@ class StoredResearchTests(IsolatedStateTestCase, unittest.TestCase):
                              "risk_switch"} <= keys)
             res = client.get("/api/research/journal?strategy=trend_ewma")
             self.assertEqual(res.json()["summary"]["open"], 1)
+            # 16 Dec 2026: the page asks for active strategies only; retired ones stay in the API
+            journal.sync("pairs_stocks", [{"symbol": "A/B", "direction": "long", "entry_date": "2026-12-01",
+                                           "status": "open", "pnl_r": 0.1, "extra": {}}], "2026-11-27")
+            got = [{t["strategy"] for t in client.get(f"/api/research/journal{q}").json()["trades"]}
+                   for q in ("", "?active_only=true")]
+            self.assertEqual(got, [{"trend_ewma", "pairs_stocks"}, {"trend_ewma"}])
             res = client.post("/api/research/backtests", json={"strategy": "trend_ewma", "start_date": "2024-01-01",
                                                                "end_date": "2023-01-01"}, headers=csrf_headers(client))
             self.assertEqual(res.status_code, 400)

@@ -43,10 +43,17 @@ def research_overview():
 
 @router.get("/journal")
 def research_journal(strategy: str | None = None, status: Literal["open", "closed"] | None = None,
-                     limit: int = 1000):
+                     limit: int = 1000, active_only: bool = False):
+    """``active_only`` leaves out trades of switched-off (retired) strategies (the page, 16 Dec 2026)."""
     from backend.research.journal import list_trades
     from backend.research.stats import summary
-    rows = list_trades(strategy, status, limit=min(max(limit, 1), 5000))
+    limit = min(max(limit, 1), 5000)
+    if active_only:
+        from backend.research.registry import all_entries
+        on = {k for k, e in all_entries().items() if e["enabled"]}
+        rows = [r for r in list_trades(strategy, status, limit=100_000) if r["strategy"] in on][:limit]
+    else:
+        rows = list_trades(strategy, status, limit=limit)
     return {"trades": rows, "summary": summary(rows)}
 
 

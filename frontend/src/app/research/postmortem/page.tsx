@@ -19,6 +19,7 @@ type Report = ReportRow & {
     closed_this_week: number;
     strategies: Record<string, {
       label: string;
+      enabled?: boolean;
       this_week: RStats;
       since_live_start: RStats;
       latest_backtest: { id: number; all: RStats; by_period?: { train: RStats; test: RStats } } | null;
@@ -113,9 +114,9 @@ export default function ResearchPostmortemPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <StatsTable rows={Object.values(report.summary.strategies).map((s) => [`${s.label} — this week`, s.this_week])} />
-            <StatsTable rows={Object.values(report.summary.strategies).map((s) => [`${s.label} — since start`, s.since_live_start])} />
-            <StatsTable rows={Object.values(report.summary.strategies).map((s) => [`${s.label} — backtest (test half)`,
+            <StatsTable rows={Object.values(report.summary.strategies).filter((s) => s.enabled !== false).map((s) => [`${s.label} — this week`, s.this_week])} />
+            <StatsTable rows={Object.values(report.summary.strategies).filter((s) => s.enabled !== false).map((s) => [`${s.label} — since start`, s.since_live_start])} />
+            <StatsTable rows={Object.values(report.summary.strategies).filter((s) => s.enabled !== false).map((s) => [`${s.label} — backtest (test half)`,
               s.latest_backtest?.by_period?.test ?? s.latest_backtest?.all])} />
           </CardContent>
         </Card>
