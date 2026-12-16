@@ -723,6 +723,8 @@ def compare_min_credit(start: date, end: date, ratios: list[float] | None = None
         out_rows.append(row)
     return {"status": "ok", "start": start.isoformat(), "end": end.isoformat(),
             "split_date": split_date.isoformat() if split_date else None, "ratios": out_rows,
+            "live_ratio": (scfg["min_credit_ratio"] if scfg.get("min_credit_ratio_single") is None
+                           else scfg["min_credit_ratio_single"]),
             "notes": ["Credit spreads only (VIX/IV switch to debit spreads off) so only the minimum credit differs.",
                       "Costs: the research cost model (slippage per leg, brokerage, STT, exchange, GST, stamp) — a model.",
                       "Take profit / stop on each 1H open and close of the index (spread re-priced with the "

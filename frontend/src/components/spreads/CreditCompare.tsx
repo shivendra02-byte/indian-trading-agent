@@ -42,7 +42,7 @@ type Row = {
   added?: S;
   added_trades?: AddedTrade[];
 };
-type Result = { status: string; split_date: string | null; ratios: Row[]; notes: string[] };
+type Result = { status: string; split_date: string | null; live_ratio?: number | null; ratios: Row[]; notes: string[] };
 
 const pct = (r: number) => `${Math.round(r * 1000) / 10}%`;
 const n = (x: number | null | undefined, d = 2) => (x === null || x === undefined ? "—" : x.toFixed(d));
@@ -110,8 +110,8 @@ export function CreditCompare() {
           <Scale className="h-4 w-4" /> Minimum credit comparison (bull put / bear call)
         </CardTitle>
         <CardDescription>
-          The live spread rules re-run on stored option chains at each minimum credit (% of the width), with costs. The live
-          setting is 15% (4 Dec 2026). Take profit / stop are checked on 1H closes of the index.
+          The live spread rules re-run on stored option chains at each minimum credit (% of the width), with costs. The
+          live setting is marked in the results. Take profit / stop are checked on 1H closes of the index.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -148,7 +148,7 @@ export function CreditCompare() {
                     <tr key={r.ratio} className="border-b">
                       <td className="px-2 py-1 font-medium">
                         {pct(r.ratio)}
-                        {Math.abs(r.ratio - 0.12) < 1e-6 ? " (live)" : ""}
+                        {res.live_ratio != null && Math.abs(r.ratio - res.live_ratio) < 1e-6 ? " (live)" : ""}
                       </td>
                       <StatCells s={r.singles} />
                     </tr>
