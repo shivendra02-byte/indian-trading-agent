@@ -208,6 +208,122 @@ class H4CheckPresetTests(unittest.TestCase):
         self.assertEqual((seen, res["variants"][0]["signal_days"]), ([], 0))
 
 
+class CondorEntryTests(unittest.TestCase):
+    """16 Dec 2026: the live condor entry next to the end-of-day backtest's, priced on synthetic chains."""
+
+    EXPIRY = "2026-12-01"
+    DAYS = ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-25", "2026-11-26"]
+
+    def bars(self, reject=None, move=None):
+        """Flat at 24000 in a 23900-24100 range; ``reject`` = (day, hour index) touches the top and closes back;
+        ``move`` = {day: level} for the whole day."""
+        out = []
+        for d in self.DAYS:
+            level = float((move or {}).get(d, 24000))
+            for h in range(7):
+                ts = (datetime.fromisoformat(f"{d}T09:15:00") + timedelta(hours=h)).isoformat(timespec="seconds")
+                wide = 100 if d < "2026-11-20" else 10
+                b = {"ts": ts, "open": level, "high": level + wide, "low": level - wide, "close": level, "volume": 0}
+                if reject == (d, h):
+                    b.update(open=level + 50, high=level + 95, close=level + 20)
+                out.append(b)
+        return out
+
+    def run_it(self, bars, variants=None, regimes=None, end=date(2026, 11, 26)):
+        from backend.options import black76, spreads as sp
+        from backend.options.hourly_marks import HourlyIndex
+        closes = {b["ts"][:10]: b["close"] for b in bars}
+
+        def chain(symbol, day, expiry):
+            t = (date.fromisoformat(expiry) - date.fromisoformat(day)).days / 365
+            f = closes[day]
+            rows = []
+            for k in range(22000, 26001, 50):
+                for kind in ("CE", "PE"):
+                    px = round(black76.price(f, k, t, 0.065, 0.14, kind), 2)
+                    rows.append({"symbol": symbol, "strike": float(k), "opt_type": kind, "close": px, "settle": px, "iv": 0.14,
+                                 "delta": black76.greeks(f, k, t, 0.065, 0.14, kind)["delta"], "forward": f, "underlying": f,
+                                 "oi": 1000, "volume": 1000, "contracts": 1000, "lot_size": 65})
+            return rows
+        by_day = {}
+        for b in bars:
+            by_day.setdefault(b["ts"][:10], []).append(b)
+        daily = [{"ts": f"{d}T00:00:00", "close": c} for d, c in closes.items()]
+        data = {"h1": bars, "h4": [], "m15": [], "daily": daily, "m15_source": None}
+        regimes = regimes or {}
+        with mock.patch.object(mtf_backtest, "_bars", return_value=data), \
+                mock.patch.object(mtf_backtest, "_regime_before", side_effect=lambda dl, day, v=None: regimes.get(day, "SIDEWAYS")), \
+                mock.patch.object(HourlyIndex, "_load", return_value=by_day), \
+                mock.patch("backend.options.store.expiries", return_value=[self.EXPIRY]), \
+                mock.patch("backend.options.store.chain", side_effect=chain), \
+                mock.patch("backend.options.store.vix_on", return_value=14.0), \
+                mock.patch.object(sp, "_blocked", return_value=None):
+            return mtf_backtest.run(date(2026, 11, 20), end, symbols=["NIFTY"], variants=variants or mtf_backtest.VARIANTS_CONDOR)
+
+    def test_preset_changes_one_thing_at_a_time(self):
+        from backend.routers.options import TriggerBacktestRequest
+        vs = mtf_backtest.PRESETS["condor_entry"]
+        self.assertEqual([(v["condor_entry"], v.get("use_invalidation", True)) for v in vs],
+                         [("rejection", True), ("rejection", False), ("1515", False), ("close", False)])
+        TriggerBacktestRequest(start_date="2025-01-01", end_date="2026-12-15", preset="condor_entry")
+
+    def test_entry_times(self):
+        res = self.run_it(self.bars(reject=("2026-11-20", 2)))
+        rows = res["variants"]
+        first = [r["trades"][0] if r["trades"] else None for r in rows]
+        self.assertTrue(all(t["strategy"] == "iron_condor" for t in first if t), first)
+        # flat market: every variant opened once on 20 Nov and takes profit on decay or runs on
+        self.assertEqual([r["signal_days"] >= 1 for r in rows], [True] * 4)
+        self.assertEqual([sorted(r["entry_pricing"]) for r in rows],
+                         [["signal_time"], ["signal_time"], ["signal_time"], ["day_close"]])
+
+    def test_no_rejection_means_no_live_condor(self):
+        rows = self.run_it(self.bars())["variants"]
+        self.assertEqual([r["signal_days"] for r in rows[:2]], [0, 0])
+        self.assertGreater(rows[2]["signal_days"], 0)
+
+    def test_range_exit_is_the_only_difference_between_1_and_2(self):
+        # 23 Nov opens just above the range top: past the range, but not enough for the stop
+        bars = self.bars(reject=("2026-11-20", 2), move={"2026-11-23": 24110, "2026-11-25": 24110, "2026-11-26": 24110})
+        rows = self.run_it(bars)["variants"]
+        self.assertEqual([(t["exit_reason"], t["exit_date"]) for t in rows[0]["trades"][:1]], [("invalidated", "2026-11-23")])
+        self.assertNotIn("invalidated", rows[1]["by_exit"])
+
+    def test_the_regime_decides_the_day(self):
+        # sideways known before 20 Nov; the regime including 20 Nov (asked as "before 21 Nov") is a trend
+        one = {"2026-11-20": "SIDEWAYS"}
+        regimes = {d: one.get(d, "STRONG_UP") for d in self.DAYS + ["2026-11-21", "2026-11-24", "2026-11-27"]}
+        rows = self.run_it(self.bars(), regimes=regimes)["variants"]
+        self.assertEqual((rows[2]["signal_days"], rows[3]["signal_days"]), (1, 0))
+
+    def test_a_signal_cannot_come_before_the_last_condor_was_closed(self):
+        # a crash on 23 Nov stops the condor at the open; the 15:15 entry later that day is allowed,
+        # while one stopped only on the closing price is not
+        bars = self.bars(move={"2026-11-23": 23300, "2026-11-25": 23300, "2026-11-26": 23300})
+        res = self.run_it(bars, variants=[mtf_backtest.VARIANTS_CONDOR[2]], end=date(2026, 11, 23))
+        row = res["variants"][0]
+        self.assertEqual(row["trades"][0]["exit_reason"], "stop")
+        self.assertEqual(row["trades"][0]["stop_check"], "1h 09:15")
+        self.assertEqual(row["signal_days"], 2)
+
+    def test_ten_minute_bars_fill_days_without_1h_bars(self):
+        from backend.options.hourly_marks import HourlyIndex
+        ten = [{"ts": f"2026-11-{d}T{(555 + 10 * i) // 60:02d}:{(555 + 10 * i) % 60:02d}:00", "open": i, "high": i + 1,
+                "low": i - 1, "close": i, "volume": 1} for d in (19, 20) for i in range(38)]
+        h1 = hourly(["2026-11-20"])
+
+        def get(token, interval, **kw):
+            return {"60minute": h1, "10minute": ten}.get(interval, [])
+        with mock.patch("backend.marketdata.candles.get_candles", side_effect=get), \
+                mock.patch("backend.marketdata.instruments.spot_instrument", return_value={"instrument_token": 1}):
+            self.assertEqual(HourlyIndex().coverage("NIFTY")["days"], 1)              # other backtests: unchanged
+            idx = HourlyIndex(use_10min=True)
+            rows = idx.all_bars("NIFTY")
+        self.assertEqual([b["ts"] for b in rows[:2]], ["2026-11-19T09:15:00", "2026-11-19T10:15:00"])
+        self.assertEqual((rows[0]["close"], len(rows)), (5, 14))
+        self.assertEqual(rows[7]["close"], 100.0)                                     # 20 Nov keeps its 1H bars
+
+
 class SpreadMtfSwitchTests(unittest.TestCase):
     """The new live switches (default off): no 4H check / 1H trend / 1H trigger."""
 

@@ -69,7 +69,7 @@ function Cells({ s }: { s?: S }) {
 }
 
 const HEAD = ["Trades", "Per week", "Win %", "Avg R", "PF", "Max DD R", "Total ₹"];
-type Preset = "pullback" | "research" | "trade_count" | "h4_check";
+type Preset = "pullback" | "research" | "trade_count" | "h4_check" | "condor_entry";
 
 export function TriggerBacktest() {
   const [form, setForm] = useState({ start_date: "2025-12-01", end_date: "2026-11-26", split_date: "2026-06-01" });
@@ -115,7 +115,8 @@ export function TriggerBacktest() {
           1H invalidation exit. The trade-count test (NIFTY and SENSEX) compares live with entries 2–6 days before the
           weekly expiry, one change at a time: the 4H higher-lows rule off, the 1H trend instead of the 4H, a 1H trigger,
           and the HIGH_VOL rules. The 4H check test keeps every live rule and changes only the trend check, for bull and
-          bear spreads (iron condors never use it). Spreads are priced at the signal time, with costs.
+          bear spreads (iron condors never use it). The iron condor test uses sideways days only and compares the live
+          entry with the one the end-of-day backtest uses. Spreads are priced at the signal time, with costs.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -131,8 +132,14 @@ export function TriggerBacktest() {
             <select
               className="h-9 rounded border bg-background px-2 text-xs"
               value={preset}
-              onChange={(e) => setPreset(e.target.value as Preset)}
+              onChange={(e) => {
+                const next = e.target.value as Preset;
+                setPreset(next);
+                // the condor test needs only 1H bars, which go back about two years
+                if (next === "condor_entry") setForm({ start_date: "2025-01-01", end_date: "2026-12-15", split_date: "2026-01-01" });
+              }}
             >
+              <option value="condor_entry">Iron condor entry: live range rejection or any sideways day</option>
               <option value="h4_check">4H check: 4H, no higher lows, 2H or 1H (at 10% and 15% credit)</option>
               <option value="trade_count">Trade count: NIFTY/SENSEX 2–6 days to expiry, 1H trend, 1H trigger, HIGH_VOL rules</option>
               <option value="pullback">1H pullback settings (0.25/0.75 ATR × 6/10 bars)</option>
@@ -245,6 +252,12 @@ export function TriggerBacktest() {
                 )}
               </details>
             ))}
+            {res.variants.some((v) => v.name.startsWith("4 old backtest")) && (
+              <p>
+                Switch the live condor to setting 3 only if, after the split, it is positive on at least 30 trades and has a
+                better Avg R than setting 1. Setting 4 can&apos;t be traded exactly: it enters on closing prices.
+              </p>
+            )}
             <p className="text-muted-foreground">
               Data:{" "}
               {Object.entries(res.coverage)
