@@ -59,6 +59,9 @@ LABELS = dict(JOBS)
 # strategy"): VCP, cash reversal, NR7, NIFTY option buying (4–7 Dec), 52-week high (8 Dec), ORB (14 Dec).
 # Their backtest code is kept (engine.RETIRED_SEGMENTS); they are no longer offered or run here.
 RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy"}
+# Left out of the "every setup" run because it takes too long (16 Dec 2026, every F&O stock on 1H bars);
+# the books are unchanged and still backtest on their own (Rule Backtest page, or ``only``).
+TOO_SLOW = {"stock_futures_proxy", "rsi_fade_proxy", "sweep_proxy"}
 # Costs per side in basis points of the traded value, from config/research.yaml ``cost_bps``
 # (the spread books already include their own cost model; NIFTY option buying is index R only).
 COST_KIND = {"high52": "cash", "winner_dip": "cash", "sector_leaders": "cash", "lowvol_mom": "cash", "fhm_proxy": "index_futures", "cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",
@@ -375,7 +378,7 @@ def start_batch(start: date, end: date, split: date | None = None, only: list[st
         raise RuntimeError("an all-setups backtest is already running")
     if engine._run_lock.locked():
         raise RuntimeError("a rule backtest is running; wait for it to finish")
-    keys = [k for k, _ in JOBS if (k in only if only else k not in RETIRED)]
+    keys = [k for k, _ in JOBS if (k in only if only else k not in RETIRED | TOO_SLOW)]
     if not keys:
         raise ValueError("no setups selected")
     ensure_table()
@@ -536,6 +539,10 @@ def build_sheets(jobs: list[dict], rows: list[dict], extras: dict, start: date, 
               "'All signals' and the Trades sheet (column 'shortlisted') also show the rest."],
              ["All setups", "Rule-engine setups use the live rule set 'current'; each also appears as a run on the "
               "Rule Backtest page. Research books are not included."]]
+    left_out = [LABELS[k] for k, _ in JOBS if k in TOO_SLOW and k not in {j["key"] for j in jobs}]
+    if left_out:
+        notes.append(["All setups", f"Left out because they take too long: {'; '.join(left_out)}. "
+                      "Each can be run on its own on the Rule Backtest page."])
     for j in jobs:
         ex = extras.get(j["key"]) or {}
         if ex.get("error"):

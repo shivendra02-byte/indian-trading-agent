@@ -116,10 +116,10 @@ export function BatchBacktestCard() {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">Backtest every setup</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Runs every active trading setup on the same dates, one after another, with the live rules — cash swing, stock and
-          index futures, ORB, NIFTY options, MCX, option spreads (live and shadow v2/v3) and the momentum book; retired setups
-          (VCP, reversal, NR7) are left out — then makes one Excel file with a summary, train vs test, by year/regime/exit and
-          every trade. Avg R is after costs (each book&apos;s cost model; NIFTY option buying is index R).
+          Runs the active trading setups on the same dates, one after another, with the live rules — the cash books, index
+          futures, first-half-hour momentum, MCX, option spreads (live and shadow v2/v3) and the momentum book — then makes one Excel file with a summary, train vs test, by year/regime/exit and every trade. Avg R is
+          after costs (each book&apos;s cost model). Left out: stock futures 1H, RSI fade and liquidity sweep on stock
+          futures, which take too long (run them on their own below), and retired setups.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
