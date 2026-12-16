@@ -6,7 +6,7 @@
 Read-only: the stored review is not changed.
 
 Live sheets: Review (the AI text, line by line, with the week's header), Books (this week and the
-rolling 8 weeks), By setup, By regime, By stage, By exit, MCX by commodity (rolling, 14 Dec 2026), Live vs backtest, Your execution,
+rolling 8 weeks, incl. option spreads, momentum and the live total since 15 Dec 2026), Spreads and momentum, By setup, By regime, By stage, By exit, MCX by commodity (rolling, 14 Dec 2026), Live vs backtest, Your execution,
 Your trades vs system, Adherence, Trades. Research: Review, Strategies, Details.
 """
 
@@ -80,6 +80,20 @@ def postmortem_sheets(item: dict) -> list[tuple[str, list[list]]]:
         for name, st in (src or {}).items():
             if isinstance(st, dict) and "n" in st:
                 books.append([name, period, *_stat_cells(st)])
+    other = s.get("other_books") or {}
+    names = other.get("labels") or {}
+    for period, key in (("this week", "week"), (f"last {rolling.get('weeks', 8)} weeks", "rolling")):
+        for name, st in (other.get(key) or {}).items():
+            books.append([names.get(name, name), period, *_stat_cells(st)])
+    if other.get("error"):
+        books.append([f"Option spreads and momentum could not be read: {other['error']}"])
+    if other.get("note"):
+        books.append([other["note"]])
+    other_keys = ["signal_date", "exit_ts", "book", "symbol", "setup", "direction", "regime", "exit_reason", "pnl_r",
+                  "pnl_rupees"]
+    other_sheet = stats_sheet("Last 8 weeks", other.get("rolling_by_kind")) + [[""], other_keys] + [
+        [names.get(t.get(k), t.get(k)) if k == "book" else t.get(k) for k in other_keys]
+        for t in other.get("trades") or []]
     lvb = [["Segment", "Verdict", "Backtest run", "Same rules as live", "Backtest trades", "Backtest win %",
             "Backtest avg R", "Live trades", "Live days", "Live win %", "Live avg R", "Win % range", "Avg R range"]]
     for seg, v in (s.get("live_vs_backtest") or {}).items():
@@ -97,6 +111,7 @@ def postmortem_sheets(item: dict) -> list[tuple[str, list[list]]]:
     return [
         ("Review", review_sheet(header, item.get("ai_review"))),
         ("Books", books),
+        ("Spreads and momentum", other_sheet),
         ("By setup", stats_sheet("Setup", s.get("by_setup_all"))),
         ("By regime", stats_sheet("Regime", s.get("by_regime"))),
         ("By stage", stats_sheet("Stage", s.get("by_stage"))),

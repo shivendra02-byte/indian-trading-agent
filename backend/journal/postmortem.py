@@ -28,6 +28,7 @@ from typing import Callable
 from backend import review_memory
 from backend.db import get_db
 from backend.decision.config import get_config
+from backend.journal import other_books
 from backend.journal.learning import MIN_SAMPLE, stats
 from backend.journal.store import list_records
 from backend.journal.dedupe import dedupe_same_trade
@@ -553,6 +554,10 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
                            "by_setup": dict(Counter(_setup_key(r) for r in retired_closes))},
         "books": {"paper": _stats(paper), "shadow": _stats(shadow), "shadow_strategies": _stats(shadow_strats),
                   "taken": _stats(taken), "near_miss": _stats(near), "all": _stats(closed)},
+        # 15 Dec 2026: option spreads and the momentum book live in their own tables
+        "other_books": other_books.summary(
+            (start, end), (end - timedelta(days=7 * ROLLING_WEEKS - 1), end), paper,
+            [r for r in rolling_rows if _book(r) == "paper"], _stats),
         "near_miss_by_reason": _grouped(near, _near_reason),
         "near_miss_by_setup": _grouped(near, _setup_key),
         "shadow_strategies_by_setup": _grouped(shadow_strats, _setup_key),
@@ -634,7 +639,9 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
     closed = sorted((t for t in trades if t.get("pnl_r") is not None), key=lambda t: t["pnl_r"])
     paper = [t for t in closed if t["book"] == "paper"] or closed
     sample = {"worst": paper[:5], "best": paper[-5:][::-1]}
-    first = ("rolling", "live_vs_backtest", "by_stage", "books", "your_trades_vs_system", "closed")   # never cut off by the size cap
+    summary = {**summary, "other_books": {k: v for k, v in (summary.get("other_books") or {}).items()
+                                          if k not in ("trades", "labels")}}
+    first = ("other_books", "rolling", "live_vs_backtest", "by_stage", "books", "your_trades_vs_system", "closed")   # never cut off by the size cap
     drop = ("tag_labels", "stage_labels")
     ordered = {**{k: summary[k] for k in first if k in summary},
                **{k: v for k, v in summary.items() if k not in first and k not in drop}}
@@ -650,7 +657,11 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "happened. 'days' = separate signal days; trades on one day move together, so a group is evidence only "
         f"when 'evidence' is true (at least {MIN_SAMPLE} trades on at least {MIN_DAYS} days); otherwise say 'too few "
         "trades or days'. Sharpe/Sortino/Calmar are null until a group is evidence: don't mention them then. "
-        "'all' = every closed record of every book (paper + shadow + trials) mixed: never judge the rules on it. "
+        "'other_books' = the two live books kept outside the journal, so not in 'books': option_spreads and "
+        "momentum (live, you were told), *_tracked and *_trial (never alerted), and live_total = paper + both "
+        "('week' and 'rolling'). Always say how option spreads and momentum did, and give live_total in rupees, "
+        "not R (1R is a different amount in each book; these two are before costs). The evidence rule applies. "
+        "'all' = every closed record of every journal book (paper + shadow + trials) mixed: never judge the rules on it. "
         "Records closed because their book was retired are left out of every number ('retired_closes' only counts "
         "them). 'rupees_per_r_loss' / 'rupees_per_r_win' = ₹ per R on losing / winning trades: when losses cost "
         "more per R than wins earn (MCX lots may risk up to 3.5% of capital), say so, since R then hides the ₹ result. "
@@ -710,7 +721,8 @@ def ai_review(summary: dict, trades: list[dict], llm_call: Callable[[str], tuple
     from backend.system_state import is_paused
     if is_paused():
         return {"status": "skipped: system paused (run again after resuming)"}
-    if not trades:
+    other = ((summary.get("other_books") or {}).get("week") or {}).values()
+    if not trades and not any(s.get("n") for s in other):
         return {"status": "skipped: no closed trades this week"}
     try:
         text, model = (llm_call or _default_llm_call)(_prompt(summary, trades))
