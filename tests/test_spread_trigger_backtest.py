@@ -157,6 +157,57 @@ class TradeCountPresetTests(unittest.TestCase):
         self.assertEqual(row["options"]["expiry_days"], [2, 6])
 
 
+class H4CheckPresetTests(unittest.TestCase):
+    """16 Dec 2026: only the trend check differs, at two minimum credits, trend spreads only."""
+
+    def test_preset(self):
+        vs = mtf_backtest.PRESETS["h4_check"]
+        self.assertEqual(len(vs), 8)
+        self.assertEqual([v["min_credit"] for v in vs], [0.10] * 4 + [0.15] * 4)
+        self.assertTrue(all(v["trend_only"] and "expiry_days" not in v for v in vs))
+        self.assertEqual([v.get("confirm_tf") for v in vs[:4]], [None, None, "2h", None])
+        cfg = {"symbols": {}, "min_credit_ratio_single": 0.15}
+        self.assertEqual(mtf_backtest.variant_cfg(cfg, vs[0], [])["min_credit_ratio_single"], 0.10)
+        self.assertEqual(cfg["min_credit_ratio_single"], 0.15)          # live settings untouched
+
+    def _run(self, regime, variants, candidate=None):
+        from backend.options import spreads as sp
+        seen = []
+
+        def evaluate(reg, h1, h4, m15, now, cfg):
+            seen.append((now, h4))
+            fire = now.date() == date(2026, 11, 25) and now.time().hour == 14
+            return {"signal": {"direction": "up", "invalid": 90.0, "signal_ts": m15[-1]["ts"]} if fire else None}
+        days = ["2026-11-23", "2026-11-25"]
+        data = {"h1": hourly(days), "h4": [], "m15": mtf_backtest.resample_15(five_min(days[0]) + five_min(days[1])),
+                "daily": [{"ts": "2026-11-20T00:00:00", "close": 1}], "m15_source": "5minute resampled"}
+        with mock.patch.object(mtf_backtest, "_bars", return_value=data), \
+                mock.patch.object(mtf_backtest, "_regime_before", return_value=regime), \
+                mock.patch("backend.options.spread_mtf.evaluate", side_effect=evaluate), \
+                mock.patch("backend.options.store.expiries", return_value=["2026-12-01"]), \
+                mock.patch("backend.options.store.chain", return_value=[]), \
+                mock.patch("backend.options.store.vix_on", return_value=12.0), \
+                mock.patch.object(sp, "candidate", return_value=candidate or {
+                    "ok": False, "strategy": "bull_put", "reason": "credit 22.0 < 0.15 × width 200"}):
+            res = mtf_backtest.run(date(2026, 11, 23), date(2026, 11, 25), symbols=["NIFTY"], variants=variants)
+        return res, seen
+
+    def test_2h_check_sees_completed_2h_bars_only_and_low_credit_is_counted(self):
+        v = mtf_backtest.VARIANTS_H4_CHECK[2]
+        res, seen = self._run("STRONG_UP", [v])
+        now, bars = seen[-1]                                       # 25 Nov, 14:00–14:02
+        self.assertEqual(now.time().hour, 14)
+        self.assertEqual(bars[-1]["ts"], "2026-11-25T11:15:00")    # the 13:15 bar is still forming
+        self.assertEqual(len(bars), 5)                             # three on 23 Nov, two on 25 Nov
+        row = res["variants"][0]
+        self.assertEqual((row["signal_days"], row["low_credit"], row["all"]["trades"]), (1, 1, 0))
+        self.assertEqual(row["options"]["confirm_tf"], "2h")
+
+    def test_sideways_days_are_left_out(self):
+        res, seen = self._run("SIDEWAYS", [mtf_backtest.VARIANTS_H4_CHECK[0]])
+        self.assertEqual((seen, res["variants"][0]["signal_days"]), ([], 0))
+
+
 class SpreadMtfSwitchTests(unittest.TestCase):
     """The new live switches (default off): no 4H check / 1H trend / 1H trigger."""
 
