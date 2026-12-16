@@ -23,6 +23,7 @@ type S = {
 type Variant = {
   name: string;
   signal_days: number;
+  low_credit?: number;
   all: S;
   by_symbol: Record<string, S>;
   by_exit: Record<string, S>;
@@ -68,12 +69,12 @@ function Cells({ s }: { s?: S }) {
 }
 
 const HEAD = ["Trades", "Per week", "Win %", "Avg R", "PF", "Max DD R", "Total ₹"];
-type Preset = "pullback" | "research" | "trade_count";
+type Preset = "pullback" | "research" | "trade_count" | "h4_check";
 
 export function TriggerBacktest() {
   const [form, setForm] = useState({ start_date: "2025-12-01", end_date: "2026-11-26", split_date: "2026-06-01" });
   const [job, setJob] = useState<Job | null>(null);
-  const [preset, setPreset] = useState<Preset>("trade_count");
+  const [preset, setPreset] = useState<Preset>("h4_check");
 
   const fetchJob = useCallback(() => {
     getSpreadTriggerBacktest()
@@ -113,7 +114,8 @@ export function TriggerBacktest() {
           regime change confirmed over 2 days with an ADX exit band, the 20/250-day trend as a direction filter, and no
           1H invalidation exit. The trade-count test (NIFTY and SENSEX) compares live with entries 2–6 days before the
           weekly expiry, one change at a time: the 4H higher-lows rule off, the 1H trend instead of the 4H, a 1H trigger,
-          and the HIGH_VOL rules. Spreads are priced on the day&apos;s closing option chain, with costs.
+          and the HIGH_VOL rules. The 4H check test keeps every live rule and changes only the trend check, for bull and
+          bear spreads (iron condors never use it). Spreads are priced at the signal time, with costs.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -131,6 +133,7 @@ export function TriggerBacktest() {
               value={preset}
               onChange={(e) => setPreset(e.target.value as Preset)}
             >
+              <option value="h4_check">4H check: 4H, no higher lows, 2H or 1H (at 10% and 15% credit)</option>
               <option value="trade_count">Trade count: NIFTY/SENSEX 2–6 days to expiry, 1H trend, 1H trigger, HIGH_VOL rules</option>
               <option value="pullback">1H pullback settings (0.25/0.75 ATR × 6/10 bars)</option>
               <option value="research">Research: regime hysteresis, 20/250 trend filter, no invalidation exit</option>
@@ -151,6 +154,7 @@ export function TriggerBacktest() {
                   <tr className="border-b">
                     <th className="px-2 py-1 text-left">Setting</th>
                     <th className="px-2 py-1 text-right font-normal">Signal days</th>
+                    <th className="px-2 py-1 text-right font-normal">Credit too low</th>
                     {HEAD.map((h) => (
                       <th key={h} className="px-2 py-1 text-right font-normal">{h}</th>
                     ))}
@@ -161,6 +165,7 @@ export function TriggerBacktest() {
                     <tr key={v.name} className="border-b">
                       <td className="px-2 py-1 font-medium">{v.name}</td>
                       <td className="px-2 py-1 text-right">{v.signal_days}</td>
+                      <td className="px-2 py-1 text-right">{v.low_credit ?? "—"}</td>
                       <Cells s={v.all} />
                     </tr>
                   ))}
@@ -171,6 +176,7 @@ export function TriggerBacktest() {
                           <td className="px-2 py-1">
                             {v.name} · {p === "train" ? `before ${res.split_date}` : `from ${res.split_date}`}
                           </td>
+                          <td />
                           <td />
                           <Cells s={v.by_period?.[p]} />
                         </tr>

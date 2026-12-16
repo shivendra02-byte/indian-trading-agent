@@ -71,16 +71,34 @@ VARIANTS_TRADE_COUNT = [
     {"name": "6 1H trend + HIGH_VOL rules, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6,
      "expiry_days": NEAR, "h4_check": False, "h1_trend_check": True, "high_vol": True},
 ]
-PRESETS = {"pullback": VARIANTS_DEFAULT, "research": VARIANTS_RESEARCH, "trade_count": VARIANTS_TRADE_COUNT}
+# 4H check preset (16 Dec 2026): "no higher lows" on the 4H stopped 76% of the NIFTY / SENSEX scans in a
+# STRONG_UP market. Only the trend check differs; entry window, strikes, exits and sizing stay live. Each
+# version runs at two minimum credits, because more signals mean nothing if the credit rule then drops
+# them. Trend spreads only (``trend_only``): the 4H check never applies to iron condors.
+_TREND_CHECKS = [
+    ("1 4H check (live)", {}),
+    ("2 4H without higher lows", {"h4_structure": False}),
+    ("3 2H instead of 4H", {"confirm_tf": "2h"}),
+    ("4 1H trend instead of 4H", {"h4_check": False, "h1_trend_check": True}),
+]
+VARIANTS_H4_CHECK = [
+    {"name": f"{name} · credit ≥ {credit:.0%}", "pullback_touch_atr": 0.25, "pullback_bars": 6, **switches,
+     "min_credit": credit, "trend_only": True}
+    for credit in (0.10, 0.15) for name, switches in _TREND_CHECKS
+]
+PRESETS = {"pullback": VARIANTS_DEFAULT, "research": VARIANTS_RESEARCH, "trade_count": VARIANTS_TRADE_COUNT,
+           "h4_check": VARIANTS_H4_CHECK}
 PRESET_SYMBOLS = {"trade_count": ["NIFTY", "SENSEX"]}
 MTF_KEYS = ("h4_check", "h4_structure", "h1_trend_check", "trigger_tf")   # variant keys passed to spread_mtf
 OPTION_KEYS = ("regime_confirm_days", "adx_trend_exit", "slow_trend_filter", "use_invalidation", "expiry_days",
-               "high_vol", *MTF_KEYS)
+               "high_vol", "confirm_tf", "min_credit", "trend_only", *MTF_KEYS)
 
 
 def variant_cfg(cfg: dict, var: dict, symbols: list[str]) -> dict:
     """The spread settings for one variant: ``expiry_days`` [min, max] replaces each index's entry
-    window (any weekday)."""
+    window (any weekday); ``min_credit`` is the minimum credit of a one-sided credit spread."""
+    if var.get("min_credit") is not None:
+        cfg = {**cfg, "min_credit_ratio_single": float(var["min_credit"])}
     if not var.get("expiry_days"):
         return cfg
     lo, hi = (int(x) for x in var["expiry_days"])
@@ -147,10 +165,10 @@ def _bars(name: str) -> dict:
 class _View:
     """Bars completed by a moment, sliced from a stored series without copying all of it."""
 
-    def __init__(self, bars: list[dict], minutes: int):
+    def __init__(self, bars: list[dict], minutes: int, ends: list[datetime] | None = None):
         from backend.options.spread_mtf import bar_end
         self.bars = bars
-        self.ends = [bar_end(b, minutes) for b in bars]
+        self.ends = ends if ends is not None else [bar_end(b, minutes) for b in bars]
 
     def upto(self, now: datetime, keep: int) -> list[dict]:
         k = bisect.bisect_right(self.ends, now)
@@ -203,6 +221,12 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                       "m15_from": d["m15"][0]["ts"][:10] if d["m15"] else None,
                       "m15_source": d["m15_source"]} for src, d in data.items()}
     views = {src: (_View(d["h1"], 60), _View(d["h4"], 240), _View(d["m15"], 15)) for src, d in data.items()}
+    views_2h = {}
+    if any(v.get("confirm_tf") == "2h" for v in variants):   # the 4H check on completed 2H bars
+        from backend.options import spread_v2
+        for src, d in data.items():
+            h2 = spread_v2.resample_2h(d["h1"])
+            views_2h[src] = _View(h2, 120, [spread_v2.bar_end(b, "2h") for b in h2])
     h1_by_day = {src: defaultdict(list) for src in data}
     for src, d in data.items():
         for b in d["h1"]:
@@ -299,11 +323,14 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
         vcfg = variant_cfg(cfg, var, symbols)
         hv_days = int(high_vol_cfg(cfg)["vix_rise_days"])
         trades, signals, skipped = [], 0, defaultdict(int)
+        low_credit = 0
         pricing_counts: dict[str, int] = defaultdict(int)
         first_day: dict[str, date] = {}
         for symbol in symbols:
             src = trend_of[symbol]
             vh1, vh4, vm15 = views[src]
+            if var.get("confirm_tf") == "2h":
+                vh4 = views_2h[src]
             m15 = data[src]["m15"]
             if not m15:
                 skipped[f"{symbol}: no 15-minute history"] += 1
@@ -327,6 +354,9 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     d += timedelta(days=1)
                     continue
                 regime = _regime_before(data[src]["daily"], iso, var)
+                if var.get("trend_only") and regime == "SIDEWAYS":
+                    d += timedelta(days=1)
+                    continue
                 hv_trend = _trend_before(data[src]["daily"], iso) if regime == "HIGH_VOL" and var.get("high_vol") else None
                 vix_now = store.vix_on(iso) if regime == "HIGH_VOL" and var.get("high_vol") else None
                 vix_before = _vix_sessions_before(d, hv_days) if regime == "HIGH_VOL" and var.get("high_vol") else None
@@ -387,6 +417,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                                          lambda day: exps, eff, store.vix_on(iso))
                 pricing_counts[pricing] += 1
                 if not c["ok"]:
+                    low_credit += (c.get("reason") or "").startswith("credit ")
                     skipped[sp_mod._skip_key(c["reason"], c.get("strategy"))] += 1
                     d += timedelta(days=1)
                     continue
@@ -407,7 +438,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
             if book:
                 skipped["still open at the end"] += 1
         results.append({"variant": var, "signals": signals, "trades": trades, "skipped": dict(skipped),
-                        "first_day": first_day, "pricing": dict(pricing_counts)})
+                        "first_day": first_day, "pricing": dict(pricing_counts), "low_credit": low_credit})
 
     def stats(rows: list[dict]) -> dict:
         s = sp_mod._stats(rows)
@@ -437,7 +468,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
         row = {"name": r["variant"]["name"], "pullback_touch_atr": r["variant"]["pullback_touch_atr"],
                "pullback_bars": r["variant"]["pullback_bars"],
                "options": {k: r["variant"][k] for k in OPTION_KEYS if k in r["variant"]},
-               "signal_days": r["signals"], "all": {**stats(t), "per_week": per_week(len(t), first_all, end)},
+               "signal_days": r["signals"], "low_credit": r["low_credit"], "all": {**stats(t), "per_week": per_week(len(t), first_all, end)},
                "by_symbol": sym_stats,
                "by_regime": {k: stats([x for x in t if x.get("regime") == k])
                              for k in sorted({x.get("regime") or "?" for x in t})},
@@ -473,6 +504,8 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 "SENSEX uses NIFTY's bars and regime; BANKNIFTY needs its own 15-minute/5-minute history.",
                 "Days to expiry are calendar days; the trade-count preset tests NIFTY and SENSEX only.",
                 "HIGH_VOL rules: VIX is that day's close; an RBI/Budget before expiry blocks the spread here.",
+                "The first signal of an index's day decides that day; live keeps scanning after a spread was refused.",
+                "The 4H check test leaves out iron condors, which never use that check.",
                 "Costs: the research cost model."]}
 
 
