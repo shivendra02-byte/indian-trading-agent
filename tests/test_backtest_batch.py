@@ -117,6 +117,25 @@ class BatchRunTests(IsolatedStateTestCase, unittest.TestCase):
         # 14 Dec 2026: retired books are no longer in the batch
         self.assertFalse(keys & batch.RETIRED)
 
+    def test_stock_futures_setups_are_left_out_unless_asked_for(self):
+        """16 Dec 2026: the setups on every F&O stock's 1H bars take too long for the every-setup run."""
+        slow = {"stock_futures_proxy", "rsi_fade_proxy", "sweep_proxy"}
+        from backend.backtest import batch, engine
+        started = []
+        with mock.patch.object(batch, "threading") as th:
+            for only in (None, ["stock_futures_proxy"]):
+                bid = batch.start_batch(date(2026, 1, 1), date(2026, 6, 1), only=only)
+                started.append({j["key"] for j in batch.get_batch(bid)["jobs"]})
+                with batch.get_db() as conn:
+                    conn.execute("UPDATE backtest_batches SET status = 'done'")
+            self.assertTrue(th.Thread.called)
+        self.assertEqual(started[0], {k for k, _ in batch.JOBS} - slow)
+        self.assertTrue({"mcx", "rsi_fade_mcx", "option_spreads", "momentum"} <= started[0])
+        self.assertEqual(started[1], {"stock_futures_proxy"})
+        self.assertTrue(slow <= set(engine.SEGMENTS))                  # still offered on their own
+        notes = dict(batch.build_sheets([], [], {}, date(2026, 1, 1), date(2026, 6, 1), None))["Notes"]
+        self.assertTrue(any("take too long: Stock futures 1H" in str(r[1]) and "Liquidity sweep" in str(r[1]) for r in notes))
+
 
 class Nr7BacktestTests(IsolatedStateTestCase, unittest.TestCase):
     def test_nr7_day_triggers_on_the_next_session_and_is_followed(self):
