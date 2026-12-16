@@ -42,7 +42,7 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # 14 Dec 2026 ("remove from rule backtest all the retired strategy"): retired books are off the menu and
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("winner_dip", "lowvol_mom", "stock_futures_proxy", "index_futures_proxy", "rsi_fade_proxy",
-            "cash_swing", "sector_leaders", "fhm_proxy", "sweep_proxy")
+            "cash_swing", "sector_leaders", "fhm_proxy", "sweep_proxy", "trend_day_proxy")
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy",
                     "nr7_proxy")
 _COMMON = [
@@ -133,6 +133,16 @@ LIMITATIONS = {
         "window is the first hourly bar (09:00–10:00), entry at the hourly close before the session's last bar.",
         "No bid-ask spreads, US event windows for MCX are not replayed, R is before costs.",
         *_COMMON],
+    "trend_day_proxy": [
+        "Backtest only: nothing live trades this. Settings: trend_day in config/research.yaml (the rule set chosen "
+        "here only changes NIFTY's regime label).",
+        "R is after costs (cost_bps in config/research.yaml: 2 bps a side for the index, 4 for stocks).",
+        "The trades of one day are one bet on the same move: read the day table, not the trade count.",
+        _SURVIVORSHIP,
+        "Futures are approximated by the index / spot stock on 10-minute bars (about 24 months), because expired "
+        "contracts cannot be downloaded; no bid-ask spreads, F&O ban list, lot sizing or results dates.",
+        "Entry at the next 10-minute bar's open; a fast market can fill worse than that.",
+        "RBI and Budget days are skipped. Portfolio limits are not applied."],
     "orb_proxy": [
         "Stocks in play (7 Dec 2026): each day the top in_play_size of the candidate_pool most liquid F&O stocks "
         "(today's turnover ranking: survivorship bias) by relative opening volume.",
@@ -459,7 +469,7 @@ class Funnel:
 SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_proxy": "index_futures",
                       "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options",
                       "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures", "fhm_proxy": "index_futures",
-                      "sweep_proxy": "stock_futures"}
+                      "sweep_proxy": "stock_futures", "trend_day_proxy": "stock_futures"}
 
 
 def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segment: str | None = None) -> dict:
@@ -1529,6 +1539,7 @@ _SHORTLIST = {
     "winner_dip": ("winner_dip", "ts"), "lowvol_mom": ("lowvol_mom", "ts"),
     "sector_leaders": ("sector_leaders", "ts"),
     "fhm_proxy": ("index_futures", "ts"),
+    "trend_day_proxy": ("stock_futures", "ts"),
 }
 OPEN_FOREVER = "9999-12-31"
 
@@ -1579,7 +1590,7 @@ def apply_position_books(trades: list[dict], per_scan: int, scan_key: str = "ts"
     skipped_short = 0
     for key in sorted(scans):
         picked: set[str] = set()
-        for t in sorted(scans[key], key=lambda x: x["score"], reverse=True):
+        for t in sorted(scans[key], key=lambda x: x["score"] or 0, reverse=True):
             if len(picked) >= per_scan:
                 break
             if _book_id(t) in picked or _is_busy(shortlist_book, t):
@@ -1978,8 +1989,20 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         "limitations": LIMITATIONS.get(segment, _COMMON),
         **({"by_period": _by_period(closed_all, split_date)} if split_date else {}),
         "stacked_signals": sum(1 for t in trades_all if t.get("stacked_all")),
+        **({"trend_days": trend_day_summary(trades, split_date)} if segment == "trend_day_proxy" else {}),
         **({"premium": premium_summary(closed)} if segment == "nifty_options_proxy" else {}),
     }
+
+
+def trend_day_summary(trades: list[dict], split_date: str | None) -> dict:
+    from backend.backtest.trend_day import day_summary
+    return day_summary(trades, split_date)
+
+
+def run_trend_day(*args, **kw) -> list[dict]:
+    """Trend-day futures (16 Dec 2026): ``backend/backtest/trend_day.py``."""
+    from backend.backtest.trend_day import run
+    return run(*args, **kw)
 
 
 def premium_summary(closed: list[dict]) -> dict:
@@ -2104,7 +2127,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "stock_futures_proxy": run_futures_proxy, "index_futures_proxy": run_index_futures,
                       "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7,
                       "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm,
-                      "sweep_proxy": run_sweep,
+                      "sweep_proxy": run_sweep, "trend_day_proxy": run_trend_day,
                       "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom,
                       "sector_leaders": run_sector_leaders}[segment]
             funnel = Funnel()
@@ -2117,7 +2140,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                 per_scan = (cup_handle_settings()["shortlist"] if segment == "cup_handle"
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
-                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy")
+                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "trend_day_proxy")
                             # every NIFTY option signal is a trade (one book per setup); the option
                             # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
                             else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"

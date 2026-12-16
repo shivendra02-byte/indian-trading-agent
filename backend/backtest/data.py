@@ -7,18 +7,21 @@ within Kite's per-request limits, and stores them in the same candles table.
 
 from __future__ import annotations
 
+import logging
 import time as _time
 from datetime import datetime, timedelta
 from typing import Callable
 
 from backend.db import get_db
-from backend.marketdata.candles import INTERVALS, REQUEST_GAP_SECONDS, _naive_ist, completed, save_candles
+from backend.marketdata.candles import INTERVALS, REQUEST_GAP_SECONDS, _naive_ist, completed, save_candles, sync_candles
 from backend.marketdata.instruments import fno_universe, spot_instrument
 from tradingagents.utils.market_calendar import IST, NSE
 
+log = logging.getLogger(__name__)
+
 HISTORY_DAILY_YEARS = 3
 HISTORY_HOURLY_MONTHS = 12
-HISTORY_10MIN_MONTHS = 24        # ORB: the most liquid stocks + NIFTY only
+HISTORY_10MIN_MONTHS = 24        # trend-day backtest: the most liquid stocks + NIFTY / BANKNIFTY
 
 # Live progress of the history download, read by GET /api/rule-backtests/history.
 PROGRESS: dict = {"status": "idle"}
@@ -112,6 +115,16 @@ def backfill_for_backtests(client, daily_years: float = HISTORY_DAILY_YEARS,
                     ten_min.add(inst["instrument_token"])
     except Exception:
         pass
+    try:   # 16 Dec 2026: the trend-day backtest (ORB is retired, so it no longer keeps these)
+        from backend.backtest.trend_day import settings as trend_day_settings
+        from backend.signals.orb import liquid_universe
+        tc = trend_day_settings()
+        if tc["history_enabled"]:
+            ten_min |= {s["spot_token"] for s in liquid_universe(now.date(), tc["candidate_pool"])}
+            ten_min |= {inst["instrument_token"] for index in ("NIFTY", "BANKNIFTY")
+                        if (inst := spot_instrument(index))}
+    except Exception:
+        log.exception("10-minute history for the trend-day backtest was skipped")
     five_min = set()
     try:  # NIFTY option buying: 5-minute index history (same depth as the 10-minute history)
         from backend.signals.nifty_options import settings as opt_settings
@@ -134,6 +147,8 @@ def backfill_for_backtests(client, daily_years: float = HISTORY_DAILY_YEARS,
                     saved += backfill_series(client, token, "60minute", hourly_start, now)
                 if token in ten_min:
                     saved += backfill_series(client, token, "10minute", ten_min_start, now)
+                    # nothing live keeps the stocks' 10-minute bars current any more: fill up to now
+                    saved += sync_candles(client, token, "10minute", NSE, HISTORY_10MIN_MONTHS * 31, now=now)
                 if token in five_min:
                     saved += backfill_series(client, token, "5minute", ten_min_start, now)
             except Exception as exc:

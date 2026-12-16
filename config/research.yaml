@@ -27,6 +27,27 @@ postmortem:
 history:
   daily_years: 10                  # "Download research history": MCX continuous + index spot daily
 
+# Trend-day futures backtest (asked 16 Dec 2026; backend/backtest/trend_day.py, Rule Backtest
+# segment "trend_day_proxy"). BACKTEST ONLY: no scan, journal or alert reads this block. The values
+# were fixed before the first result was seen; judge them on the test half and don't tune them to it.
+trend_day:
+  history_enabled: true            # "Download history" also keeps 10-minute bars for the pool + NIFTY / BANKNIFTY
+  candidate_pool: 120              # most liquid F&O stocks: the breadth count and the stocks to pick from
+  first_hour_bars: 6               # 09:15-10:15
+  range_days: 14                   # "usual range by this time of day" = average of the last 14 sessions
+  min_range_ratio: 1.5             # NIFTY's range so far is at least 1.5x that
+  min_breadth_pct: 70              # share of the pool on the same side of its own previous close
+  min_breadth_stocks: 50           # fewer stocks with bars: no signal
+  last_signal: "13:45"             # end of the last bar that may signal
+  stocks_per_day: 3                # weakest (strongest) vs NIFTY, beyond their own first hour
+  max_stock_move_atr: 2.5          # already moved further than this: skipped (results, splits, exhaustion)
+  atr_period: 14
+  stop_atr: 0.5                    # daily ATR; this is 1R
+  breakeven_at_r: 1.0              # stop to the entry at +1R, then ...
+  trail_atr: 0.5                   # ... 0.5 daily ATR behind the best 10-minute close; no target
+  exit_time: "15:15"               # always out the same day
+  skip_event_days: true            # RBI / Budget days
+
 strategies:
   # Sepp & Lucic (2026) "American" trend system: EWMA crossover with an ATR buffer to enter,
   # an ATR trailing stop, and an exit only when the stop is hit AND the signal is off.

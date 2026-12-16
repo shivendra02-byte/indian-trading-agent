@@ -65,6 +65,16 @@ type PeriodBlock = {
   by_setup: Record<string, Stats>;
   by_score_band: Record<string, Stats>;
 };
+type TrendDays = {
+  days: number;
+  trades?: number;
+  winning_days_pct?: number;
+  avg_r_per_trade?: number;
+  avg_r_per_day?: number;
+  total_r?: number;
+  worst_day_r?: number;
+  best_day_r?: number;
+};
 type Summary = {
   candidates: number;
   trades: number;
@@ -80,6 +90,7 @@ type Summary = {
   by_stop_type?: Record<string, Stats>;
   by_vol_state?: Record<string, Stats>;
   gap_stops_by_setup?: Record<string, Stats>;
+  trend_days?: Record<string, TrendDays>;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
   limitations: string[];
@@ -113,6 +124,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   fhm_proxy: "First-half-hour momentum (NIFTY/BANKNIFTY 10-min, MCX 1H) — shadow",
   rsi_fade_proxy: "RSI fade with 200-day filter (stock futures; MCX live) — shadow",
   sweep_proxy: "Liquidity sweep + reclaim, range only (stock futures 1H; MCX in the MCX replay) — shadow",
+  trend_day_proxy: "Trend-day futures (NIFTY/BANKNIFTY + 3 stocks, 10-min, out by 15:15) — backtest only",
 };
 
 // Rule sets that only ever tested a retired strategy.
@@ -308,6 +320,44 @@ function PeriodView({ p }: { p: { train: PeriodBlock; test: PeriodBlock; split_d
   );
 }
 
+function TrendDaysTable({ rows }: { rows: Record<string, TrendDays> }) {
+  const r = (v: number | undefined) => (v === undefined ? "—" : `${v > 0 ? "+" : ""}${v}`);
+  return (
+    <div>
+      <p className="mb-1 text-xs font-medium">By trend day, after costs (the trades of one day are one bet)</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              {["Group", "Days", "Trades", "Winning days", "Avg R a trade", "Avg R a day", "Total R", "Worst day", "Best day"].map((h) => (
+                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(rows).map(([name, d]) => (
+              <tr key={name} className="border-t">
+                <td className="py-1 pr-3">{name}</td>
+                <td className="py-1 pr-3">{d.days}</td>
+                <td className="py-1 pr-3">{d.trades ?? "—"}</td>
+                <td className="py-1 pr-3">{d.winning_days_pct === undefined ? "—" : `${d.winning_days_pct}%`}</td>
+                <td className="py-1 pr-3">{r(d.avg_r_per_trade)}</td>
+                <td className="py-1 pr-3">{r(d.avg_r_per_day)}</td>
+                <td className="py-1 pr-3">{r(d.total_r)}</td>
+                <td className="py-1 pr-3">{r(d.worst_day_r)}</td>
+                <td className="py-1 pr-3">{r(d.best_day_r)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Worth a live trial only if the test half is positive after costs on at least 30 trend days and beats the control.
+      </p>
+    </div>
+  );
+}
+
 function RunDetailCard({ run }: { run: RunDetail }) {
   const s = run.summary;
   if (!s) return null;
@@ -335,6 +385,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             One open trade per instrument: {s.stacked_signals ?? 0} signals on a stock already in a trade were left out.
           </p>
         )}
+        {s.trend_days && <TrendDaysTable rows={s.trend_days} />}
         {s.by_period && <PeriodView p={s.by_period} />}
         {s.by_score_band && Object.keys(s.by_score_band).length > 0 && (
           <div>
