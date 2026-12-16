@@ -305,7 +305,7 @@ class TriggerBacktestRequest(BaseModel):
     end_date: date
     split_date: date | None = None
     variants: list[TriggerVariant] | None = Field(default=None, max_length=6)
-    preset: Literal["pullback", "research", "trade_count", "h4_check"] = "pullback"   # used when no variants are given
+    preset: Literal["pullback", "research", "trade_count", "h4_check", "condor_entry"] = "pullback"   # used when no variants are given
 
 
 @router.post("/spreads/trigger-backtest")

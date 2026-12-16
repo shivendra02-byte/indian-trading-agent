@@ -27,7 +27,8 @@ HOURLY_SOURCE = {"SENSEX": "NIFTY"}
 class HourlyIndex:
     """Completed 1H bars per index and day, loaded once per backtest."""
 
-    def __init__(self):
+    def __init__(self, use_10min: bool = False):
+        self.use_10min = use_10min   # also fill days without 1H bars from 10-minute bars (condor entry test)
         self._by_day: dict[str, dict[str, list[dict]]] = {}
 
     def _load(self, name: str) -> dict[str, list[dict]]:
@@ -47,6 +48,10 @@ class HourlyIndex:
             have = {b["ts"][:10] for b in h1}
             m5 = [b for b in get_candles(token, "5minute") if b["ts"][:10] not in have]
             rows = h1 + (resample_hours(_resample_minutes(m5, "NSE", 60), "NSE", 1) if m5 else [])
+            if self.use_10min:
+                have |= {b["ts"][:10] for b in m5}
+                m10 = [b for b in get_candles(token, "10minute") if b["ts"][:10] not in have]
+                rows = rows + (resample_hours(_resample_minutes(m10, "NSE", 60), "NSE", 1) if m10 else [])
             for b in rows:
                 days.setdefault(b["ts"][:10], []).append(b)
             for v in days.values():
@@ -61,6 +66,11 @@ class HourlyIndex:
         before = [d for d in days if d < day]
         prev_close = days[max(before)][-1]["close"] if before else None
         return today, prev_close
+
+    def all_bars(self, symbol: str) -> list[dict]:
+        """Every loaded 1H bar of ``symbol``'s source, in time order."""
+        days = self._load(HOURLY_SOURCE.get(symbol, symbol))
+        return [b for d in sorted(days) for b in days[d]]
 
     def coverage(self, symbol: str) -> dict:
         days = sorted(self._load(HOURLY_SOURCE.get(symbol, symbol)))

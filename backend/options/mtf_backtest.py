@@ -86,12 +86,28 @@ VARIANTS_H4_CHECK = [
      "min_credit": credit, "trend_only": True}
     for credit in (0.10, 0.15) for name, switches in _TREND_CHECKS
 ]
+# Condor entry preset (16 Dec 2026): the end-of-day spread backtest's profit came from iron condors opened
+# on any SIDEWAYS day at the close, but live waits for a 1H rejection at the range edge and also closes
+# when a 1H bar leaves the range. One change at a time; strikes, credit, sizing, take profit and stop are
+# live in all four. Sideways days only. ``condor_entry``: "rejection" (live), "1515" (every day at the
+# 15:15 index level, the regime known before the day: tradable) or "close" (the old backtest's entry:
+# that day's closing prices and a regime that already includes that day, so it can't be traded exactly).
+_CONDOR = {"pullback_touch_atr": 0.25, "pullback_bars": 6}
+VARIANTS_CONDOR = [
+    {"name": "1 live: range rejection + range exit", **_CONDOR, "condor_entry": "rejection"},
+    {"name": "2 range rejection, no range exit", **_CONDOR, "condor_entry": "rejection", "use_invalidation": False},
+    {"name": "3 any sideways day at 15:15, no range exit", **_CONDOR, "condor_entry": "1515",
+     "use_invalidation": False},
+    {"name": "4 old backtest: any sideways day at the close", **_CONDOR, "condor_entry": "close",
+     "use_invalidation": False},
+]
+CONDOR_ENTRY_TIME = time(15, 15)
 PRESETS = {"pullback": VARIANTS_DEFAULT, "research": VARIANTS_RESEARCH, "trade_count": VARIANTS_TRADE_COUNT,
-           "h4_check": VARIANTS_H4_CHECK}
+           "h4_check": VARIANTS_H4_CHECK, "condor_entry": VARIANTS_CONDOR}
 PRESET_SYMBOLS = {"trade_count": ["NIFTY", "SENSEX"]}
 MTF_KEYS = ("h4_check", "h4_structure", "h1_trend_check", "trigger_tf")   # variant keys passed to spread_mtf
 OPTION_KEYS = ("regime_confirm_days", "adx_trend_exit", "slow_trend_filter", "use_invalidation", "expiry_days",
-               "high_vol", "confirm_tf", "min_credit", "trend_only", *MTF_KEYS)
+               "high_vol", "confirm_tf", "min_credit", "trend_only", "condor_entry", *MTF_KEYS)
 
 
 def variant_cfg(cfg: dict, var: dict, symbols: list[str]) -> dict:
@@ -112,6 +128,25 @@ def _trend_before(daily: list[dict], day: str) -> str | None:
     from backend.signals.regime import current_regime
     i = bisect.bisect_left([b["ts"][:10] for b in daily], day)
     return current_regime(daily[max(0, i - 300):i], high_vol_trend=True).get("trend") if i else None
+
+def condor_signal(entry: str, iso: str, view: "_View", mcfg: dict, regime: str) -> tuple[dict, datetime, float] | None:
+    """(signal, time, index level) of the day's iron condor on the 1H bars, or None. The rejection entry
+    is the live check (``spread_mtf.evaluate``) after each completed 1H bar."""
+    from backend.options.spread_mtf import NSE_CLOSE, evaluate
+    day = date.fromisoformat(iso)
+    lo = bisect.bisect_left(view.ends, datetime.combine(day, time(0, 0)))
+    hi = bisect.bisect_right(view.ends, datetime.combine(day, time(23, 59)))
+    for k in range(lo, hi):
+        end, bar = view.ends[k], view.bars[k]
+        if entry == "rejection":
+            sig = evaluate(regime, view.upto(end, 400), [], [], end + timedelta(minutes=2), mcfg).get("signal")
+        else:
+            want = CONDOR_ENTRY_TIME if entry == "1515" else NSE_CLOSE
+            sig = {"direction": "range", "invalid": None, "signal_ts": bar["ts"]} if end.time() == want else None
+        if sig:
+            return sig, end, bar["close"]
+    return None
+
 
 _state = {"status": "idle", "progress": None, "result": None, "error": None}
 _lock = threading.Lock()
@@ -241,6 +276,12 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
 
     rate = get_config().global_.option_data.risk_free_rate
     hourly = HourlyIndex()
+    hourly_condor, views_condor = None, {}
+    if any(v.get("condor_entry") for v in variants):   # 1H bars are enough: also from 10-minute history
+        hourly_condor = HourlyIndex(use_10min=True)
+        views_condor = {src: _View(hourly_condor.all_bars(src), 60) for src in data}
+        for src, v in views_condor.items():
+            coverage[src]["h1_from"] = v.bars[0]["ts"][:10] if v.bars else None
     hold_entry = bool(cfg.get("hold_entry_day", True))
     repaired: dict[tuple[str, str, str], list[dict]] = {}
 
@@ -280,7 +321,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
         use_inval = var.get("use_invalidation", True) and not (entry_day and hold_entry)
         eod = store.chain(book["symbol"], iso, book["expiry"])
         vol_chain = book.get("_vol_chain") or []
-        bars, prev_close = hourly.bars(book["symbol"], iso)
+        bars, prev_close = (hourly_condor if var.get("condor_entry") else hourly).bars(book["symbol"], iso)
         vols = leg_vols(book["legs"], vol_chain) if vol_chain else None
         f_prev = chain_forward(vol_chain) if vol_chain else None
         hourly_ok = bool(bars and prev_close and vols and f_prev)
@@ -331,11 +372,16 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
             vh1, vh4, vm15 = views[src]
             if var.get("confirm_tf") == "2h":
                 vh4 = views_2h[src]
-            m15 = data[src]["m15"]
+            condor = var.get("condor_entry")
+            m15 = views_condor[src].bars if condor else data[src]["m15"]   # sets the first day only
+            if condor and not m15:
+                skipped[f"{symbol}: no 1H history"] += 1
+                continue
             if not m15:
                 skipped[f"{symbol}: no 15-minute history"] += 1
                 continue
             book: dict | None = None
+            exited_at: datetime | None = None
             d = max(start, date.fromisoformat(m15[0]["ts"][:10]))
             first_day.setdefault(symbol, d)
             while d <= end:
@@ -350,11 +396,18 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     if closed:
                         trades.append(closed)
                         book = None
+                        check = closed["stop_check"].split(" ")
+                        exited_at = datetime.combine(d, time.fromisoformat(check[1]) if len(check) > 1 else time(15, 30))
                 if book:
                     d += timedelta(days=1)
                     continue
                 regime = _regime_before(data[src]["daily"], iso, var)
                 if var.get("trend_only") and regime == "SIDEWAYS":
+                    d += timedelta(days=1)
+                    continue
+                if condor == "close":            # as the old backtest: the regime includes this day's bar
+                    regime = _regime_before(data[src]["daily"], (d + timedelta(days=1)).isoformat(), var)
+                if condor and regime != "SIDEWAYS":
                     d += timedelta(days=1)
                     continue
                 hv_trend = _trend_before(data[src]["daily"], iso) if regime == "HIGH_VOL" and var.get("high_vol") else None
@@ -363,7 +416,12 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 lo = bisect.bisect_left(vm15.ends, datetime.combine(d, time(0, 0)))
                 hi = bisect.bisect_right(vm15.ends, datetime.combine(d, time(23, 59)))
                 fired, eff, hv_state = None, regime, None
-                for k in range(lo, hi):
+                if condor and (found := condor_signal(condor, iso, views_condor[src], mcfg, regime)):
+                    fired, fired_at, fired_level = found
+                    if exited_at and fired_at < exited_at:     # the last condor was still open at that moment
+                        skipped["signal before the open condor was closed"] += 1
+                        fired = None
+                for k in range(lo, hi) if not condor else ():
                     now = vm15.ends[k] + timedelta(minutes=2)
                     h1_now = vh1.upto(now, 400)
                     eff, hv_state = regime, None
@@ -410,12 +468,13 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
 
                 pricing = "signal_time"
                 c = sp_mod.candidate(symbol, d, ccfg, at_signal, lambda day: prev_exps,
-                                     eff, store.vix_on(prev_iso)) if prev_exps else None
+                                     eff, store.vix_on(prev_iso)) if prev_exps and condor != "close" else None
                 if c is None or (not c["ok"] and not vol_chains.get(c.get("expiry") or "")):
                     pricing = "day_close"          # no usable previous chain: the old end-of-day pricing
                     c = sp_mod.candidate(symbol, d, ccfg, lambda day, e: store.chain(symbol, day, e),
                                          lambda day: exps, eff, store.vix_on(iso))
-                pricing_counts[pricing] += 1
+                if c["ok"]:                        # spreads that opened (refused ones were counted as "day_close")
+                    pricing_counts[pricing] += 1
                 if not c["ok"]:
                     low_credit += (c.get("reason") or "").startswith("credit ")
                     skipped[sp_mod._skip_key(c["reason"], c.get("strategy"))] += 1
@@ -430,6 +489,10 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 book["_entry_at"] = fired_at
                 book["_vol_chain"] = (vol_chains.get(c["expiry"]) if pricing == "signal_time"
                                       else repaired_chain(symbol, prev_iso, c["expiry"]))
+                if condor == "close":              # opened on the closing prices: followed from the next day
+                    book["_vol_chain"] = repaired_chain(symbol, iso, c["expiry"])
+                    d += timedelta(days=1)
+                    continue
                 closed = follow(book, iso, src, entry_day=True)     # the rest of the entry day
                 if closed:
                     trades.append(closed)
@@ -506,6 +569,9 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 "HIGH_VOL rules: VIX is that day's close; an RBI/Budget before expiry blocks the spread here.",
                 "The first signal of an index's day decides that day; live keeps scanning after a spread was refused.",
                 "The 4H check test leaves out iron condors, which never use that check.",
+                "Iron condor test: sideways days only, on 1H bars (built from 10-minute bars where no 1H bars are stored); "
+                "one condor per index at a time, while live can hold more than one from different days; the portfolio "
+                "limit is not applied. Setting 4 uses the day's closing prices and a regime that includes that day.",
                 "Costs: the research cost model."]}
 
 
