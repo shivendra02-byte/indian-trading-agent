@@ -144,6 +144,12 @@ export const updatePnL = (taskId: string, data: { entry_price: number; exit_pric
 export const getMemoryStats = () => fetchAPI(`/api/analysis/memory/stats`);
 
 // Watchlist
+export const getMyViews = () => fetchAPI(`/api/my-views`);
+export const saveMyView = (data: { symbol: string; direction: string; note: string }) =>
+  fetchAPI(`/api/my-views`, { method: "PUT", body: JSON.stringify(data) });
+export const deleteMyView = (symbol: string) =>
+  fetchAPI(`/api/my-views/${encodeURIComponent(symbol)}`, { method: "DELETE" });
+
 export const getWatchlist = () => fetchAPI(`/api/watchlist`);
 export const addToWatchlist = (ticker: string) =>
   fetchAPI(`/api/watchlist`, { method: "POST", body: JSON.stringify({ ticker }) });

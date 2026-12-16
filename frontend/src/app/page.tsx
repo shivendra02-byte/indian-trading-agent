@@ -1,6 +1,7 @@
 "use client";
 
 import { MarketOverview } from "@/components/dashboard/MarketOverview";
+import { MyViews } from "@/components/dashboard/MyViews";
 import { Watchlist } from "@/components/dashboard/Watchlist";
 import { RecentAnalyses } from "@/components/dashboard/RecentAnalyses";
 import { AiPicksToday } from "@/components/dashboard/AiPicksToday";
@@ -76,6 +77,9 @@ export default function DashboardPage() {
         <h1 className="text-2xl font-bold">{getGreeting()}</h1>
         <p className="text-sm text-muted-foreground mt-1">{getDayContext()}</p>
       </div>
+
+      {/* Your own direction on the market / a stock, kept until you change it (16 Dec 2026) */}
+      <MyViews />
 
       {/* Market Status Bar */}
       <MarketOverview />
