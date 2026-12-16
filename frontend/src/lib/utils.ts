@@ -29,6 +29,9 @@ export function setupName(setup: string | null | undefined, direction?: string |
   if (setup === "rsi2_fade") return "RSI 2 fade";
   if (setup === "sweep_trend") return "liquidity sweep (trend)";
   if (setup === "sweep_range") return "liquidity sweep (range)";
+  if (setup === "trend_day_index") return "trend day, index";
+  if (setup === "trend_day_stock") return "trend day, stock";
+  if (setup === "first_hour_break") return "first-hour break (control)";
   if (setup === "trendline_bounce") return "trendline bounce";
   if (setup === "trendline_break") return direction === "short" ? "trendline breakdown" : "trendline break";
   if (setup === "triangle_breakout") return "triangle breakout";

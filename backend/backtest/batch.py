@@ -45,6 +45,7 @@ RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say 
     ("fhm_proxy", "First-half-hour momentum (NIFTY / BANKNIFTY 10-min + MCX 1H, shadow)"),
     ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme + 200-day filter, 1H entry, shadow)"),
     ("sweep_proxy", "Liquidity sweep + reclaim, stock futures (1H, range, shadow; trend retired)"),
+    ("trend_day_proxy", "Trend-day futures (NIFTY / BANKNIFTY + 3 stocks, 10-min, backtest only)"),
 ]
 OTHER_JOBS = [
     ("mcx", "MCX futures (replay, live rules incl. pullback wide / 10-bar breakout)"),
@@ -434,11 +435,11 @@ def run_batch(batch_id: int, start: date, end: date, split: date | None, keys: l
                 taken = [r for r in rows if r.get("shortlisted")]
                 job.update(status="done", headline=stats(taken), all_signals=stats(rows),
                            period=_period(taken, split.isoformat() if split else None),
-                           costs_included=key in COST_KIND or key in ("option_spreads", "spreads_v2"))
+                           costs_included=key in COST_KIND or key in ("option_spreads", "spreads_v2", "trend_day_proxy"))
                 # one line per book / setup (7 Dec 2026: also the futures and MCX setups, so the new live
                 # variants pullback_wide / breakout_10 show next to the old ones)
                 if key in ("spreads_v2", "rsi_fade_proxy", "rsi_fade_mcx", "sweep_proxy", "stock_futures_proxy", "index_futures_proxy",
-                           "mcx", "fhm_proxy"):
+                           "mcx", "fhm_proxy", "trend_day_proxy"):
                     books: dict[str, list[dict]] = {}
                     for r in taken:
                         books.setdefault(str(r.get("setup") or "?").split(":")[0], []).append(r)
