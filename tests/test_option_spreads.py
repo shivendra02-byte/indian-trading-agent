@@ -179,6 +179,8 @@ class BookTests(IsolatedStateTestCase, unittest.TestCase):
         # asked 26 Nov 2026: the same rules at several minimum credits, with costs
         from backend.options.spread_research import compare_min_credit
         res = compare_min_credit(date(2025, 11, 17), date(2025, 11, 21), [0.20, 0.15], symbols=["NIFTY"])
+        from backend.options.spreads import settings
+        self.assertEqual(res["live_ratio"], settings()["min_credit_ratio_single"])   # the page's "(live)" row
         by = {r["ratio"]: r for r in res["ratios"]}
         self.assertEqual(by[0.15]["singles"]["trades"], 1)                    # credit 33 on 200 = 16.5%
         self.assertEqual(by[0.2]["singles"]["trades"], 0)

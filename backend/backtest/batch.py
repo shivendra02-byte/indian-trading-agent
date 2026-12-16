@@ -145,7 +145,7 @@ def export_dir() -> str:
 # --- common trade rows and stats ---------------------------------------------------------------
 
 TRADE_COLUMNS = ["setup_key", "setup_name", "symbol", "setup", "direction", "signal_ts", "exit_ts", "exit_reason",
-                 "regime", "score", "entry", "stop", "target", "pnl_r", "pnl_r_gross", "cost_r", "pnl_inr",
+                 "regime", "score", "entry", "stop", "target", "pnl_r", "pnl_r_gross", "cost_r", "size_mult", "pnl_inr",
                  "mfe_r", "mae_r", "reached_0_5r", "reached_1r", "reached_1_5r", "reached_2r",
                  "shortlisted", "notes"]
 
@@ -177,7 +177,7 @@ def apply_costs(key: str, rows: list[dict]) -> str | None:
         if c is None:
             continue
         r["pnl_r_gross"] = r["pnl_r"]
-        r["cost_r"] = c
+        r["cost_r"] = c = round(c * (r.get("size_mult") or 1.0), 4)
         r["pnl_r"] = round(r["pnl_r"] - c, 4)
         n += 1
     return f"Costs: {bps:g} bps per side ({kind}, config/research.yaml cost_bps) taken off {n} trades."
@@ -290,15 +290,18 @@ def _run_mcx(start: date, end: date, split, progress, shadow: bool = False) -> t
             continue
         if str(s.get("signal_ts"))[:10] > end.isoformat():
             continue
+        mult = float(s.get("second_size_mult") or 1.0)   # 16 Dec 2026: a half-size second trade is worth half its R
         rows.append(_trade("mcx", symbol=s["symbol"], setup=s.get("setup"), direction=s.get("direction"),
                            signal_ts=s.get("signal_ts"), exit_ts=s.get("exit_ts"), exit_reason=s.get("exit_reason"),
                            regime=s.get("regime"), score=s.get("score"), entry=s.get("entry"), stop=s.get("stop"),
-                           target=s.get("target"), pnl_r=s.get("pnl_r"), shortlisted=True,
+                           target=s.get("target"), pnl_r=round(s["pnl_r"] * mult, 4), shortlisted=True,
+                           size_mult=mult if mult != 1.0 else None,
                            mfe_r=s.get("mfe_r"), mae_r=s.get("mae_r"),
                            notes=f"{s.get('lots')} lot(s), {s.get('session')}"))
     return rows, {"limitations": ["Replays the stored (stitched) MCX 1H bars of each mini contract; history is short "
                                   "(about 90 days of 1H bars), so the start date is limited by the data.",
-                                  "Bid-ask spread and the AI review are not tested.", "R is before costs."],
+                                  "Bid-ask spread and the AI review are not tested.",
+                                  "A half-size second trade counts at half its R (size_mult column)."],
                   "notes": [n for n in res.get("notes") or [] if n],
                   "headline": ("MCX shadow setups (one open trade per symbol per setup)" if shadow else
                                "signals the live MCX rules would take (sizing, one trade per symbol)")}

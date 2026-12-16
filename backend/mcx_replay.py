@@ -53,7 +53,7 @@ from backend.signals.fno import (
 )
 from backend.signals.regime import current_regime
 from backend.signals.selection import add_after_breakeven, second_trade
-from backend.signals.setups import evaluate, htf_trend, min_score
+from backend.signals.setups import drop_duplicate_levels, evaluate, htf_trend, min_score
 from tradingagents.utils.market_calendar import MCX, session_windows
 
 RULE_SETS = ("before", "new")
@@ -109,6 +109,7 @@ def candidates_at(rule_set: str, name: str, hourly: list[dict], h2: list[dict], 
                      confirmations={"2h": h2}, context=context, min_primary_bars=inst.min_primary_bars,
                      stock_regime=current_regime(daily)["regime"], breakdown_shorts=breakdown_shorts("mcx"),
                      book="mcx")
+    drop_duplicate_levels(cands)   # 16 Dec 2026: as the live scan — the same order from two setups is one trade
     trend_cfg = mcx_trend.config_for(extra)
     if trend_cfg:
         cands += mcx_trend.candidates(hourly, h2, h4, regime, htf_trend(daily) if "day" in context else None,
@@ -260,6 +261,7 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                                     why, lots, is_second = None, half, True
                                     row["size_mult"] = round(mult, 3)
                                     row["second_trade"] = True
+                                    row["second_size_mult"] = second["size_mult"]
                                 else:
                                     why = "open trade on this symbol (half size under one lot)"
                         else:
