@@ -82,6 +82,7 @@ type Summary = {
   no_fill: number;
   symbols: number;
   groups: Record<string, Stats>;
+  after_costs?: { bps_per_side: number; groups: Record<string, Stats> };
   by_setup: Record<string, Stats>;
   by_regime: Record<string, Stats>;
   by_exit: Record<string, Stats>;
@@ -93,7 +94,6 @@ type Summary = {
   gap_stops_by_setup?: Record<string, Stats>;
   trend_days?: Record<string, TrendDays>;
   orb15_days?: Record<string, TrendDays>;
-  after_costs?: { bps_per_side: number; groups: Record<string, Stats> };
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
   limitations: string[];
