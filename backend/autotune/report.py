@@ -51,6 +51,9 @@ def message(run: dict) -> str:
         out.append("✅ Passed every check: you can approve it for shadow" if v["passed"] else
                    f"Keep the live rules ({failed} of {len(v['checks'])} checks failed)" if best else
                    "Keep the live rules (no change was better before the split)")
+        if (w := r.get("walk") or {}).get("enough"):
+            out.append(f"Walk-forward: re-tuned {w['tuned'].get('avg_r') or 0:+.2f}R, live rules {w['live']['avg_r']:+.2f}R a trade; "
+                       + ("beyond normal luck" if w["won"] else "not beyond normal luck"))
     ai = (run.get("ai") or {}).get("status")
     if ai and ai != "ok":
         out += ["", f"AI review {ai}"[:300]]
@@ -92,13 +95,24 @@ def sheets(run: dict) -> list[tuple[str, list[list]]]:
         review += [[label, name, v[k], None] for k, name in (("earns", "What earns"), ("loses", "What loses"),
                                                              ("weakest", "Weakest part")) if v.get(k)]
         review += [[label, "Idea, needs a new rule (not tested)", i["idea"], i["why"]] for i in v["ideas"]]
+    walks = [["Strategy", "Test period", "To", "Chosen on earlier trades", "Earlier trades", "Trades re-tuned", "Avg R re-tuned",
+              "Total R re-tuned", "Trades live rules", "Avg R live rules", "Total R live rules", "Result"]]
+    for r in results.values():
+        w = r.get("walk")
+        if not w:
+            continue
+        for x in w["rounds"]:
+            walks.append([r["label"], x["from"], x["to"], x["label"], x["past_trades"],
+                          *[x[p].get(k) for p in ("tuned", "live") for k in ("trades", "avg_r", "total_r")]])
+        total = [w[p].get(k) for p in ("tuned", "live") for k in ("trades", "avg_r", "total_r")] if w["enough"] else [None] * 6
+        walks.append([r["label"], "All test periods", None, None, None, *total, w["text"]])
     about = [["Item", "Value"], ["Run", run["id"]], ["Status", run["status"]], ["Progress", run.get("progress")],
              ["Started", run.get("created_at")], ["Finished", run.get("finished_at")], ["Last day tested", params.get("end")],
              ["AI review", ai.get("status") or "not used"], ["AI model", ai.get("model")],
              *[["AI suggestion refused", f"{x['strategy']}: {x['why']}"] for x in ai.get("refused") or []],
              ["How to read it", "R is after costs. The best change is chosen on trades before the split only and judged on the "
                                 "later ones. First trades leave out add-ons on the same move."]]
-    return [("Summary", summary), ("Versions", versions), ("Checks", checks), ("Won and lost", groups),
+    return [("Summary", summary), ("Versions", versions), ("Checks", checks), ("Walk-forward", walks), ("Won and lost", groups),
             ("AI review", review), ("About", about)]
 
 

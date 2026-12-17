@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from backend import tuned
-from backend.autotune import checks, engine, promote, runner, spec as S
+from backend.autotune import checks, engine, promote, runner, spec as S, walk
 from backend.decision import config as dconf
 from tests._support import IsolatedStateTestCase
 
@@ -220,6 +220,72 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(all(c["ok"] for c in checks.judge(v, [v, nb], base, LIMITS)))
 
 
+class WalkForwardTests(unittest.TestCase):
+    LIMITS = {"min_periods": 3, "min_trades": 20, "min_train_trades": 20}
+    MONTHS = {"train_months": 12, "test_months": 12}
+    NAMES = {"": "Live rules", "a": "A", "b": "B"}
+
+    def year(self, y, r, n=24):
+        return [row(f"{y}-{i % 12 + 1:02d}-{i // 12 + 1:02d}", r) for i in range(n)]
+
+    def run_it(self, rows, end=date(2025, 12, 31)):
+        return walk.walk(rows, self.NAMES, date(2022, 1, 1), end, self.MONTHS, self.LIMITS)
+
+    def test_each_round_knows_only_the_past(self):
+        # A is best until 2023, B from 2024: a round can only follow one year late
+        live = [t for y in range(2022, 2026) for t in self.year(y, .1)]
+        a = self.year(2022, .5) + self.year(2023, .5) + self.year(2024, -1) + self.year(2025, -1)
+        b = self.year(2022, 0) + self.year(2023, 0) + self.year(2024, 3) + self.year(2025, .4)
+        w = self.run_it({"": live, "a": a, "b": b})
+        self.assertEqual([(r["from"][:4], r["pick"], r["tuned"]["avg_r"]) for r in w["rounds"]],
+                         [("2023", "a", .5), ("2024", "a", -1.0), ("2025", "b", .4)])
+        self.assertEqual((w["tuned"]["trades"], w["live"]["trades"], w["better"], w["won"]), (72, 72, 2, False))
+        later = {"": live, "a": a, "b": b[:72] + self.year(2025, 99)}          # changing a test year moves no choice
+        self.assertEqual([r["pick"] for r in self.run_it(later)["rounds"]], ["a", "a", "b"])
+
+    def test_a_trade_still_open_at_the_boundary_is_not_used_to_choose(self):
+        live = [t for y in range(2022, 2026) for t in self.year(y, .1)]
+        a = [{**t, "exit_date": "2023-01-05"} if t["date"] >= "2022-12" else t for t in self.year(2022, 0)]
+        a[11]["pnl_r"] = 50                                                     # the big win closes in the test year
+        w = self.run_it({"": live, "a": a + self.year(2023, 0) + self.year(2024, 0) + self.year(2025, 0)})
+        self.assertEqual(w["rounds"][0]["pick"], "")
+
+    def test_keeps_the_live_rules_when_nothing_is_better(self):
+        live = [t for y in range(2022, 2026) for t in self.year(y, .1)]
+        w = self.run_it({"": live, "a": [{**t, "pnl_r": 0} for t in live]})
+        self.assertEqual(({r["pick"] for r in w["rounds"]}, w["tuned"], w["won"]), ({""}, w["live"], False))
+        self.assertIn("stayed the choice", w["text"])
+
+    def test_only_a_gap_beyond_luck_counts_as_beating_the_live_rules(self):
+        rnd = random.Random(4)
+        live = [{**t, "pnl_r": rnd.gauss(.1, 1.2)} for y in range(2022, 2026) for t in self.year(y, 0)]
+        noisy = [{**t, "pnl_r": t["pnl_r"] + .05 + (1 if i % 2 else -1)} for i, t in enumerate(live)]
+        w = self.run_it({"": live, "a": noisy})
+        self.assertEqual((w["better"], w["won"]), (3, False))
+        self.assertIn("small enough to be luck", w["text"])
+        w = self.run_it({"": live, "a": [{**t, "pnl_r": t["pnl_r"] + .3} for t in live]})
+        self.assertTrue(w["won"])
+        wins = 0
+        for seed in range(800):                                                 # no version has an edge
+            rnd = random.Random(seed)
+            wins += self.run_it({k: [{**t, "pnl_r": rnd.gauss(.1, 1.2)} for t in live] for k in self.NAMES})["won"]
+        self.assertLess(wins / 800, .06)
+
+    def test_not_enough_history(self):
+        live = [t for y in range(2022, 2025) for t in self.year(y, .1)]
+        w = self.run_it({"": live}, date(2025, 6, 30))                          # half of 2025: not a period yet
+        self.assertEqual((w["enough"], w["rounds"]), (False, []))
+        self.assertIn("2 of 3 test periods", w["text"])
+        w = self.run_it({"": live + self.year(2025, .1, 5)})
+        self.assertIn("1 more had under 20 trades", w["text"])
+        self.assertFalse(self.run_it({"": []})["enough"])
+
+    def test_periods(self):
+        p = walk.periods(date(2018, 2, 9), date(2026, 12, 16), 36, 24)
+        self.assertEqual([(a.isoformat(), b.isoformat()) for a, b in p],
+                         [("2021-02-01", "2023-01-31"), ("2023-02-01", "2025-01-31"), ("2025-02-01", "2026-12-16")])
+
+
 class SpecTests(unittest.TestCase):
     def test_every_fixed_change_is_a_valid_rule_set(self):
         import yaml
@@ -389,7 +455,7 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("Keep the live rules (1 of", text)
         self.assertIn("AI review failed", text)
         workbook, versions = files[0]
-        for name in ("Summary", "Versions", "Checks", "Won and lost", "AI review", "About"):
+        for name in ("Summary", "Versions", "Checks", "Walk-forward", "Won and lost", "AI review", "About"):
             self.assertIn(f'name="{name}"', workbook)
         for v in S.STRATEGIES["trend_ewma"]["variants"]:
             self.assertIn(escape(v["label"]), versions)

@@ -49,6 +49,13 @@ type Verdict = {
   luck_r?: number | null;
   not_live_reason?: string | null;
 };
+type Walk = {
+  enough: boolean;
+  text: string;
+  rounds: { from: string; to: string; label: string; tuned: Stats; live: Stats }[];
+  tuned?: Stats;
+  live?: Stats;
+};
 type Group = { name: string; train: Stats; test: Stats };
 type Review = { earns: string; loses: string; weakest: string; ideas: { idea: string; why: string }[] };
 type StrategyResult = {
@@ -58,6 +65,7 @@ type StrategyResult = {
   baseline: Result | null;
   versions: Version[];
   groups?: Record<string, Group[]>;
+  walk?: Walk;
   error?: string;
   verdict?: Verdict;
 };
@@ -190,6 +198,56 @@ function AiReview({ v }: { v: Review }) {
   );
 }
 
+function WalkForward({ w }: { w: Walk }) {
+  if (!w.enough) {
+    return (
+      <p className="text-sm">
+        <span className="font-medium">Walk-forward:</span> <span className="text-muted-foreground">{w.text}</span>
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded border p-3 text-sm">
+      <p className="font-medium">Walk-forward</p>
+      <p>{w.text}</p>
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead className="text-xs text-muted-foreground">
+            <tr className="border-b text-right">
+              <th className="py-1 pr-3 text-left">Test period</th>
+              <th className="py-1 pr-3 text-left">Chosen on earlier trades</th>
+              <th className="py-1 pr-3">Trades</th>
+              <th className="py-1 pr-3">Avg R</th>
+              <th className="py-1 pr-3">Live trades</th>
+              <th className="py-1 pr-3">Live avg R</th>
+            </tr>
+          </thead>
+          <tbody>
+            {w.rounds.map((x) => (
+              <tr key={x.from} className="border-b">
+                <td className="py-1 pr-3">{x.from.slice(0, 7)} to {x.to.slice(0, 7)}</td>
+                <td className="min-w-40 !whitespace-normal py-1 pr-3">{x.label}</td>
+                <Cells s={x.tuned} />
+                <Cells s={x.live} />
+              </tr>
+            ))}
+            <tr className="font-medium">
+              <td className="py-1 pr-3">All test periods</td>
+              <td />
+              <Cells s={w.tuned} />
+              <Cells s={w.live} />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Each round chooses on closed trades from before its period, then counts only that period. AI suggestions are left out. For
+        information only: it doesn&apos;t change the checks below.
+      </p>
+    </div>
+  );
+}
+
 const PARTS = [
   { title: "Entry and setup changes", has: (x: Version) => x.source !== "ai" && x.part === "entry" },
   { title: "Stop and target changes", has: (x: Version) => x.source !== "ai" && x.part !== "entry" },
@@ -253,6 +311,7 @@ function StrategyCard({ r, review, onShadow, busy }: { r: StrategyResult; review
           </div>
         )}
         {!!Object.keys(r.groups ?? {}).length && <GroupTables groups={r.groups ?? {}} />}
+        {r.walk && <WalkForward w={r.walk} />}
         {review && <AiReview v={review} />}
         {v && (
           <div className="space-y-2 rounded border p-3 text-sm">

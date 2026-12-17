@@ -24,13 +24,20 @@ shadow:
   min_trades: 30                   # new trades of the challenger before "Make live" is offered
   min_trades_slow: 5               # trend books (about 24 trades a year): the long backtest is the evidence
 
-strategies:                        # start = first day tested (limited by the stored history)
-  tsmom_metals: {start: "2018-01-01", split: "2023-01-01"}
-  trend_ewma: {start: "2018-01-01", split: "2023-01-01"}
-  momentum: {start: "2023-01-01", split: "2025-01-01"}
-  option_spreads: {start: "2024-11-01", split: "2025-12-01"}
-  trend_spreads: {start: "2024-11-01", split: "2025-12-01"}
-  mcx_1h: {start: "2026-08-25", split: "2026-11-01"}
-  stock_futures_1h: {start: "2025-12-01", split: "2026-06-01"}
-  sweep_trend: {start: "2025-12-01", split: "2026-06-01"}
-  pullback_wide: {start: "2025-12-01", split: "2026-06-01"}
+walk_forward:                      # backend/autotune/walk.py; information only, not one of the checks
+  min_periods: 3                   # finished test periods before a result is shown
+  min_trades: 20                   # trades of the live rules in each of them
+  min_train_trades: 20             # closed trades a version needs before a round to be chosen
+
+# start = first day tested (limited by the stored history); train_months = history before the first
+# walk-forward test period, test_months = length of each test period. Don't change them after seeing a result.
+strategies:
+  tsmom_metals: {start: "2018-01-01", split: "2023-01-01", train_months: 36, test_months: 24}
+  trend_ewma: {start: "2018-01-01", split: "2023-01-01", train_months: 36, test_months: 24}
+  momentum: {start: "2023-01-01", split: "2025-01-01", train_months: 12, test_months: 12}
+  option_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
+  trend_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
+  mcx_1h: {start: "2026-08-25", split: "2026-11-01", train_months: 6, test_months: 4}
+  stock_futures_1h: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}
+  sweep_trend: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}
+  pullback_wide: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}
