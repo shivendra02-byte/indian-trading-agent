@@ -19,6 +19,7 @@ type S = {
   total_inr?: number;
   avg_inr?: number;
   per_week?: number | null;
+  bets?: number;
 };
 type Variant = {
   name: string;
@@ -50,7 +51,7 @@ function Cells({ s }: { s?: S }) {
     return (
       <>
         <td className="px-2 py-1 text-right">0</td>
-        <td className="px-2 py-1 text-right text-muted-foreground" colSpan={6}>—</td>
+        <td className="px-2 py-1 text-right text-muted-foreground" colSpan={7}>—</td>
       </>
     );
   }
@@ -58,6 +59,7 @@ function Cells({ s }: { s?: S }) {
   return (
     <>
       <td className="px-2 py-1 text-right">{s.trades}</td>
+      <td className="px-2 py-1 text-right">{s.bets ?? "—"}</td>
       <td className="px-2 py-1 text-right">{n(s.per_week)}</td>
       <td className="px-2 py-1 text-right">{n(s.win_rate, 1)}%</td>
       <td className={`px-2 py-1 text-right font-medium ${tone}`}>{n(s.avg_r, 3)}</td>
@@ -68,11 +70,11 @@ function Cells({ s }: { s?: S }) {
   );
 }
 
-const HEAD = ["Trades", "Per week", "Win %", "Avg R", "PF", "Max DD R", "Total ₹"];
+const HEAD = ["Trades", "Separate signals", "Per week", "Win %", "Avg R", "PF", "Max DD R", "Total ₹"];
 type Preset = "pullback" | "research" | "trade_count" | "h4_check" | "condor_entry";
 
 export function TriggerBacktest() {
-  const [form, setForm] = useState({ start_date: "2025-12-01", end_date: "2026-11-26", split_date: "2026-06-01" });
+  const [form, setForm] = useState({ start_date: "2025-01-01", end_date: "2026-12-15", split_date: "2026-01-01" });
   const [job, setJob] = useState<Job | null>(null);
   const [preset, setPreset] = useState<Preset>("h4_check");
 
@@ -132,12 +134,7 @@ export function TriggerBacktest() {
             <select
               className="h-9 rounded border bg-background px-2 text-xs"
               value={preset}
-              onChange={(e) => {
-                const next = e.target.value as Preset;
-                setPreset(next);
-                // the condor test needs only 1H bars, which go back about two years
-                if (next === "condor_entry") setForm({ start_date: "2025-01-01", end_date: "2026-12-15", split_date: "2026-01-01" });
-              }}
+              onChange={(e) => setPreset(e.target.value as Preset)}
             >
               <option value="condor_entry">Iron condor entry: live range rejection or any sideways day</option>
               <option value="h4_check">4H check: 4H, no higher lows, 2H or 1H (at 10% and 15% credit)</option>
