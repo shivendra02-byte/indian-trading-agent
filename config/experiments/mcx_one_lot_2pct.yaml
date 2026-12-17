@@ -1035,6 +1035,7 @@ instruments:
     stop_atr: 2.0                  # initial stop, daily ATR
     trail_atr: 3.0                 # trail behind the best close, daily ATR
     max_hold_days: 60
+    expiry_exit_bar: "14:15"       # 17 Dec 2026: out on the last session before the contract expires, at the close of the hourly bar starting then (15:15)
     results_block_days: 3          # no entry with company results in the next 3 trading days
     rerank_weekday: 0              # re-rank after the first close of each week
 

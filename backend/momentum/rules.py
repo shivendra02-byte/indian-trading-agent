@@ -15,7 +15,8 @@ break of structure: the first close beyond the extreme of the previous
 Exit: initial stop ``stop_atr`` × daily ATR; ATR trail ``trail_atr`` × daily ATR
 behind the best close (moves only in favour, on closed bars); daily fast EMA
 crossing back through the slow EMA; leaving the buffer group at a re-rank; time
-stop after ``max_hold_days`` trading days.
+stop after ``max_hold_days`` trading days; the last session before the future expires, at the close
+of the hourly bar starting at ``expiry_exit_bar`` (the alert still leaves time to act before 15:30).
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ def defaults() -> dict:
         "min_turnover_cr": 100.0, "min_oi_value_cr": 0.0, "top_n": 10, "buffer_n": 20,
         "max_positions_per_side": 3, "ema_fast": 20, "ema_slow": 50, "return_days": [20, 60],
         "pullback_bars": 8, "pullback_touch_atr": 0.25, "structure_bars": 5, "stop_atr": 2.0,
-        "trail_atr": 3.0, "max_hold_days": 60, "results_block_days": 3, "rerank_weekday": 0,
+        "trail_atr": 3.0, "max_hold_days": 60, "expiry_exit_bar": "14:15", "results_block_days": 3, "rerank_weekday": 0,
     }
 
 
@@ -152,6 +153,22 @@ def follow(pos: dict, bars: Sequence[dict], cfg: dict) -> dict:
         if s * (trail - stop) > 0:
             stop = trail
     return {"stop": stop, "best": best, "last_ts": last_ts, "exit": None}
+
+
+def follow_to_expiry(pos: dict, bars: Sequence[dict], cfg: dict, exit_day: str | None, over: bool) -> dict:
+    """``follow()``, but never past the contract: without an earlier stop the position closes at the
+    close of the ``expiry_exit_bar`` bar on ``exit_day`` (the last session before expiry). ``over`` =
+    the contract has expired, so the last stored bar has to do if that one never arrived."""
+    if not exit_day:
+        return follow(pos, bars, cfg)
+    cutoff = max(f"{exit_day}T{cfg['expiry_exit_bar']}:00", pos.get("last_ts") or "")
+    usable = [b for b in bars if b["ts"] <= cutoff]
+    upd = follow(pos, usable, cfg)
+    due = over or any(b["ts"] >= f"{exit_day}T{cfg['expiry_exit_bar']}:00" for b in bars)
+    if not upd["exit"] and due and usable:
+        last = usable[-1]
+        upd["exit"] = {"ts": last["ts"], "price": last["close"], "reason": "contract_expiry"}
+    return upd
 
 
 def pnl_r(pos: dict, price: float) -> float:

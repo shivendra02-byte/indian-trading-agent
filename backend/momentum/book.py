@@ -177,6 +177,29 @@ def positions(status: str | None = None) -> list[dict]:
     return out
 
 
+def contract_expiry(pos: dict, today: date) -> str | None:
+    """Expiry of the position's future: stored at entry since 17 Dec 2026, else from the instrument
+    master. A contract gone from the daily Kite list has expired; its last bar's day stands in."""
+    stored = (pos.get("extra") or {}).get("expiry")
+    if stored:
+        return str(stored)[:10]
+    from backend.marketdata.store import ensure_marketdata_tables
+    ensure_marketdata_tables()
+    with get_db() as conn:
+        row = conn.execute("SELECT expiry FROM instruments WHERE instrument_token = ? AND segment = 'NFO-FUT'",
+                           (pos["token"],)).fetchone()
+        loaded = conn.execute("SELECT 1 FROM instruments WHERE segment = 'NFO-FUT' LIMIT 1").fetchone()
+    if row and row["expiry"]:
+        return str(row["expiry"])[:10]
+    last = (pos["last_ts"] or pos["entry_ts"])[:10]
+    return last if loaded and last < today.isoformat() else None
+
+
+def expiry_exit_day(expiry: str, entry_ts: str) -> str:
+    from backend.signals.fno import last_session_before
+    return last_session_before("NSE", date.fromisoformat(expiry), date.fromisoformat(entry_ts[:10])).isoformat()
+
+
 def _close(pos: dict, ts: str, price: float, reason: str) -> dict:
     r = rules.pnl_r(pos, price)
     s = 1 if pos["side"] == "long" else -1
@@ -201,11 +224,17 @@ def _alert(text: str) -> str:
 
 def entry_alert(p: dict) -> str:
     arrow = "LONG" if p["side"] == "long" else "SHORT"
+    expiry = p["extra"].get("expiry")
+    out_by = ""
+    if expiry:
+        day = date.fromisoformat(expiry_exit_day(str(expiry)[:10], p.get("entry_ts") or datetime.now().isoformat()))
+        out_by = f"Out by {day:%d %b} at the latest, before the contract expires.\n"
     return (f"📈 Momentum book — {arrow} {p['tradingsymbol']} (paper, rules only)\n"
             f"Entry ≈ {p['entry']:.2f} · stop {p['stop']:.2f} · {p['lots']} lot(s) × {p['lot_size']} "
             f"(risk {settings()['risk_per_trade_pct']:g}% of capital)\n"
             f"Trail {settings()['trail_atr']:g} ATR behind the best close; exits on EMA reversal, leaving the "
             f"top-{settings()['buffer_n']} group or after {settings()['max_hold_days']} days.\n"
+            f"{out_by}"
             f"Rank #{p['extra'].get('rank')} · score {p['extra'].get('score')}")
 
 
@@ -231,7 +260,10 @@ def hourly_run(now: datetime | None = None) -> dict:
         return {"status": "skipped", "reason": "paused"}
     closed, opened, skipped = [], [], {}
     for pos in positions("open"):
-        upd = rules.follow(pos, get_candles(pos["token"], "60minute", limit=200), cfg)
+        expiry = contract_expiry(pos, now.date())
+        upd = rules.follow_to_expiry(pos, get_candles(pos["token"], "60minute", limit=200), cfg,
+                                     expiry_exit_day(expiry, pos["entry_ts"]) if expiry else None,
+                                     over=bool(expiry) and now.date().isoformat() > expiry)
         with get_db() as conn:
             conn.execute("UPDATE momentum_positions SET stop=?, best=?, last_ts=? WHERE id=?",
                          (round(upd["stop"], 2), upd["best"], upd["last_ts"], pos["id"]))
@@ -289,7 +321,8 @@ def hourly_run(now: datetime | None = None) -> dict:
                 skipped[sym] = why
                 continue
             extra = {"rank": row["rank"] if side == "long" else row["rank_from_bottom"], "score": row["score"],
-                     "structure_level": trig["structure_level"], "pullback_extreme": trig["pullback_extreme"]}
+                     "structure_level": trig["structure_level"], "pullback_extreme": trig["pullback_extreme"],
+                     "expiry": u.get("expiry")}
             with get_db() as conn:
                 cur = conn.execute(
                     "INSERT INTO momentum_positions (symbol, side, tradingsymbol, token, lot_size, lots, entry_ts, "
@@ -299,7 +332,7 @@ def hourly_run(now: datetime | None = None) -> dict:
                      trig["ts"], week, json.dumps(extra)))
                 pid = cur.lastrowid
             p = {"id": pid, "symbol": sym, "side": side, "tradingsymbol": u["future_symbol"], "lots": lots,
-                 "lot_size": u["lot_size"], "entry": trig["entry"], "stop": stop, "extra": extra}
+                 "lot_size": u["lot_size"], "entry": trig["entry"], "entry_ts": trig["ts"], "stop": stop, "extra": extra}
             _alert(entry_alert(p))
             opened.append(sym)
             held.add(sym)
