@@ -11,7 +11,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { errorMessage, setupName } from "@/lib/utils";
 
 // GET /api/pnl/performance (backend/system_performance.py)
-type Point = { date: string; pnl: number; total: number };
+type Point = { date: string; pnl: number; total: number; won: number; lost: number; wins: number; losses: number };
+type View = "net" | "split";
 type Book = {
   key: string;
   label: string;
@@ -43,6 +44,7 @@ type Performance = { capital: number; min_trades: number; books: Book[]; latest:
 const PERIODS: { label: string; days?: number }[] = [{ label: "30 days", days: 30 }, { label: "90 days", days: 90 }, { label: "All" }];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const monthName = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+const shortDay = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
 const rupees = (x: number) =>
   `${x > 0 ? "+" : x < 0 ? "−" : ""}₹${Math.abs(x).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const signed = (x: number | null, digits = 2) => (x === null ? "–" : `${x > 0 ? "+" : ""}${x.toFixed(digits)}`);
@@ -52,6 +54,8 @@ const tone = (x: number | null) =>
 function EquityChart({ points }: { points: Point[] }) {
   const { resolvedTheme } = useTheme();
   const box = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<View>("net");
+  const [hover, setHover] = useState<string | null>(null);
   useEffect(() => {
     let chart: IChartApi | null = null;
     let gone = false;
@@ -69,22 +73,59 @@ function EquityChart({ points }: { points: Point[] }) {
         handleScroll: false,
         handleScale: false,
       });
-      const series = chart.addSeries(lc.BaselineSeries, {
-        baseValue: { type: "price", price: 0 },
-        topLineColor: "#059669", topFillColor1: "rgba(5,150,105,0.25)", topFillColor2: "rgba(5,150,105,0.03)",
-        bottomLineColor: "#dc2626", bottomFillColor1: "rgba(220,38,38,0.03)", bottomFillColor2: "rgba(220,38,38,0.25)",
-        lineWidth: 2,
-        priceFormat: { type: "custom", minMove: 1, formatter: rupees },
-      });
-      series.setData(points.map((p) => ({ time: p.date, value: p.total })));
+      const priceFormat = { type: "custom" as const, minMove: 1, formatter: rupees };
+      if (view === "net") {
+        chart
+          .addSeries(lc.BaselineSeries, {
+            baseValue: { type: "price", price: 0 },
+            topLineColor: "#059669", topFillColor1: "rgba(5,150,105,0.25)", topFillColor2: "rgba(5,150,105,0.03)",
+            bottomLineColor: "#dc2626", bottomFillColor1: "rgba(220,38,38,0.03)", bottomFillColor2: "rgba(220,38,38,0.25)",
+            lineWidth: 2,
+            priceFormat,
+          })
+          .setData(points.map((p) => ({ time: p.date, value: p.total })));
+      } else {
+        const plain = { type: "custom" as const, minMove: 1, formatter: (x: number) => rupees(x).replace("+", "") };
+        chart.addSeries(lc.LineSeries, { color: "#059669", lineWidth: 2, priceFormat: plain })
+          .setData(points.map((p) => ({ time: p.date, value: p.won })));
+        chart.addSeries(lc.LineSeries, { color: "#dc2626", lineWidth: 2, lineStyle: lc.LineStyle.Dashed, priceFormat: plain })
+          .setData(points.map((p) => ({ time: p.date, value: p.lost })));
+      }
+      chart.subscribeCrosshairMove((e) => setHover(typeof e.time === "string" ? e.time : null));
       chart.timeScale().fitContent();
     })();
     return () => {
       gone = true;
       chart?.remove();
     };
-  }, [points, resolvedTheme]);
-  return <div ref={box} className="h-56 w-full" role="img" aria-label="Running total of closed trades in rupees" />;
+  }, [points, resolvedTheme, view]);
+
+  const at = points.find((p) => p.date === hover) ?? points[points.length - 1];
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <span className="text-muted-foreground">Up to {shortDay(at.date)}</span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-4 border-t-2 border-emerald-600" /> {at.wins} won, {rupees(at.won)}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-4 border-t-2 border-dashed border-red-600" /> {at.losses} lost, {rupees(-at.lost)}
+          </span>
+          <span className={`font-medium ${tone(at.total)}`}>Net {rupees(at.total)}</span>
+        </div>
+        <div className="flex gap-1">
+          {([["net", "Net total"], ["split", "Wins vs losses"]] as [View, string][]).map(([key, name]) => (
+            <Button key={key} size="sm" variant={view === key ? "default" : "outline"} aria-pressed={view === key} onClick={() => setView(key)}>
+              {name}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div ref={box} className="h-56 w-full" role="img"
+           aria-label={view === "net" ? "Net running total in rupees" : "Cumulative wins and cumulative losses in rupees"} />
+    </div>
+  );
 }
 
 function Tile({ name, value, note, color }: { name: string; value: string; note?: string; color?: string }) {
@@ -217,7 +258,7 @@ export function SystemPerformance() {
                     <tbody>
                       {data.latest.map((t, i) => (
                         <tr key={`${t.symbol}-${t.exit}-${i}`} className="border-b last:border-0">
-                          <td className="py-1 pr-3">{Number(t.exit.slice(8, 10))} {MONTHS[Number(t.exit.slice(5, 7)) - 1]}</td>
+                          <td className="py-1 pr-3">{shortDay(t.exit)}</td>
                           <td className="py-1 pr-3">
                             {t.symbol}
                             <div className="text-xs text-muted-foreground">

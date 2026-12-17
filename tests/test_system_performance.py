@@ -47,6 +47,13 @@ class PerformanceTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual((b["max_drawdown"], b["profit_factor"], b["win_rate"], b["enough"]), (20_000, .73, 60.0, False))
         self.assertEqual(b["months"], [{"month": "2026-12", "trades": 5, "pnl": -7_000}])
 
+    def test_cumulative_wins_and_losses(self):
+        b = self.run_it()["books"][0]
+        self.assertEqual([(p["won"], p["lost"], p["wins"], p["losses"]) for p in b["curve"]],
+                         [(0, 0, 0, 0), (10_000, 0, 1, 0), (15_000, 25_000, 2, 1), (19_000, 25_000, 3, 1), (19_000, 26_000, 3, 2)])
+        self.assertTrue(all(p["won"] - p["lost"] == p["total"] for p in b["curve"]))
+        self.assertEqual((b["wins"], b["losses"], b["won"], b["lost"]), (3, 2, 19_000, 26_000))
+
     def test_period_and_empty(self):
         out = self.run_it(days=14, today=date(2026, 12, 17))
         self.assertEqual((out["books"][0]["trades"], out["books"][0]["pnl"]), (2, 3_000))

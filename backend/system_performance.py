@@ -40,25 +40,31 @@ def load() -> tuple[list[dict], dict[str, int]]:
 def block(rows: list[dict], capital: float) -> dict:
     """Numbers, the running total and the months of one book."""
     rows = sorted(rows, key=lambda r: r["exit"])
-    days: dict[str, float] = defaultdict(float)
+    days: dict[str, list[float]] = defaultdict(list)
     months: dict[str, list[float]] = defaultdict(list)
     for r in rows:
-        days[r["exit"]] += r["pnl"]
+        days[r["exit"]].append(r["pnl"])
         months[r["exit"][:7]].append(r["pnl"])
-    total = peak = drop = 0.0
+    total = peak = drop = won = lost = 0.0
+    wins = losses = 0
     curve = []
-    for day, pnl in sorted(days.items()):
-        total += pnl
+    for day, pnls in sorted(days.items()):
+        won += sum(x for x in pnls if x > 0)
+        lost -= sum(x for x in pnls if x < 0)
+        wins += sum(x > 0 for x in pnls)
+        losses += sum(x < 0 for x in pnls)
+        total = won - lost
         peak = max(peak, total)
         drop = max(drop, peak - total)
-        curve.append({"date": day, "pnl": round(pnl), "total": round(total)})
+        curve.append({"date": day, "pnl": round(sum(pnls)), "total": round(total), "won": round(won), "lost": round(lost),
+                      "wins": wins, "losses": losses})
     if curve:                       # the line starts at zero
         before = date.fromisoformat(curve[0]["date"]) - timedelta(days=1)
-        curve.insert(0, {"date": before.isoformat(), "pnl": 0, "total": 0})
-    won, lost = sum(r["pnl"] for r in rows if r["pnl"] > 0), -sum(r["pnl"] for r in rows if r["pnl"] < 0)
+        curve.insert(0, {"date": before.isoformat(), "pnl": 0, "total": 0, "won": 0, "lost": 0, "wins": 0, "losses": 0})
     rs = [r["r"] for r in rows if r["r"] is not None]
     n = len(rows)
-    return {"trades": n, "win_rate": round(100 * sum(r["pnl"] > 0 for r in rows) / n, 1) if n else None,
+    return {"trades": n, "win_rate": round(100 * wins / n, 1) if n else None,
+            "wins": wins, "losses": losses, "won": round(won), "lost": round(lost),
             "pnl": round(total), "pnl_pct": round(100 * total / capital, 2), "avg_r": round(sum(rs) / len(rs), 3) if rs else None,
             "profit_factor": round(won / lost, 2) if lost else None, "max_drawdown": round(drop),
             "max_drawdown_pct": round(100 * drop / capital, 2), "enough": n >= MIN_TRADES, "curve": curve,
