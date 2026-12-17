@@ -2008,7 +2008,33 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"trend_days": trend_day_summary(trades, split_date)} if segment == "trend_day_proxy" else {}),
         **({"orb15_days": orb15_summary(trades, split_date)} if segment == "orb15_proxy" else {}),
         **({"premium": premium_summary(closed)} if segment == "nifty_options_proxy" else {}),
+        **({"after_costs": after_costs(closed, segment, split_date)}
+           if segment in ("stock_futures_proxy", "index_futures_proxy") else {}),
     }
+
+
+def after_costs(closed: list[dict], segment: str, split_date: str | None) -> dict:
+    """The shortlisted 1H futures trades with the all-setups batch's round-trip cost taken off (17 Dec 2026):
+    the other tables of these segments are before costs, and a small edge there is usually a loss."""
+    from backend.backtest.batch import COST_KIND, cost_r
+    from backend.research.config import cost_bps
+    bps = cost_bps(COST_KIND[segment])
+    rows = []
+    for t in closed:
+        if t.get("shortlisted") and t.get("pnl_r") is not None:
+            c = cost_r(t.get("entry"), t.get("stop"), bps) or 0.0
+            rows.append({**t, "pnl_r": t["pnl_r"] - c, "trail_pnl_r": None, "fixed_pnl_r": None})
+    out = {"All shortlisted": block(rows)}
+    if split_date:
+        out["Before the split"] = block([t for t in rows if t["signal_ts"][:10] < split_date])
+        rows = [t for t in rows if t["signal_ts"][:10] >= split_date]
+        out["After the split"] = block(rows)
+    setups: dict[str, list[dict]] = {}
+    for t in rows:
+        setups.setdefault(f"{t['setup']} {t['direction']}", []).append(t)
+    for name, mine in sorted(setups.items()):
+        out[f"{'After the split' if split_date else 'All'}: {name}"] = block(mine)
+    return {"bps_per_side": bps, "groups": out}
 
 
 def trend_day_summary(trades: list[dict], split_date: str | None) -> dict:

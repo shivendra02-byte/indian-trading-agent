@@ -93,6 +93,7 @@ type Summary = {
   gap_stops_by_setup?: Record<string, Stats>;
   trend_days?: Record<string, TrendDays>;
   orb15_days?: Record<string, TrendDays>;
+  after_costs?: { bps_per_side: number; groups: Record<string, Stats> };
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
   limitations: string[];
@@ -389,6 +390,15 @@ function RunDetailCard({ run }: { run: RunDetail }) {
           <p className="text-xs text-muted-foreground">
             One open trade per instrument: {s.stacked_signals ?? 0} signals on a stock already in a trade were left out.
           </p>
+        )}
+        {s.after_costs && (
+          <div>
+            <p className="mb-1 text-xs font-medium">Shortlisted trades after costs ({s.after_costs.bps_per_side} bps a side)</p>
+            <StatsTable rows={Object.entries(s.after_costs.groups)} />
+            <p className="mt-1 text-xs text-muted-foreground">
+              The other tables are before costs. Compare rule sets on &quot;After the split&quot; here.
+            </p>
+          </div>
         )}
         {s.trend_days && (
           <DaysTable
