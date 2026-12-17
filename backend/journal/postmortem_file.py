@@ -86,7 +86,7 @@ def postmortem_sheets(item: dict) -> list[tuple[str, list[list]]]:
         for name, st in (other.get(key) or {}).items():
             books.append([names.get(name, name), period, *_stat_cells(st)])
     if other.get("error"):
-        books.append([f"Option spreads and momentum could not be read: {other['error']}"])
+        books.append([f"Option spreads, momentum and EWMA could not be read: {other['error']}"])
     if other.get("note"):
         books.append([other["note"]])
     other_keys = ["signal_date", "exit_ts", "book", "symbol", "setup", "direction", "regime", "exit_reason", "pnl_r",

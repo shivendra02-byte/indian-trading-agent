@@ -105,7 +105,11 @@ def _trade_lines(t: dict, ctx: dict, one_r: float, capital: float) -> list[str]:
 
 
 def _head(label: str) -> str:
-    return f"📊 {label} (research book, rules only)"
+    """"research book", or "live paper book" for a book in ``live_book`` that is switched on."""
+    from backend.research import config as rcfg
+    from backend.research.live_book import LABELS, live_from
+    live = any(live_from(k) and rcfg.strategy(k).get("label", k) == label for k in LABELS)
+    return f"📊 {label} ({'live paper book' if live else 'research book'}, rules only)"
 
 
 # --- what to send -----------------------------------------------------------------------------

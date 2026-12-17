@@ -1,4 +1,4 @@
-"""Option spreads and the momentum book in the weekly post-mortem (asked 15 Dec 2026).
+"""Option spreads, the momentum book and the EWMA trend book in the weekly post-mortem (asked 15 Dec 2026).
 
 Both books keep their trades in their own tables (``option_spreads``: 2–4 legs per trade;
 ``momentum_positions``: a ranked book), so the review, which reads ``trade_journal``, never saw them
@@ -9,9 +9,11 @@ and its "paper" line was not the whole live result. Read-only: their closed trad
 * ``option_spreads_tracked`` — spreads only tracked (rejected, not sent);
 * ``momentum`` — positions opened while the book was live;
 * ``momentum_trial`` — positions opened while it was a shadow book (up to 10 Dec 2026, or now if it is again);
-* ``live_total`` — the journal's paper book + ``option_spreads`` + ``momentum``.
+* ``trend_ewma`` — the EWMA 20/250 trend book since it went live (17 Dec 2026; ``research.live_book``),
+  after costs, in ₹ at 1% risk;
+* ``live_total`` — the journal's paper book + ``option_spreads`` + ``momentum`` + ``trend_ewma``.
 
-₹ of both books are before costs; the journal's are after charges. 1R also differs (momentum risks 0.5%
+₹ of spreads and momentum are before costs; the journal's are after charges. 1R also differs (momentum risks 0.5%
 of capital, a spread's 1R is its loss at the stop), so the total is best read in ₹. The research shadow
 spreads (``option_spreads_shadow``) are not included.
 """
@@ -31,9 +33,12 @@ LABELS = {
     "option_spreads_tracked": "Option spreads (tracked only)",
     "momentum": "Momentum book (live)",
     "momentum_trial": "Momentum book (on trial, before 11 Dec)",
+    "trend_ewma": "EWMA 20/250 trend (live)",
     "live_total": "All live books together",
 }
-NOTE = ("Option spreads and momentum are before costs; the other books are after charges. 1R is a different "
+LIVE = ("option_spreads", "momentum", "trend_ewma")
+NOTE = ("Option spreads and momentum are before costs; the other books are after charges. EWMA rupees are at 1% "
+        "risk, not one lot. 1R is a different "
         "amount in each book, so compare the total in rupees.")
 
 
@@ -55,15 +60,24 @@ def momentum_row(p: dict, shadow_now: bool) -> dict:
             "pnl_r": p.get("pnl_r"), "pnl_rupees": p.get("pnl_inr")}
 
 
+def trend_row(key: str, t: dict) -> dict:
+    return {"book": key, "segment": key, "symbol": t["symbol"], "setup": key, "direction": t["direction"],
+            "signal_date": str(t["entry_date"])[:10], "exit_ts": t.get("exit_date"),
+            "exit_reason": t.get("exit_reason"), "regime": None, "status": t["status"],
+            "pnl_r": t.get("pnl_r"), "pnl_rupees": t.get("pnl_1r")}
+
+
 def load_rows() -> list[dict]:
-    """Every open and closed trade of both books."""
+    """Every open and closed trade of these books."""
     from backend.momentum import book
     from backend.options import spreads
+    from backend.research.live_book import all_trades
     spreads.ensure_table()
     with get_db() as conn:              # not spreads.spreads(): that one stops at the last 200
         raw = [dict(r) for r in conn.execute("SELECT * FROM option_spreads ORDER BY id").fetchall()]
     shadow_now = get_config().global_.is_shadow("momentum")
-    return [spread_row(r) for r in raw] + [momentum_row(p, shadow_now) for p in book.positions()]
+    return [spread_row(r) for r in raw] + [momentum_row(p, shadow_now) for p in book.positions()] \
+        + [trend_row(key, t) for key, t in all_trades()]
 
 
 def closed_between(rows: list[dict], first: date, last: date) -> list[dict]:
@@ -73,8 +87,8 @@ def closed_between(rows: list[dict], first: date, last: date) -> list[dict]:
 
 def groups(rows: list[dict], paper: list[dict], stats: Callable[[list[dict]], dict]) -> dict:
     out = {k: stats([r for r in rows if r["book"] == k]) for k in LABELS if k != "live_total"}
-    out["live_total"] = stats(paper + [r for r in rows if r["book"] in ("option_spreads", "momentum")])
-    for s in out.values():              # neither book records how far a trade went: no MFE / MAE
+    out["live_total"] = stats(paper + [r for r in rows if r["book"] in LIVE])
+    for s in out.values():              # none of these books records how far a trade went: no MFE / MAE
         for k in ("avg_mfe_r", "avg_mae_r"):
             if k in s:
                 s[k] = None
@@ -82,10 +96,10 @@ def groups(rows: list[dict], paper: list[dict], stats: Callable[[list[dict]], di
 
 
 def by_kind(rows: list[dict], stats: Callable[[list[dict]], dict]) -> dict:
-    """Spreads by strategy, momentum by side."""
+    """Spreads by strategy, momentum and the trend book by side."""
     parts: dict[str, list[dict]] = {}
     for r in rows:
-        kind = r["direction"] if r["segment"] == "momentum" else r["setup"].replace("_", " ")
+        kind = r["direction"] if r["segment"] != "option_spreads" else r["setup"].replace("_", " ")
         parts.setdefault(f"{LABELS[r['book']]}: {kind}", []).append(r)
     return {k: {**stats(v), "avg_mfe_r": None, "avg_mae_r": None} for k, v in sorted(parts.items())}
 

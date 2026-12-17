@@ -35,7 +35,7 @@ export default function ResearchTrendPage() {
   return (
     <div className="space-y-6 p-4 md:p-6">
       <div>
-        <h1 className="text-xl font-semibold">Trend Book (research)</h1>
+        <h1 className="text-xl font-semibold">Trend Book</h1>
         <p className="text-sm text-muted-foreground">
           Slow trend following and the MCX squeeze breakout on daily bars, plus two classic rules on 1H bars (the EWMA book and the GOLDM + SILVERM time-series momentum book send Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
           Lucic, &quot;The Science and Practice of Trend-Following Systems&quot; (2026).
@@ -43,16 +43,16 @@ export default function ResearchTrendPage() {
         <ShadowNote />
       </div>
       <StrategyPanel
+        strategy="trend_ewma"
+        description="LIVE PAPER BOOK since 17 Dec 2026: its trades count in Today's P&L and the weekly review's live total, in rupees at 1% risk (not one lot). Rules only, no AI review, no real orders. Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
+        gridKeys={["fast", "slow", "entry_buffer_atr"]}
+        extra={(d) => <AlertList alerts={d.status?.alerts} />}
+      />
+      <StrategyPanel
         strategy="trend_portfolio"
         description="One trend book over GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, COPPER, NIFTY and BANKNIFTY instead of separate books trading the same markets. Each Friday every market gets two votes: the EWMA 20/250 trend and the 10×10 time-series momentum. Both long = full-size long, one long and one flat = half size, the two disagreeing = no position (never long in one book and short in another). Stop 4 ATR (the trade's 1R), trailing behind each close; no target. Every market is sized to the same rupee risk (1% of capital; one lot may go up to 2% when even one lot is over 1%, else the market is skipped); open risk is capped at 6% in total and 2.5% per group (gold + silver, crude + gas, zinc + copper, NIFTY + BANKNIFTY). R here = rupees ÷ 1% of capital, so trades of different sizes add up. Research only, no alerts until the backtest's test half supports it — run it from 2018 with a 2023 split, and use the capital grid (e.g. 1000000, 2500000) to see what more capital would let it trade."
         gridKeys={["stop_atr", "max_lot_risk_pct", "capital", "max_open_risk_pct"]}
         extra={(d) => <LotRiskTable rows={d.status?.lot_risk as Parameters<typeof LotRiskTable>[0]["rows"]} />}
-      />
-      <StrategyPanel
-        strategy="trend_ewma"
-        description="Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
-        gridKeys={["fast", "slow", "entry_buffer_atr"]}
-        extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
         strategy="tsmom_metals"

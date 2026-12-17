@@ -240,7 +240,7 @@ export function TodayPnl() {
             Total today: realised <b className={tone(data.total.realised_pnl)}>{rupees(data.total.realised_pnl)}</b>{" "}
             ({rr(data.total.realised_r)}) · open <b className={tone(data.total.unrealised_pnl)}>{rupees(data.total.unrealised_pnl)}</b>{" "}
             ({rr(data.total.unrealised_r)}). Stop/target hits on your trades count at the hit price until you enter your
-            exit. Live prices only change the open P&L shown here; trades still end on completed bars. System ₹ is after charges once closed. A trade you took counts once in the total, as yours (your
+            exit. Live prices only change the open P&L shown here; trades still end on completed bars. System ₹ is after charges once closed; EWMA trend ₹ is at 1% risk (₹10,000 per 1R), not one lot. A trade you took counts once in the total, as yours (your
             fill and exit, the rules&apos; lot size, no charges).
           </p>
         )}

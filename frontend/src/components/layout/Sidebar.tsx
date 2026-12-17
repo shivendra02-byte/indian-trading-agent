@@ -72,6 +72,7 @@ const navGroups: NavGroup[] = [
       { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Hourly futures and MCX" },
       { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads" },
       { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks, half risk" },
+      { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "EWMA 20/250 live; others research" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
     ],
   },
@@ -88,7 +89,6 @@ const navGroups: NavGroup[] = [
     title: "RESEARCH",
     items: [
       { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "All research trades" },
-      { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "Time-series momentum (metals alerted)" },
       { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "4H trend trades", status: "shadow" },
       { href: "/research/cash-momentum", label: "Cash Momentum", icon: Coins, hint: "Clenow weekly momentum", status: "shadow" },
       { href: "/research/postmortem", label: "Research Post-mortem", icon: NotebookPen, hint: "Weekly AI review of research" },

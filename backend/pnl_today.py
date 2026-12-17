@@ -10,7 +10,8 @@ Two books, each split into realised (ended today) and unrealised (still open):
 * **System paper trades**: journal records you were alerted on — AI-approved, or sent as
   "rules only" (AI review failed or over budget; ``panel.was_alerted``) — closed today with ₹
   after charges, open at the last close the tracker saw; plus approved option spreads closed
-  today or open at the last evening value. Shadow strategies are never alerted.
+  today or open at the last evening value. Shadow strategies are never alerted. Live trend books
+  (EWMA 20/250, 17 Dec 2026) count in ₹ at 1% risk, open ones at the last completed hourly bar.
 
 The overall total counts a trade you took once (your numbers), not again as a paper trade.
 
@@ -310,6 +311,27 @@ def system_rows(today: date) -> list[dict]:
                 p = spread_pnl(sp, sp["last_value"], cfg) if sp.get("last_value") is not None else {}
                 out.append({**base, "state": "open", "at": sp["signal_date"], "price": sp.get("last_value"),
                             "r": _r(p.get("pnl_r")), "pnl": _r(p.get("pnl_inr"))})
+    return out + trend_rows(today)
+
+
+def trend_rows(today: date) -> list[dict]:
+    """Live trend books (``research.live_book``): closed today, or open at the last price they saw."""
+    from backend.research.live_book import LABELS, all_trades
+    out = []
+    for key, t in all_trades():
+        x = t.get("extra") or {}
+        base = {"book": "system", "id": t["id"], "name": t["symbol"], "segment": LABELS[key],
+                "direction": t["direction"], "entry": t["entry_price"], "alert": "rules only",
+                "r": _r(t["pnl_r"]), "pnl": _r(t["pnl_1r"])}
+        if t["status"] == "open":
+            level, initial = x.get("stop_now"), t["stop"]
+            state = "trailing" if level is not None and abs(level - initial) > 0.005 else "initial"
+            out.append({**base, **_stop_fields(t["direction"], t["entry_price"], initial,
+                                               level if level is not None else initial, state),
+                        "state": "open", "at": x.get("last_date"), "price": x.get("last_close")})
+        elif str(t["exit_date"])[:10] == today.isoformat():
+            out.append({**base, "state": "closed", "at": t.get("exit_ts") or t["exit_date"], "price": t["exit_price"],
+                        "note": (t.get("exit_reason") or "").replace("_", " ")})
     return out
 
 
