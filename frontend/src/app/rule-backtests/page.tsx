@@ -98,6 +98,7 @@ type Summary = {
   no_fill: number;
   symbols: number;
   groups: Record<string, Stats>;
+  after_costs?: { bps_per_side: number; groups: Record<string, Stats> };
   by_setup: Record<string, Stats>;
   by_regime: Record<string, Stats>;
   by_exit: Record<string, Stats>;
@@ -459,6 +460,15 @@ function RunDetailCard({ run }: { run: RunDetail }) {
           <p className="text-xs text-muted-foreground">
             One open trade per instrument: {s.stacked_signals ?? 0} signals on a stock already in a trade were left out.
           </p>
+        )}
+        {s.after_costs && (
+          <div>
+            <p className="mb-1 text-xs font-medium">Shortlisted trades after costs ({s.after_costs.bps_per_side} bps a side)</p>
+            <StatsTable rows={Object.entries(s.after_costs.groups)} />
+            <p className="mt-1 text-xs text-muted-foreground">
+              The other tables are before costs. Compare rule sets on &quot;After the split&quot; here.
+            </p>
+          </div>
         )}
         {s.trend_days && (
           <DaysTable

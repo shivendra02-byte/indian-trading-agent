@@ -37,6 +37,12 @@ testing:
   pullback_fixed_2r_stock_regime:
     segments: [stock_futures_proxy]
     note: "Fixed 2R + each stock's own regime decides"
+  patel_1h_stops:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "PDF rules 1: stop at the dip's low / breakout candle, 4R cap with the trail as the exit"
+  patel_1h_full:
+    segments: [stock_futures_proxy, index_futures_proxy]
+    note: "PDF rules 2: the same + narrow box, fake-breakout and day-average (ATP) filters, each stock's own trend"
   futures_no_range_short:
     segments: [stock_futures_proxy, index_futures_proxy]
     note: "No range-reversal shorts"
