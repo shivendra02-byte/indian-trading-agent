@@ -69,14 +69,20 @@ strategies:
     warmup_bars: 300
     max_gap_days: 10               # 15 Dec 2026: no trade is carried over a longer hole in the price history
     # Live with Telegram alerts from 14 Dec 2026 (asked "make EWMA live"; 2018–2026 backtest 207 trades,
-    # +22.1R, PF 1.25, max drawdown 17.2R). Still a research book: tracked in the research journal, not in
-    # the live books' limits or Today's P&L. Entry alerts the evening a signal appears (fill at the next
+    # +22.1R, PF 1.25, max drawdown 17.2R). Entry alerts the evening a signal appears (fill at the next
     # open), fills, stop moves and exits. One lot risks far more than 1R at a 5 ATR stop: every alert
     # states the rupee risk of one lot, so you decide the size.
     alerts:
       enabled: true
       from: "2026-12-14"
       stop_move_r: 0.25
+    # A live paper book from 17 Dec 2026 (asked "make EWMA 20/250 live"; re-run after the gap fix, 2018–2026:
+    # 186 trades +33.5R, 2018–2022 +7.1R, since 2023 +26.4R): its trades count in Today's P&L and in the
+    # weekly review's live total, in ₹ at 1% risk (R × 1R), not at one lot. Rules only, its own book: no
+    # AI review, not in the shared trade limits. No real orders. enabled: false = research only again.
+    live:
+      enabled: true
+      from: "2026-12-17"           # trades still open on this day, or opened later, count as live
 
   # Time-series momentum (Moskowitz et al.; Sepp & Lucic's best M = L = 10): the sign of each of
   # the last M blocks of L days of volatility-scaled returns, averaged; rebalanced weekly.

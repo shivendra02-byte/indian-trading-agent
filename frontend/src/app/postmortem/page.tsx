@@ -246,7 +246,7 @@ function OtherBooksCard({ books, weeks }: { books: OtherBooks; weeks: number }) 
   const open = Object.entries(books.open_now ?? {}).filter(([, n]) => n > 0);
   return (
     <Card>
-      <CardHeader className="pb-2"><CardTitle className="text-sm">Option spreads, momentum and the live total</CardTitle></CardHeader>
+      <CardHeader className="pb-2"><CardTitle className="text-sm">Option spreads, momentum, EWMA trend and the live total</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         {books.error ? (
           <p className="text-xs text-red-600">Could not read these books: {books.error}</p>
