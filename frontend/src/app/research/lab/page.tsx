@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/utils";
 import { ShadowNote, num, tone } from "@/components/research/shared";
+import { GridTest } from "@/components/research/GridTest";
 import { LabExtras } from "@/components/research/LabExtras";
 
 type Series = { symbol: string; bars: number; first: string | null; last: string | null; continuous: boolean };
@@ -202,6 +203,8 @@ export default function ResearchLabPage() {
           )}
         </CardContent>
       </Card>
+
+      <GridTest />
 
       <LabExtras />
     </div>

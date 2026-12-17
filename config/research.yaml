@@ -27,6 +27,27 @@ postmortem:
 history:
   daily_years: 10                  # "Download research history": MCX continuous + index spot daily
 
+# Grid + martingale test (asked 17 Dec 2026; backend/research/grid.py, card on Research Lab). BACKTEST ONLY: no scan,
+# journal or alert reads this block. The values and the pass bar were fixed before the first run; don't tune
+# them on its result. lots = size of each step of the grid, in lots.
+grid_test:
+  symbols: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY]
+  split: "2023-01-01"
+  atr_period: 14
+  step_atr: 1.0                    # distance between the steps, and the profit aimed for, in daily ATR at the start
+  trend_sma: 200                   # side "with the trend": long above this average, short below it
+  margin_pct: {mcx: 15, energy: 30, index: 13}   # of the contract value; a model, brokers change it
+  energy: [CRUDEOILM, NATGASMINI]
+  max_gap_days: 10                 # never holds a position across a longer hole in the price history
+  versions:
+    single: {label: "One lot, no grid", lots: [1]}
+    equal: {label: "Grid, equal lots", lots: [1, 1, 1, 1, 1]}
+    martingale_15: {label: "Grid, each step about 1.5x", lots: [1, 2, 3, 5, 8]}
+    martingale_2: {label: "Grid + martingale, each step 2x", lots: [1, 2, 4, 8, 16]}
+    no_stop: {label: "Martingale 2x without a stop", lots: [1, 2, 4, 8, 16, 32, 64, 128], stop: false}
+  stop_steps: 5                    # every version with a stop closes everything 5 steps from the first price
+  pass: {min_profit_factor: 1.2, min_markets_pct: 60}
+
 # Trend-day futures backtest (asked 16 Dec 2026; backend/backtest/trend_day.py, Rule Backtest
 # segment "trend_day_proxy"). BACKTEST ONLY: no scan, journal or alert reads this block. The values
 # were fixed before the first result was seen; judge them on the test half and don't tune them to it.

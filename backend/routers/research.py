@@ -225,6 +225,13 @@ def research_trend_diagnostic(include_stocks: bool = True):
     return trend_diagnostic(include_stocks=include_stocks)
 
 
+@router.post("/lab/grid-test")
+def research_grid_test():
+    """Grid + martingale on the stored daily history (a few seconds; nothing is stored)."""
+    from backend.research.grid import run
+    return run()
+
+
 # --- risk switch (information only) -------------------------------------------------------------
 
 class StudyRequest(BaseModel):
