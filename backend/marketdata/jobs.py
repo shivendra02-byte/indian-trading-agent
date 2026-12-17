@@ -7,6 +7,7 @@ them by hand. Both respect the system pause switch and need today's Kite login.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from datetime import date, datetime
 from typing import Callable
@@ -21,6 +22,7 @@ from backend.marketdata.store import MCX_UNDERLYINGS, SCANNED_INDICES, ensure_ma
 from backend.system_state import is_paused
 from tradingagents.utils.market_calendar import IST, MCX, NSE
 
+log = logging.getLogger(__name__)
 _job_lock = threading.Lock()
 
 
@@ -140,6 +142,16 @@ def build_sync_plan(today: date | None = None) -> list[dict]:
                 add(f"{t['contract']} (my trade)", t, t["interval"], MCX if t["exchange"] == "MCX" else NSE, 30)
     except Exception:  # never let it break the main sync plan
         pass
+    try:  # 17 Dec 2026: the system's own open futures trades, on the contract they were opened on.
+        # The active future rolls 3 trading days before expiry; the old contract lost its prices.
+        from backend.marketdata.open_trades import contracts as open_trade_contracts
+        have = {(p["token"], p["interval"]) for p in plan}
+        for t in open_trade_contracts(today or _now().date()):
+            if (t["token"], t["interval"]) not in have:
+                add(f"{t['contract']} (open trade)", {"instrument_token": t["token"]}, t["interval"],
+                    t["exchange"], 30, oi=True)
+    except Exception:  # never let it break the main sync plan
+        log.exception("open trades' contracts could not be added to the sync plan")
     return plan
 
 

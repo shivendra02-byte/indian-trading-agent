@@ -527,11 +527,9 @@ def _notice_key(reason: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[\d.,₹%/()+-]+", " ", reason)).strip()
 
 
-def limit_notice(day: date, reason: str, rec: dict) -> str | None:
-    """Telegram note the first time today a shortlisted trade is blocked for ``reason`` by a
-    portfolio limit (asked 23 Nov 2026: such trades used to be dropped silently). None when
-    already sent today for this reason."""
-    key = _notice_key(reason)
+def send_once(day: date, key: str, text: str) -> str | None:
+    """Telegram message at most once per ``day`` and ``key``; None when it already went out.
+    A failed send is not final: the next call tries again."""
     with get_db() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS panel_notices (day TEXT NOT NULL, key TEXT NOT NULL, "
                      "status TEXT, at TEXT, PRIMARY KEY (day, key))")
@@ -539,6 +537,17 @@ def limit_notice(day: date, reason: str, rec: dict) -> str | None:
                            (day.isoformat(), key)).fetchone()
     if row and row[0] == "sent":
         return None
+    status = _send(text)
+    with get_db() as conn:
+        conn.execute("INSERT OR REPLACE INTO panel_notices (day, key, status, at) VALUES (?, ?, ?, ?)",
+                     (day.isoformat(), key, status, datetime.now().isoformat(timespec="seconds")))
+    return status
+
+
+def limit_notice(day: date, reason: str, rec: dict) -> str | None:
+    """Telegram note the first time today a shortlisted trade is blocked for ``reason`` by a
+    portfolio limit (asked 23 Nov 2026: such trades used to be dropped silently). None when
+    already sent today for this reason."""
     e = html.escape
     name = (rec.get("extra") or {}).get("tradingsymbol") or rec["symbol"]
     text = "\n".join([
@@ -548,11 +557,7 @@ def limit_notice(day: date, reason: str, rec: dict) -> str | None:
         f"{'↑' if rec['direction'] == 'long' else '↓'}) was shortlisted but blocked.",
         "Other trades blocked for the same reason today are not messaged; see the Trade Journal (not_sent).",
     ])
-    status = _send(text)
-    with get_db() as conn:
-        conn.execute("INSERT OR REPLACE INTO panel_notices (day, key, status, at) VALUES (?, ?, ?, ?)",
-                     (day.isoformat(), key, status, datetime.now().isoformat(timespec="seconds")))
-    return status
+    return send_once(day, _notice_key(reason), text)
 
 
 def usage_today(today: date) -> dict:
