@@ -737,7 +737,7 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                              stock_regime=own_regime, selection_mode=(inst.model_extra or {}).get("selection_mode"),
                              require_permission=bool((inst.model_extra or {}).get("shortlist_requires_permission")),
                              book=instrument, daily_atr=d_atr)
-            apply_blocked_setups(cands, (inst.model_extra or {}).get("blocked_setups"), regime)
+            apply_blocked_setups(cands, (inst.model_extra or {}).get("blocked_setups"), regime, stock["symbol"])
             drop_duplicate_levels(cands)
             if trend_cfg and own_trend:
                 trend_rows = mcx_trend.candidates(

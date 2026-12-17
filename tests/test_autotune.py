@@ -319,11 +319,19 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
 
         def llm(prompt):
             asked.append(prompt)
-            return ('Here: {"suggestions": [{"strategy": "trend_ewma", "change": {"step_atr": 0.4}, "label": "0.4 step", "reason": "r"},'
-                    '{"strategy": "trend_ewma", "change": {"capital": 1}}, {"strategy": "nope", "change": {"stop_atr": 3}},'
-                    '{"strategy": "trend_ewma", "change": {"stop_atr": 4.0}}]}'), "model"
+            return ('Here: {"review": {"earns": "gold", "loses": "crude", "weakest": "x"}, "ideas": [{"idea": "i", "why": "w"}],'
+                    '"suggestions": [{"change": {"step_atr": 0.4}, "label": "0.4 step", "reason": "r"},'
+                    '{"change": {"capital": 1}}, {"change": {"skip": [{"symbol": "TATA"}]}},'
+                    '{"change": {"skip": [{"direction": "short"}]}}]}'), "model"
         _, run = self.run_it(llm=llm)
-        self.assertNotIn("0.4,", asked[0].split("RESULTS")[1].replace("0.45", ""))       # the later average is 0.4
+        results = asked[0].split("BACKTEST RESULTS")[1].split("SETTINGS YOU MAY")[0]
+        self.assertNotIn("0.4,", results)                                                # the later average is 0.4
+        self.assertNotIn('"test"', results)
+        self.assertEqual(run["results"]["trend_ewma"]["groups"]["Year"][-1]["train"], {"trades": 0})
+        for later in {g["name"] for g in run["results"]["trend_ewma"]["groups"]["Year"] if not g["train"]["trades"]}:
+            self.assertNotIn(f'"{later}"', results)
+        self.assertIn('"entry_buffer_atr": 1.0', asked[0])                               # the live settings are there
+        self.assertEqual(run["ai"]["reviews"]["trend_ewma"]["ideas"], [{"idea": "i", "why": "w"}])
         self.assertEqual([s["change"] for s in run["ai"]["suggestions"]], [{"step_atr": 0.4}])
         self.assertEqual(len(run["ai"]["refused"]), 3)
         self.assertEqual(self.calls[-1], ("trend_ewma", [{"step_atr": 0.4}]))
@@ -332,6 +340,21 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
     def test_ai_failure_never_stops_the_run(self):
         _, run = self.run_it(llm=lambda p: ("no json", "m"))
         self.assertEqual((run["status"], run["ai"]["suggestions"]), ("done", []))
+
+    def test_each_strategy_gets_its_own_review(self):
+        asked = []
+
+        def llm(prompt):
+            asked.append(prompt)
+            if len(asked) == 1:
+                raise OSError("down")
+            return '{"review": {"earns": "a"}, "suggestions": [], "ideas": []}', "m"
+        _, run = self.run_it(llm=llm, keys=("tsmom_metals", "trend_ewma"))
+        self.assertEqual((len(asked), list(run["ai"]["reviews"])), (2, ["trend_ewma"]))
+        self.assertIn("failed for 1 of 2", run["ai"]["status"])
+        with mock.patch("backend.system_state.is_paused", return_value=True):
+            _, run = self.run_it(llm=llm)
+        self.assertEqual((len(asked), run["status"]), (2, "done"))
 
     def test_one_failing_strategy_is_recorded(self):
         engine.ensure_tables()
@@ -364,9 +387,9 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("finished", text)
         self.assertIn("Live rules: +0.10R over 28 trades after the split", text)
         self.assertIn("Keep the live rules (1 of", text)
-        self.assertIn("AI suggestions failed", text)
+        self.assertIn("AI review failed", text)
         workbook, versions = files[0]
-        for name in ("Summary", "Versions", "Checks", "About"):
+        for name in ("Summary", "Versions", "Checks", "Won and lost", "AI review", "About"):
             self.assertIn(f'name="{name}"', workbook)
         for v in S.STRATEGIES["trend_ewma"]["variants"]:
             self.assertIn(escape(v["label"]), versions)
@@ -408,6 +431,25 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("retired", S.step_is_test_only("sweep_trend", {"exit.step_atr": 0.5}))
         self.assertIn("iron condors", S.step_is_test_only("trend_spreads", {"stop_multiple": 2.0}))
         self.assertIsNone(S.step_is_test_only("trend_spreads", {"min_credit_ratio_single": 0.12}))
+        self.assertIn("other futures books", S.step_is_test_only("mcx_1h", {"strategies.breakout.lookback": 30}))
+
+    def test_leaving_trades_out_can_go_live(self):
+        c = {"id": 8, "strategy": "mcx_1h", "label": "x", "change": {"skip": [{"setup": "breakout", "direction": "long"}]}}
+        data = tuned.parse(promote.new_file("", c))
+        self.assertEqual(data["decision_engine"][0]["set"],
+                         {"instruments.mcx.blocked_setups": [{"setup": "breakout", "directions": ["long"]}]})
+        c = {"id": 9, "strategy": "trend_ewma", "label": "x", "change": {"skip": [{"symbol": "NIFTY"}, {"direction": "short"}]}}
+        data = tuned.parse(promote.new_file("", c))["research"][0]["set"]
+        self.assertEqual((data["short_enabled"], "NIFTY" in data["instruments"], len(data["instruments"])), (False, False, 5))
+
+    def test_trend_spreads_never_block_the_condors(self):
+        from backend.options.spreads import blocked_strategy, settings
+        with runner.rules(S.overrides("trend_spreads", {"skip": [{"symbol": "SENSEX"}]})):
+            cfg = settings()
+        self.assertIsNone(blocked_strategy("SENSEX", "SIDEWAYS", "iron_condor", cfg))
+        self.assertTrue(blocked_strategy("SENSEX", "STRONG_UP", "bull_put", cfg))
+        self.assertTrue(blocked_strategy("NIFTY", "STRONG_DOWN", "bear_call", cfg))           # the live block stays
+        self.assertIsNone(blocked_strategy("NIFTY", "MODERATE_DOWN", "bear_call", cfg))
 
     def test_new_file_for_a_futures_book_loads(self):
         c = {"id": 7, "strategy": "mcx_1h", "label": "step", "change": {"exit.step_atr": 0.5}}
@@ -484,6 +526,29 @@ class RealBacktesterTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual([(r["symbol"], r["date"]) for r in out[1]], alone)
         self.assertEqual(be.EXIT_VARIANTS.get(), {})
 
+    def test_leaving_trades_out_equals_a_run_with_the_live_block(self):
+        from backend.backtest import engine as be
+        data = {i: market(i, 420, 60) for i in range(1, 9)}
+        stocks = [{"symbol": f"S{i}", "spot_token": i} for i in data]
+        start, end = date(2025, 10, 1), date(2026, 1, 12)
+        for nifty, skip in ((2, [{"setup": "breakout_10", "direction": "short"}]), (11, [{"regime": "STRONG_DOWN"}])):
+            bars = {**data, 99: market(nifty, 420, 0)}
+
+            def candles(token, interval, limit=0, **kw):
+                return bars[token][0 if interval == "day" else 1]
+            with mock.patch.object(be, "get_candles", candles), mock.patch("backend.marketdata.candles.get_candles", candles), \
+                    mock.patch("backend.marketdata.instruments.spot_instrument", return_value={"instrument_token": 99}), \
+                    mock.patch("backend.marketdata.instruments.fno_universe", return_value=stocks):
+                live, out = runner.run("stock_futures_1h", [{}, {"skip": skip}], start, end)
+                with runner.rules(S.overrides("stock_futures_1h", {"skip": skip})):   # what the live scan would read
+                    own = be.run_futures_proxy(start, end, stocks, bars[99][0])
+            own = [t for t in own if not t.get("shadow_setup") and t["setup"] != "pullback_wide"]
+            be.apply_position_books(own, dconf.get_config().instrument("stock_futures").shortlist_per_scan)
+            self.assertEqual([(r["symbol"], r["date"], r["setup"], r["direction"]) for r in out],
+                             [(t["symbol"], t["signal_ts"][:10], t["setup"], t["direction"]) for t in own
+                              if t["status"] == "closed" and t["shortlisted"]])
+            self.assertTrue(out and len(out) < len(live))
+
     def test_exit_tried_alongside_equals_its_own_backtest(self):
         """Every simulated trade, shortlisted or not: the side-by-side exit gives the same result as a full run."""
         from backend.backtest import engine as be
@@ -515,11 +580,27 @@ class RealBacktesterTests(IsolatedStateTestCase, unittest.TestCase):
         real = mcx_replay.exit_rule_for
         with mock.patch.object(mcx_replay, "_load", return_value=(fut, hourly, daily, "x")), \
                 mock.patch.object(mcx_replay, "exit_rule_for", side_effect=lambda s: seen.append(real(s)) or real(s)):
-            out = runner.run("mcx_1h", [{}, {"exit.step_atr": 0.5}, {"add_after_breakeven": False, "second_trade.enabled": False}],
+            out = runner.run("mcx_1h", [{}, {"exit.step_atr": 0.5}, {"add_after_breakeven": False, "second_trade.enabled": False},
+                                        {"skip": [{"symbol": "GOLDM"}]}, {"skip": [{"direction": "long"}]}],
                              date.fromisoformat(hourly[0]["ts"][:10]), date(2030, 1, 1))
         self.assertTrue(all(isinstance(r, list) for r in out), out)
         self.assertEqual({r["mode"] for r in seen}, {"breakeven_trail", "step_trail"})
         self.assertTrue(all(r["first"] for r in out[2]))
+        self.assertNotIn("GOLDM", {r["symbol"] for r in out[3]})
+        self.assertTrue(len(out[3]) < len(out[0]) and all(r["direction"] == "short" for r in out[4]))
+
+    def test_every_live_mcx_setup_can_be_left_out(self):
+        from backend import mcx_replay
+        daily, hourly = market(1, 420, 35, start=date(2025, 5, 1), per_day=14, first="09:00")
+        fut = {"tradingsymbol": "X", "expiry": "2027-12-31", "instrument_token": 1}
+        skips = [v["set"] for v in S.STRATEGIES["mcx_1h"]["variants"] if v["key"] in ("no_breakout", "no_mcx_trend", "no_rsi")]
+        with mock.patch.object(mcx_replay, "_load", return_value=(fut, hourly, daily, "x")):
+            live, *out = runner.run("mcx_1h", [{}, *skips], date.fromisoformat(hourly[0]["ts"][:10]), date(2030, 1, 1))
+        families = ({"breakout", "breakout_10"}, {"mcx_trend"}, {"rsi14_fade", "rsi2_fade"})
+        for rows, gone in zip(out, families):
+            self.assertTrue(gone & {r["setup"] for r in live})
+            self.assertFalse(gone & {r["setup"] for r in rows})
+            self.assertTrue(rows)
 
     def test_momentum(self):
         from backend.momentum import backtest as mb

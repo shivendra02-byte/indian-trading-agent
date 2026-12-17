@@ -53,7 +53,9 @@ def message(run: dict) -> str:
                    "Keep the live rules (no change was better before the split)")
     ai = (run.get("ai") or {}).get("status")
     if ai and ai != "ok":
-        out += ["", f"AI suggestions {ai}"]
+        out += ["", f"AI review {ai}"[:300]]
+    elif ai:
+        out += ["", "The AI's review of each strategy is in the file."]
     return "\n".join(out)[:4000]
 
 
@@ -61,7 +63,7 @@ def sheets(run: dict) -> list[tuple[str, list[list]]]:
     results, params = run.get("results") or {}, run.get("params") or {}
     summary = [["Strategy", "Tested from", "Split", "Best change", "Passed", "Versions tried so far",
                 "Average R luck alone could show", "Can't go live from here because", "Result"]]
-    versions = [["Strategy", "Version", "Source", "Change", "Period", "Trades", "Win %", "Avg R", "Total R", "Profit factor",
+    versions = [["Strategy", "Version", "Source", "Entry or exit", "Change", "Period", "Trades", "Win %", "Avg R", "Total R", "Profit factor",
                  "Max drawdown R", "Left out", "AI reason or error"]]
     checks = [["Strategy", "Best change", "Check", "Passed", "Detail"]]
     for r in results.values():
@@ -70,7 +72,7 @@ def sheets(run: dict) -> list[tuple[str, list[list]]]:
                         v.get("tried"), v.get("luck_r"), v.get("not_live_reason"), r.get("error") or v.get("text") or "not judged"])
         rows = [{"label": "Live rules", "source": "live", "change": {}, "result": r["baseline"]}] if r.get("baseline") else []
         for x in rows + (r.get("versions") or []):
-            lead, note = [r["label"], x["label"], x["source"], json.dumps(x["change"])], x.get("error") or x.get("reason")
+            lead, note = [r["label"], x["label"], x["source"], x.get("part"), json.dumps(x["change"])], x.get("error") or x.get("reason")
             if not x.get("result"):
                 versions.append([*lead, "", *[None] * len(STATS), note])
             for part, name in PARTS:
@@ -78,13 +80,26 @@ def sheets(run: dict) -> list[tuple[str, list[list]]]:
                     versions.append([*lead, name, *[s.get(k) for k in STATS], note])
         checks += [[r["label"], v["label"], c["check"], "yes" if c["ok"] else "no", c["detail"]] for c in v.get("checks") or []]
     ai = run.get("ai") or {}
+    groups = [["Strategy", "Group", "Value", "Trades before", "Win % before", "Avg R before", "Total R before",
+               "Trades after", "Win % after", "Avg R after", "Total R after"]]
+    for r in results.values():
+        for name, rows_ in (r.get("groups") or {}).items():
+            groups += [[r["label"], name, g["name"], *[g[p].get(k) for p in ("train", "test")
+                                                       for k in ("trades", "win_rate", "avg_r", "total_r")]] for g in rows_]
+    review = [["Strategy", "Part", "Text", "Why"]]
+    for key, v in (ai.get("reviews") or {}).items():
+        label = (results.get(key) or {}).get("label") or key
+        review += [[label, name, v[k], None] for k, name in (("earns", "What earns"), ("loses", "What loses"),
+                                                             ("weakest", "Weakest part")) if v.get(k)]
+        review += [[label, "Idea, needs a new rule (not tested)", i["idea"], i["why"]] for i in v["ideas"]]
     about = [["Item", "Value"], ["Run", run["id"]], ["Status", run["status"]], ["Progress", run.get("progress")],
              ["Started", run.get("created_at")], ["Finished", run.get("finished_at")], ["Last day tested", params.get("end")],
-             ["AI suggestions", ai.get("status") or "not used"], ["AI model", ai.get("model")],
+             ["AI review", ai.get("status") or "not used"], ["AI model", ai.get("model")],
              *[["AI suggestion refused", f"{x['strategy']}: {x['why']}"] for x in ai.get("refused") or []],
              ["How to read it", "R is after costs. The best change is chosen on trades before the split only and judged on the "
                                 "later ones. First trades leave out add-ons on the same move."]]
-    return [("Summary", summary), ("Versions", versions), ("Checks", checks), ("About", about)]
+    return [("Summary", summary), ("Versions", versions), ("Checks", checks), ("Won and lost", groups),
+            ("AI review", review), ("About", about)]
 
 
 def write_file(run: dict) -> str:

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, RefreshCw, SlidersHorizontal, Square, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -34,6 +34,7 @@ type Version = {
   key: string;
   label: string;
   source: "fixed" | "ai";
+  part?: "entry" | "exit";
   reason?: string;
   error?: string;
   result?: Result;
@@ -48,12 +49,15 @@ type Verdict = {
   luck_r?: number | null;
   not_live_reason?: string | null;
 };
+type Group = { name: string; train: Stats; test: Stats };
+type Review = { earns: string; loses: string; weakest: string; ideas: { idea: string; why: string }[] };
 type StrategyResult = {
   label: string;
   start: string;
   split: string;
   baseline: Result | null;
   versions: Version[];
+  groups?: Record<string, Group[]>;
   error?: string;
   verdict?: Verdict;
 };
@@ -64,7 +68,7 @@ type Run = {
   progress: string | null;
   finished_at: string | null;
   results?: Record<string, StrategyResult> | null;
-  ai?: { status: string; model?: string; suggestions: unknown[]; refused?: unknown[] } | null;
+  ai?: { status: string; model?: string; suggestions: unknown[]; refused?: unknown[]; reviews?: Record<string, Review> } | null;
 };
 type Challenger = {
   id: number;
@@ -125,7 +129,74 @@ function VersionRow({ name, note, r, error, strong }: { name: string; note?: str
   );
 }
 
-function StrategyCard({ r, onShadow, busy }: { r: StrategyResult; onShadow: () => void; busy: boolean }) {
+function GroupTables({ groups }: { groups: Record<string, Group[]> }) {
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer font-medium">Where the live rules won and lost</summary>
+      <div className="mt-2 grid gap-4 lg:grid-cols-2">
+        {Object.entries(groups).map(([name, rows]) => (
+          <div key={name} className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="text-xs text-muted-foreground">
+                <tr className="border-b text-right">
+                  <th className="py-1 pr-3 text-left">{name}</th>
+                  <th className="py-1 pr-3">Trades before</th>
+                  <th className="py-1 pr-3">Avg R</th>
+                  <th className="py-1 pr-3">Trades after</th>
+                  <th className="py-1 pr-3">Avg R</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((g) => (
+                  <tr key={g.name} className="border-b last:border-0">
+                    <td className="!whitespace-normal py-1 pr-3">{g.name}</td>
+                    <Cells s={g.train} />
+                    <Cells s={g.test} />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function AiReview({ v }: { v: Review }) {
+  const parts = [["What earns", v.earns], ["What loses", v.loses], ["Weakest part", v.weakest]].filter((p) => p[1]);
+  return (
+    <div className="space-y-2 rounded border p-3 text-sm">
+      <p className="font-medium">AI review</p>
+      {parts.map(([name, text]) => (
+        <p key={name}>
+          <span className="text-muted-foreground">{name}: </span>
+          {text}
+        </p>
+      ))}
+      {!!v.ideas.length && (
+        <>
+          <p className="font-medium">Ideas that need a new rule (not tested)</p>
+          <ul className="list-disc space-y-1 pl-5">
+            {v.ideas.map((i) => (
+              <li key={i.idea}>
+                {i.idea} <span className="text-muted-foreground">{i.why}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+const PARTS = [
+  { title: "Entry and setup changes", has: (x: Version) => x.source !== "ai" && x.part === "entry" },
+  { title: "Stop and target changes", has: (x: Version) => x.source !== "ai" && x.part !== "entry" },
+  { title: "AI suggestions", has: (x: Version) => x.source === "ai" },
+];
+
+function StrategyCard({ r, review, onShadow, busy }: { r: StrategyResult; review?: Review; onShadow: () => void; busy: boolean }) {
   const v = r.verdict;
   return (
     <Card>
@@ -164,14 +235,25 @@ function StrategyCard({ r, onShadow, busy }: { r: StrategyResult; onShadow: () =
               </thead>
               <tbody>
                 <VersionRow name="Live rules (baseline)" r={r.baseline} strong />
-                {r.versions.map((x) => (
-                  <VersionRow key={x.key} name={x.source === "ai" ? `AI: ${x.label}` : x.label} note={x.reason} r={x.result}
-                              error={x.error} strong={x.key === v?.version} />
-                ))}
+                {PARTS.map((p) => ({ ...p, rows: r.versions.filter(p.has) }))
+                  .filter((p) => p.rows.length)
+                  .map((p) => (
+                    <Fragment key={p.title}>
+                      <tr>
+                        <td colSpan={9} className="pb-1 pt-3 text-xs font-medium text-muted-foreground">{p.title}</td>
+                      </tr>
+                      {p.rows.map((x) => (
+                        <VersionRow key={x.key} name={x.label} note={x.reason} r={x.result} error={x.error}
+                                    strong={x.key === v?.version} />
+                      ))}
+                    </Fragment>
+                  ))}
               </tbody>
             </table>
           </div>
         )}
+        {!!Object.keys(r.groups ?? {}).length && <GroupTables groups={r.groups ?? {}} />}
+        {review && <AiReview v={review} />}
         {v && (
           <div className="space-y-2 rounded border p-3 text-sm">
             {v.label && <p className="font-medium">Best before the split: {v.label}</p>}
@@ -322,7 +404,7 @@ export default function AutoTunePage() {
       <div>
         <h1 className="text-2xl font-bold">Auto-Tune</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Backtests each strategy with its live rules, tries small changes, and keeps only what still works on trades it was not
+          Backtests each strategy with its live rules, tries small changes to the entry, stop and target, and keeps only what still works on trades it was not
           tuned on. Your live rules change only when you merge a pull request.
         </p>
       </div>
@@ -342,7 +424,7 @@ export default function AutoTunePage() {
           </fieldset>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} disabled={running} />
-            Ask the AI for more changes to test (one AI call)
+            Let the AI review each setup and its results, and suggest changes to test (one AI call per strategy)
           </label>
           <div className="flex flex-wrap items-center gap-3">
             <Button onClick={start} disabled={busy || running || !data || off.length === data.strategies.length}>
@@ -410,14 +492,14 @@ export default function AutoTunePage() {
             <span className="text-xs text-muted-foreground">
               {run.ai.status === "ok"
                 ? `AI (${run.ai.model}): ${run.ai.suggestions.length} suggestions tested, ${run.ai.refused?.length ?? 0} refused`
-                : `AI suggestions ${run.ai.status}`}
+                : `AI review ${run.ai.status}`}
             </span>
           )}
           {["error", "cancelled", "interrupted"].includes(run.status) && <span className="text-xs">{run.progress}</span>}
         </div>
       )}
       {Object.entries(run?.results ?? {}).map(([key, r]) => (
-        <StrategyCard key={key} r={r} busy={busy}
+        <StrategyCard key={key} r={r} review={run?.ai?.reviews?.[key]} busy={busy}
                       onShadow={() => run && act(() => approveAutoTuneShadow(run.id, key), "In shadow from today", "Could not start shadow")} />
       ))}
       {data && !run && <p className="text-sm text-muted-foreground">No runs yet. Press Auto-Tune to make the first baseline.</p>}

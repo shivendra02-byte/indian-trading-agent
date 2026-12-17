@@ -9,7 +9,8 @@ github_repo: shivendra02-byte/indian-trading-agent   # "Make live" opens a pull 
 github_base: main
 
 ai:
-  max_suggestions_per_strategy: 2
+  max_suggestions_per_strategy: 3  # one AI call per strategy
+  max_ideas_per_strategy: 2        # improvements that need a new rule: shown, not tested
   max_changes_per_suggestion: 2
 
 checks:                            # every one must pass before "Approve for shadow" is offered
