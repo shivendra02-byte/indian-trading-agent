@@ -1,0 +1,524 @@
+"""Auto-Tune (17 Dec 2026): the stepped stop, changes that never touch open trades, the checks, the AI
+limits, shadow and the pull request. The runner tests use the real backtesters on synthetic bars."""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import os
+import random
+import tempfile
+import unittest
+import urllib.error
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+from backend import tuned
+from backend.autotune import checks, engine, promote, runner, spec as S
+from backend.decision import config as dconf
+from tests._support import IsolatedStateTestCase
+
+
+def bar(ts, o, h, l, c, **kw):  # noqa: E741
+    return {"ts": ts, "open": o, "high": h, "low": l, "close": c, **kw}
+
+
+def row(day, r, symbol="GOLDM", first=True):
+    return {"symbol": symbol, "setup": "x", "direction": "long", "date": day, "exit_date": day, "pnl_r": r, "first": first}
+
+
+class StepStopTests(unittest.TestCase):
+    def sim(self, closes, rule, direction="long"):
+        from backend.journal.simulate import simulate
+        s = 1 if direction == "long" else -1
+        bars = [bar("2026-12-01T09:00:00", 100, 100.2, 99.8, 100)]
+        prev = 100
+        for i, c in enumerate(closes, 1):
+            bars.append(bar(f"2026-12-01T{9 + i:02d}:00:00", prev, max(prev, c) + .05, min(prev, c) - .05, c))
+            prev = c
+        return simulate(direction=direction, entry=100, stop=100 - s * 3, target=100 + s * 50, atr=2.0, bars=bars,
+                        fill_until="2026-12-01T10:00:00", time_stop_date="2026-12-31", exit_rule=rule)
+
+    def test_shifts_half_an_atr_for_every_half_atr(self):
+        rule = {"mode": "step_trail", "step_atr": 0.5}        # ATR 2 → the stop (97) moves 1 for every 1 point
+        self.assertEqual(self.sim([100.9], rule)["trail_stop"], 97)        # step not complete
+        self.assertEqual(self.sim([101.0], rule)["trail_stop"], 98)
+        self.assertEqual(self.sim([103.7], rule)["trail_stop"], 100)       # three full steps
+        self.assertEqual(self.sim([103.7, 102.5], rule)["trail_stop"], 100)   # never moves back
+
+    def test_short_side_and_exit(self):
+        rule = {"mode": "step_trail", "step_atr": 0.5}
+        self.assertEqual(self.sim([97.9], rule, "short")["trail_stop"], 101)
+        out = self.sim([104.1, 100.5], rule)                                # stop at 101 after four steps
+        self.assertEqual((out["exit_reason"], out["exit_price"], out["pnl_r"]), ("trail_stop", 101, round(1 / 3, 3)))
+
+    def test_never_placed_beyond_the_market(self):
+        out = self.sim([106, 103.5], {"mode": "step_trail", "step_atr": 0.5, "step_move_atr": 1.5})
+        self.assertEqual(out["status"], "open")                             # 97 + 6 × 3 = 115 is above the price
+        self.assertEqual(out["trail_stop"], 97)
+
+    def test_config_needs_a_step(self):
+        with self.assertRaises(ValueError):
+            dconf.ExitCfg(mode="step_trail")
+
+    def test_trend_and_momentum_books_step(self):
+        from backend.momentum.rules import follow
+        from backend.research.trend import _next_stop
+        t = {"direction": "long", "stop": 90.0, "entry_price": 100.0, "_best": 100.0, "_risk_pts": 10.0}
+        self.assertEqual(_next_stop(t, 102.2, 5, 2.0, 90.0, {"step_atr": 0.5}), 92.0)
+        self.assertEqual(_next_stop(t, 101.0, 5, 2.0, 92.0, {"step_atr": 0.5}), 92.0)
+        self.assertEqual(_next_stop(t, 101.0, 5, 2.0, 90.0, {}), 91.0)      # the paper's trail, unchanged
+        pos = {"side": "long", "entry": 100, "stop": 96, "initial_stop": 96, "best": 100, "atr": 2, "last_ts": None}
+        out = follow(pos, [bar("a", 100, 103.2, 99.9, 103)], {"trail_atr": 3.0, "step_atr": 0.5, "step_move_atr": 0.5})
+        self.assertEqual(out["stop"], 99)
+
+
+class TunedFileTests(IsolatedStateTestCase, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.file = Path(self.home.name) / "tuned.yaml"
+        patcher = mock.patch.dict(os.environ, {"TRADINGAGENTS_TUNED_CONFIG": str(self.file)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, text):
+        self.file.write_text(text)
+        stamp = self.file.stat().st_mtime + random.random() + 1
+        os.utime(self.file, (stamp, stamp))
+
+    def test_no_file_changes_nothing(self):
+        raw = dconf.DEFAULT_PATH.read_bytes()
+        import hashlib
+        self.assertTrue(dconf.get_config().rule_version.endswith(hashlib.sha256(raw).hexdigest()[:8]))
+
+    def test_approved_change_is_applied_and_versioned(self):
+        before = dconf.get_config().rule_version
+        self.write("decision_engine:\n- {id: t1, strategy: mcx_1h, set: {instruments.mcx.exit_management: "
+                   "{mode: step_trail, step_atr: 0.5, step_move_atr: 0.5}}}\n")
+        self.assertEqual(dconf.exit_rule_for("mcx")["mode"], "step_trail")
+        self.assertEqual(dconf.exit_rule_for("stock_futures")["mode"], "breakeven_trail")
+        self.assertNotEqual(dconf.get_config().rule_version, before)
+
+    def test_a_shared_yaml_block_changes_in_one_book_only(self):
+        self.write("decision_engine:\n- {id: t1, set: {instruments.mcx.liquidity_sweep.target_r: 3.5}}\n")
+        cfg = dconf.get_config()
+        self.assertEqual(cfg.instrument("mcx").model_extra["liquidity_sweep"]["target_r"], 3.5)
+        self.assertNotEqual(cfg.instrument("stock_futures").model_extra["liquidity_sweep"]["target_r"], 3.5)
+
+    def test_typo_is_refused(self):
+        with self.assertRaises(KeyError):
+            tuned.apply({"a": {"b": 1}}, {"a.c.d": 1})
+
+    def test_research_change_keeps_open_trades_on_the_old_rules(self):
+        from backend.research import config as rcfg, trend
+        self.assertEqual(len(rcfg.versions("trend_ewma")), 1)
+        self.write("research:\n- {id: t9, strategy: trend_ewma, set: {step_atr: 0.5}}\n")
+        vs = rcfg.versions("trend_ewma")
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        self.assertEqual([v[0] for v in vs], [None, tomorrow])
+        self.assertNotIn("step_atr", vs[0][1])
+        self.assertEqual(rcfg.strategy("trend_ewma")["step_atr"], 0.5)
+        calls = []
+
+        def fake(key, p, start=None, end=None, bars_for=None, symbols=None):
+            calls.append((p.get("step_atr"), start, end))
+            if p.get("step_atr"):
+                return [{"symbol": "GOLDM", "entry_date": tomorrow, "status": "open", "exit_date": None},
+                        {"symbol": "SILVERM", "entry_date": tomorrow, "status": "open", "exit_date": None}], {}
+            return [{"symbol": "GOLDM", "entry_date": "2026-01-05", "status": "open", "exit_date": None, "old": 1}], {}
+        with mock.patch.object(trend, "run_trades", side_effect=fake):
+            rows, _ = trend.run_versions("trend_ewma", None, None)
+        self.assertEqual(calls, [(None, None, date.today().isoformat()), (0.5, tomorrow, None)])
+        self.assertEqual([(r["symbol"], r.get("old")) for r in rows], [("GOLDM", 1), ("SILVERM", None)])
+
+
+class OpenTradesKeepTheirRuleTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_journal_trade_keeps_the_rule_it_started_with(self):
+        from backend.journal import store, tracker
+        old = dconf.exit_rule_for("mcx")
+        store.add_records([{"segment": "mcx", "symbol": "GOLDM", "instrument_token": 1, "exchange": "MCX",
+                            "signal_date": "2026-12-01", "signal_ts": "2026-12-01T10:00:00", "setup": "breakout",
+                            "direction": "long", "entry": 100, "stop": 97, "target": 150, "atr": 2, "decision": "shortlisted",
+                            "entry_date": "2026-12-01", "fill_until": "2026-12-01T13:00:00", "time_stop_date": "2026-12-04"}])
+        rec = store.list_records()[0]
+        self.assertEqual(rec["extra"]["exit_rule"], old)
+        bars = [bar("2026-12-01T11:00:00", 100, 101, 99.5, 100.5, eod=False)]
+        with mock.patch.object(tracker, "hourly_bars", return_value=(bars, None)), \
+                mock.patch.object(tracker, "exit_rule_for", return_value={"mode": "fixed"}), \
+                mock.patch.object(tracker, "simulate", wraps=tracker.simulate) as sim:
+            tracker.track_record(rec)
+        self.assertEqual(sim.call_args.kwargs["exit_rule"], old)
+
+    def test_older_open_trade_gets_todays_rule_once(self):
+        from backend.db import get_db
+        from backend.journal import store, tracker
+        store.add_records([{"segment": "mcx", "symbol": "GOLDM", "instrument_token": 1, "exchange": "MCX",
+                            "signal_date": "2026-12-01", "setup": "breakout", "direction": "long", "entry": 100, "stop": 97,
+                            "target": 150, "decision": "shortlisted", "entry_date": "2026-12-01",
+                            "fill_until": "2026-12-01T13:00:00", "time_stop_date": "2026-12-04"}])
+        with get_db() as conn:
+            conn.execute("UPDATE trade_journal SET extra = '{\"lots\": 1}', track_status = 'open'")
+        with mock.patch.object(tracker, "track_record", return_value={}), \
+                mock.patch("backend.retire.close_retired_journal", return_value=0):
+            tracker.track_open_records()
+        extra = store.list_records()[0]["extra"]
+        self.assertEqual((extra["lots"], extra["exit_rule"]["mode"]), (1, "breakeven_trail"))
+
+    def test_open_spread_keeps_its_take_profit(self):
+        from backend.options import spreads
+        sp = {"strategy": "bull_put", "credit": 20.0, "width": 200, "exit_rule": json.dumps({"take_profit_pct": 50, "stop_multiple": 1.5})}
+        now = {**spreads.settings(), "take_profit_pct": 40, "stop_multiple": 3.0}
+        self.assertIsNone(spreads.exit_check(sp, 11.5, "2026-12-01", "2026-12-09", spreads.exit_cfg(sp, now)))
+        self.assertEqual(spreads.exit_check(sp, 11.5, "2026-12-01", "2026-12-09", now), "take_profit")
+        self.assertEqual(spreads.exit_check(sp, 31, "2026-12-01", "2026-12-09", spreads.exit_cfg(sp, now)), "stop")
+
+
+LIMITS = {"min_test_trades": 10, "min_train_trades": 5, "min_test_avg_r": 0.0}
+
+
+def trades(train, test, n=12):
+    out = []
+    for i in range(n):
+        s = ("GOLDM", "SILVERM")[i % 2]
+        out += [row(f"2022-01-{i + 1:02d}", train, s), row(f"202{3 + i % 3}-02-{i + 1:02d}", test, s)]
+    return out
+
+
+class CheckTests(unittest.TestCase):
+    def version(self, key, rows, **kw):
+        return {"key": key, "label": key, "change": {"a": key}, "result": checks.result(rows, "2023-01-01"), **kw}
+
+    def test_choice_uses_only_the_early_trades(self):
+        base = checks.result(trades(.1, .1), "2023-01-01")
+        early, late = self.version("early", trades(.3, -.5)), self.version("late", trades(.2, 9))
+        best = checks.pick([early, late], base, 5)
+        self.assertEqual(best["key"], "early")                  # although "late" did far better afterwards
+        self.assertFalse(all(c["ok"] for c in checks.judge(best, [early, late], base, LIMITS)))
+
+    def test_one_instrument_cannot_carry_a_version(self):
+        rows = [row(f"2022-01-{i + 1:02d}", .5) for i in range(10)]
+        rows += [row(f"2023-01-{i + 1:02d}", 3 if i % 2 else -1, "SILVERM" if i % 2 else "CRUDEOILM") for i in range(20)]
+        v = self.version("v", rows)
+        out = {c["check"]: c["ok"] for c in checks.judge(v, [v], checks.result(trades(.1, .1), "2023-01-01"), LIMITS)}
+        self.assertFalse(out["Still positive without its best instrument"])
+        self.assertTrue(out["Makes money on later trades, after costs"])
+
+    def test_add_ons_do_not_count(self):
+        rows = trades(.1, .1) + [row("2023-05-01", 50, first=False)]
+        res = checks.result(rows, "2023-01-01")
+        self.assertEqual(res["test"]["avg_r"], .1)
+        self.assertGreater(res["all"]["total_r"], 50)
+
+    def test_neighbour_must_agree(self):
+        base = checks.result(trades(.1, .1), "2023-01-01")
+        v, nb = self.version("v", trades(.3, .3), neighbour="nb"), self.version("nb", trades(.2, .05))
+        self.assertFalse(checks.judge(v, [v, nb], base, LIMITS)[-1]["ok"])
+        nb = self.version("nb", trades(.2, .2))
+        self.assertTrue(all(c["ok"] for c in checks.judge(v, [v, nb], base, LIMITS)))
+
+
+class SpecTests(unittest.TestCase):
+    def test_every_fixed_change_is_a_valid_rule_set(self):
+        import yaml
+        raw = yaml.safe_load(dconf.DEFAULT_PATH.read_text())
+        live = dconf.exit_rule_for("mcx")
+        for key, s in S.STRATEGIES.items():
+            keys = [v["key"] for v in s["variants"]]
+            for v in s["variants"]:
+                self.assertTrue(v.get("neighbour") is None or v["neighbour"] in keys, (key, v))
+                if s["kind"] != "trend":
+                    out = tuned.apply(raw, {**{f"{s['block']}.{k}": x for k, x in (s.get("base") or {}).items()},
+                                            **S.overrides(key, v["set"], live)})
+                    self.assertNotEqual(out, raw, (key, v["key"]))
+                    dconf.DecisionConfig.model_validate(out)
+        self.assertEqual(set(engine.config()["strategies"]), set(S.STRATEGIES))
+
+    def test_ai_can_only_change_listed_settings_inside_their_limits(self):
+        self.assertEqual(S.check_change("mcx_1h", {"exit.step_atr": 0.4}), {"exit.step_atr": 0.4})
+        for bad in ({"global.risk.risk_per_trade_pct": 5}, {"exit.step_atr": 9}, {"exit.step_atr": True}, {}, "x",
+                    {"exit.step_atr": float("nan")}, {"exit.step_move_atr": 0.5}):
+            with self.assertRaises(ValueError):
+                S.check_change("mcx_1h", bad)
+
+
+class RunTests(IsolatedStateTestCase, unittest.TestCase):
+    """The whole run with a stand-in backtester."""
+
+    def run_it(self, good="step_050", llm=None, keys=("trend_ewma",)):
+        engine.ensure_tables()
+        from backend.db import get_db
+        with get_db() as conn:
+            rid = conn.execute("INSERT INTO autotune_runs (status, results) VALUES ('running', '{}')").lastrowid
+        change = {v["key"]: v["set"] for v in S.STRATEGIES["trend_ewma"]["variants"]}
+        self.calls = []
+
+        def fake(key, changes, start, end, progress):
+            self.calls.append((key, changes))
+            out = []
+            for ch in changes:
+                strong = ch == change.get(good)
+                near = bool(ch.get("step_atr"))
+                out.append(trades(.5 if strong else .3 if near else .1, .4 if strong else .3 if near else .1, 28))
+            return out
+        engine.execute(rid, list(keys), llm is not None, date(2026, 12, 16), fake, llm)
+        return rid, engine.get_run(rid)
+
+    def test_passing_version_goes_to_shadow_then_pull_request(self):
+        rid, run = self.run_it()
+        v = run["results"]["trend_ewma"]["verdict"]
+        self.assertEqual((run["status"], v["passed"], v["version"]), ("done", False, "step_050"))   # 28 < 50 later trades
+        cfg = engine.config()
+        cfg["checks"]["min_test_trades"] = 20
+        with mock.patch.object(engine, "config", return_value=cfg):
+            rid, run = self.run_it()
+        self.assertTrue(run["results"]["trend_ewma"]["verdict"]["passed"], run["results"]["trend_ewma"]["verdict"])
+        cid = promote.approve_shadow(rid, "trend_ewma")
+        with self.assertRaises(ValueError):
+            promote.approve_shadow(rid, "trend_ewma")               # one at a time
+        with self.assertRaisesRegex(ValueError, "0 of 5 shadow trades"):
+            promote.make_live(cid)
+        new = [row(f"2026-12-{i + 18}", .3) for i in range(6)]
+        with mock.patch("backend.notifications.telegram.send_message") as send:
+            c = promote.update(cid, lambda *a: [[row("2026-12-18", .1)], new])
+            promote.update(cid, lambda *a: [[row("2026-12-18", .1)], new])
+        self.assertTrue(promote.readiness(c)["ready"])
+        send.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "token"):
+            promote.make_live(cid)
+        promote.save_token("test-token")
+        seen = []
+
+        def api(method, path, body=None):
+            seen.append((method, path, body))
+            if path.endswith("heads/main"):
+                return {"object": {"sha": "abc"}}
+            if method == "GET":
+                raise urllib.error.HTTPError(path, 404, "x", {}, None)
+            return {"html_url": "https://github.com/x/pull/1"}
+        self.assertEqual(promote.make_live(cid, api), "https://github.com/x/pull/1")
+        put = next(b for m, p, b in seen if m == "PUT")
+        self.assertNotEqual(put["branch"], "main")
+        data = tuned.parse(base64.b64decode(put["content"]).decode())
+        self.assertEqual(data["research"][0]["set"], {"step_atr": 0.5, "step_move_atr": 0.5})
+        self.assertEqual(promote.get(cid)["status"], "pull_request")
+
+    def test_github_refusal_is_explained_and_nothing_changes(self):
+        with mock.patch.object(promote, "readiness", return_value={"ready": True, "why": None, "needed": 5}), \
+                mock.patch.object(promote, "token", return_value="t"), \
+                mock.patch.object(promote, "get", return_value={"id": 1, "strategy": "trend_ewma", "label": "x", "change": {}}):
+            def api(method, path, body=None):
+                raise urllib.error.HTTPError(path, 403, "x", {}, None)
+            with self.assertRaisesRegex(RuntimeError, "may not write"):
+                promote.make_live(1, api)
+
+    def test_ai_sees_only_the_early_results_and_is_checked(self):
+        asked = []
+
+        def llm(prompt):
+            asked.append(prompt)
+            return ('Here: {"suggestions": [{"strategy": "trend_ewma", "change": {"step_atr": 0.4}, "label": "0.4 step", "reason": "r"},'
+                    '{"strategy": "trend_ewma", "change": {"capital": 1}}, {"strategy": "nope", "change": {"stop_atr": 3}},'
+                    '{"strategy": "trend_ewma", "change": {"stop_atr": 4.0}}]}'), "model"
+        _, run = self.run_it(llm=llm)
+        self.assertNotIn("0.4,", asked[0].split("RESULTS")[1].replace("0.45", ""))       # the later average is 0.4
+        self.assertEqual([s["change"] for s in run["ai"]["suggestions"]], [{"step_atr": 0.4}])
+        self.assertEqual(len(run["ai"]["refused"]), 3)
+        self.assertEqual(self.calls[-1], ("trend_ewma", [{"step_atr": 0.4}]))
+        self.assertEqual(run["results"]["trend_ewma"]["versions"][-1]["source"], "ai")
+
+    def test_ai_failure_never_stops_the_run(self):
+        _, run = self.run_it(llm=lambda p: ("no json", "m"))
+        self.assertEqual((run["status"], run["ai"]["suggestions"]), ("done", []))
+
+    def test_one_failing_strategy_is_recorded(self):
+        engine.ensure_tables()
+        from backend.db import get_db
+        with get_db() as conn:
+            rid = conn.execute("INSERT INTO autotune_runs (status, results) VALUES ('running', '{}')").lastrowid
+
+        def fake(key, changes, *a):
+            if key == "momentum":
+                raise RuntimeError("no history")
+            return [trades(.1, .1)] * len(changes)
+        res = engine.execute(rid, ["momentum", "trend_ewma"], False, date(2026, 12, 16), fake)
+        self.assertIn("no history", res["momentum"]["error"])
+        self.assertIn("Keep the live rules", res["trend_ewma"]["verdict"]["text"])
+
+    def test_retired_and_shared_settings_cannot_go_live(self):
+        self.assertIn("retired", S.step_is_test_only("sweep_trend", {"exit.step_atr": 0.5}))
+        self.assertIn("iron condors", S.step_is_test_only("trend_spreads", {"stop_multiple": 2.0}))
+        self.assertIsNone(S.step_is_test_only("trend_spreads", {"min_credit_ratio_single": 0.12}))
+
+    def test_new_file_for_a_futures_book_loads(self):
+        c = {"id": 7, "strategy": "mcx_1h", "label": "step", "change": {"exit.step_atr": 0.5}}
+        data = tuned.parse(promote.new_file("", c))
+        self.assertEqual(data["decision_engine"][0]["set"], {"instruments.mcx.exit_management": {
+            "mode": "step_trail", "step_atr": 0.5, "step_move_atr": 0.5}})
+
+
+def market(seed, days, hours, start=date(2024, 6, 3), per_day=7, first="09:15"):
+    """(daily, hourly) bars of one synthetic market with trends, volume and open interest."""
+    rnd = random.Random(seed)
+    price, d, daily, hourly = 1000.0, start, [], []
+    while len(daily) < days:
+        if d.weekday() < 5:
+            keep = len(daily) >= days - hours
+            opened, hi, lo, vol = price, price, price, 0
+            t = datetime.fromisoformat(f"{d}T{first}:00")
+            for k in range(per_day):
+                o = price
+                price *= math.exp(0.0015 * math.sin(len(daily) / 18 + seed) + rnd.gauss(0, 0.004))
+                h, l = max(o, price) * 1.001, min(o, price) * .999  # noqa: E741
+                v = int(1e6 * (1 + rnd.random() * 2))
+                hi, lo, vol = max(hi, h), min(lo, l), vol + v
+                if keep:
+                    hourly.append(bar((t + timedelta(hours=k)).isoformat(), o, h, l, price, volume=v, oi=1000 + k))
+            daily.append(bar(f"{d}T00:00:00", opened, hi, lo, price, volume=vol, oi=1000))
+        d += timedelta(days=1)
+    return daily, hourly
+
+
+class RealBacktesterTests(IsolatedStateTestCase, unittest.TestCase):
+    """The runner against the real engines: the baseline must equal the engine's own result."""
+
+    def setUp(self):
+        super().setUp()
+        from backend.marketdata import ensure_marketdata_tables
+        ensure_marketdata_tables()
+
+    def test_trend(self):
+        daily = {s: market(i, 900, 0)[0] for i, s in enumerate(("GOLDM", "SILVERM", "CRUDEOILM"), 1)}
+        from backend.research import trend
+        with mock.patch.object(trend, "daily_bars", side_effect=lambda s: daily.get(s, [])):
+            out = runner.run("trend_ewma", [{}, {"step_atr": 0.5}, {"target_r": None}], date(2024, 1, 1), date(2030, 1, 1))
+            from backend.research.config import strategy
+            own, _ = trend.run_trades("trend_ewma", strategy("trend_ewma"), bars_for=lambda s: daily.get(s, []))
+        self.assertEqual([r["pnl_r"] for r in out[0]], [t["pnl_r"] for t in own if t["status"] == "closed"])
+        self.assertTrue(out[0] and all(isinstance(r, list) for r in out))
+        self.assertNotEqual(out[0], out[1])
+
+    def test_stock_futures_exits_in_one_pass_equal_their_own_pass(self):
+        from backend.backtest import engine as be
+        data = {i: market(i, 420, 25) for i in range(1, 5)}
+        data[99] = market(99, 420, 0)
+        calls = []
+
+        def candles(token, interval, limit=0, **kw):
+            return data[token][0 if interval == "day" else 1]
+        stocks = [{"symbol": f"S{i}", "spot_token": i} for i in range(1, 5)]
+        start, end = date(2025, 10, 1), date(2026, 1, 12)
+        real = be.run_futures_proxy
+        with mock.patch.object(be, "get_candles", candles), mock.patch("backend.marketdata.candles.get_candles", candles), \
+                mock.patch("backend.marketdata.instruments.spot_instrument", return_value={"instrument_token": 99}), \
+                mock.patch("backend.marketdata.instruments.fno_universe", return_value=stocks), \
+                mock.patch.object(be, "run_futures_proxy", side_effect=lambda *a: calls.append(1) or real(*a)):
+            step = {"exit.step_atr": 0.5}
+            out = runner.run("stock_futures_1h", [{}, step, {"min_stop_daily_atr": 0.5}], start, end)
+            self.assertEqual(len(calls), 2)                  # live + step together, the stop floor on its own
+            with runner.rules(S.overrides("stock_futures_1h", step)):
+                trades_ = real(start, end, stocks, data[99][0])
+            trades_ = [t for t in trades_ if not t.get("shadow_setup") and t["setup"] != "pullback_wide"]
+            be.apply_position_books(trades_, dconf.get_config().instrument("stock_futures").shortlist_per_scan)
+        alone = [(t["symbol"], t["signal_ts"][:10]) for t in trades_ if t["status"] == "closed" and t["shortlisted"]]
+        self.assertTrue(all(isinstance(r, list) for r in out), out)
+        self.assertEqual([(r["symbol"], r["date"]) for r in out[1]], alone)
+        self.assertEqual(be.EXIT_VARIANTS.get(), {})
+
+    def test_exit_tried_alongside_equals_its_own_backtest(self):
+        """Every simulated trade, shortlisted or not: the side-by-side exit gives the same result as a full run."""
+        from backend.backtest import engine as be
+        data = {i: market(i, 420, 60) for i in range(1, 9)}
+        nifty = market(99, 420, 0)[0]
+        stocks = [{"symbol": f"S{i}", "spot_token": i} for i in data]
+        step = {"mode": "step_trail", "step_atr": 0.5, "step_move_atr": 0.5}
+        args = (date(2025, 10, 1), date(2026, 1, 12), stocks, nifty)
+        with mock.patch.object(be, "get_candles", lambda tok, interval, limit=0: data[tok][0 if interval == "day" else 1]):
+            token = be.EXIT_VARIANTS.set({0: step})
+            try:
+                both = be.run_futures_proxy(*args)
+            finally:
+                be.EXIT_VARIANTS.reset(token)
+            plain = be.run_futures_proxy(*args)
+            with runner.rules({"instruments.stock_futures.exit_management": step}):
+                alone = be.run_futures_proxy(*args)
+        self.assertGreater(len(both), 10)
+        self.assertEqual([(t["symbol"], t["signal_ts"], t["alt"][0]["pnl_r"], t["alt"][0]["exit_ts"]) for t in both],
+                         [(t["symbol"], t["signal_ts"], t["pnl_r"], t["exit_ts"]) for t in alone])
+        self.assertEqual([t["pnl_r"] for t in both], [t["pnl_r"] for t in plain])
+        self.assertNotEqual([t["pnl_r"] for t in alone], [t["pnl_r"] for t in plain])
+
+    def test_mcx(self):
+        from backend import mcx_replay
+        daily, hourly = market(3, 420, 35, start=date(2025, 5, 1), per_day=14, first="09:00")
+        fut = {"tradingsymbol": "GOLDM26DECFUT", "expiry": "2027-12-31", "instrument_token": 1}
+        seen = []
+        real = mcx_replay.exit_rule_for
+        with mock.patch.object(mcx_replay, "_load", return_value=(fut, hourly, daily, "x")), \
+                mock.patch.object(mcx_replay, "exit_rule_for", side_effect=lambda s: seen.append(real(s)) or real(s)):
+            out = runner.run("mcx_1h", [{}, {"exit.step_atr": 0.5}, {"add_after_breakeven": False, "second_trade.enabled": False}],
+                             date.fromisoformat(hourly[0]["ts"][:10]), date(2030, 1, 1))
+        self.assertTrue(all(isinstance(r, list) for r in out), out)
+        self.assertEqual({r["mode"] for r in seen}, {"breakeven_trail", "step_trail"})
+        self.assertTrue(all(r["first"] for r in out[2]))
+
+    def test_momentum(self):
+        from backend.momentum import backtest as mb
+        data = {i: market(i, 420, 60) for i in range(1, 7)}
+        data[99] = market(99, 420, 0)
+
+        def candles(token, interval, limit=0, **kw):
+            return data[token][0 if interval == "day" else 1]
+        got = []
+        real = mb.run
+        with mock.patch("backend.marketdata.candles.get_candles", candles), \
+                mock.patch("backend.marketdata.instruments.spot_instrument", return_value={"instrument_token": 99}), \
+                mock.patch("backend.marketdata.instruments.fno_universe",
+                           return_value=[{"symbol": f"S{i}", "spot_token": i, "lot_size": 1} for i in range(1, 7)]), \
+                mock.patch.object(mb, "run", side_effect=lambda *a, **k: got.append(k["cfg"].get("step_atr")) or real(*a, **k)):
+            out = runner.run("momentum", [{}, {"step_atr": 0.5, "step_move_atr": 0.5}], date(2025, 10, 1), date(2026, 1, 12))
+        self.assertTrue(all(isinstance(r, list) for r in out), out)
+        self.assertEqual(got, [None, 0.5])
+
+    def test_spreads_settings_reach_the_backtest(self):
+        from backend.options import mtf_backtest, spreads
+        seen = []
+
+        def fake(start, end, variants, progress=None, full_trades=False):
+            seen.append((spreads.settings()["take_profit_pct"], variants[0].get("trend_only"), full_trades))
+            t = {"symbol": "NIFTY", "signal_date": "2026-01-05", "exit_date": "2026-01-06", "pnl_r": .5, "direction": "up"}
+            return {"variants": [{"trades": [{**t, "strategy": "bull_put"}, {**t, "strategy": "bull_call"}]}]}
+        with mock.patch.object(mtf_backtest, "run", side_effect=fake):
+            a = runner.run("option_spreads", [{}, {"take_profit_pct": 40}], date(2026, 1, 1), date(2026, 2, 1))
+            b = runner.run("trend_spreads", [{}], date(2026, 1, 1), date(2026, 2, 1))
+        self.assertEqual(seen, [(50, None, True), (40, None, True), (50, True, True)])
+        self.assertEqual((len(a[0]), len(b[0])), (2, 1))
+
+    def test_spread_step_stop(self):
+        from backend.options.mtf_backtest import step_exit
+        cfg = {"stop_multiple": 1.5, "step_trail_r": 0.5}            # credit 20 → 1R = 10 points
+        book = {"strategy": "bull_put", "credit": 20.0}
+        self.assertIsNone(step_exit(book, 14.0, cfg))                # +0.6R: the stop moves in to -0.5R
+        self.assertIsNone(step_exit(book, 24.0, cfg))
+        self.assertEqual(step_exit(book, 25.0, cfg), "trail_stop")
+        self.assertIsNone(step_exit({"strategy": "bull_put", "credit": 20.0}, 99.0, {"stop_multiple": 1.5}))   # off
+
+    def test_stop_button_gets_through(self):
+        def progress(msg):
+            raise engine.Cancelled()
+        with self.assertRaises(engine.Cancelled):
+            runner.run("trend_ewma", [{}], date(2024, 1, 1), date(2024, 2, 1), progress)
+
+
+class ApiTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_overview_and_token_is_never_sent_back(self):
+        from backend.routers import autotune as r
+        out = r.overview()
+        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (9, False, None))
+        self.assertEqual(r.github_token(r.TokenRequest(token="secret-value")), {"github_ready": True})
+        self.assertNotIn("secret-value", json.dumps(r.overview()))
+
+
+if __name__ == "__main__":
+    unittest.main()

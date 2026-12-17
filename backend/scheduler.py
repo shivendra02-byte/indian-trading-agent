@@ -337,6 +337,7 @@ class MarketDataScheduler:
         ran += self._option_data(now)
         ran += self._premium_recording(now)
         ran += self._weekly_backup(now)
+        ran += self._autotune_shadow(now)
         state = self._state(now)
         self.waiting_for = self._waiting_reason(now, state)
         for job in due_jobs(now, state):
@@ -591,6 +592,26 @@ class MarketDataScheduler:
         except Exception as exc:  # never let it stop the scheduler
             result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
         self.last_results[f"momentum:{kind}"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
+
+    def _autotune_shadow(self, now: datetime) -> list[str]:
+        """Weekend refresh of the Auto-Tune shadow versions: Saturday from 10:00 (Sunday catches up)."""
+        if now.weekday() < 5 or now.hour < 10:
+            return []
+        week = (now.date() - timedelta(days=now.weekday())).isoformat()
+        if self.scans_done.get("autotune_shadow") == week:
+            return []
+        try:
+            from backend.autotune.promote import update_all
+            result = update_all()
+            if result["status"] == "busy":
+                return []                 # a backtest is running: tried again on the next tick
+        except Exception as exc:          # never let it stop the scheduler
+            result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+        self.scans_done["autotune_shadow"] = week
+        if result.get("updating") == 0:       # nothing in shadow
+            return []
+        self.last_results["autotune:shadow"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
+        return ["autotune:shadow"]
 
     def _weekly_backup(self, now: datetime) -> list[str]:
         """Weekly backups of the app's data (runs while paused and without Kite)."""

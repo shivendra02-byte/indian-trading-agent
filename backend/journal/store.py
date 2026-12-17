@@ -113,6 +113,18 @@ def ensure_journal_table() -> None:
                 conn.execute(f"ALTER TABLE trade_journal ADD COLUMN {col} {kind}")
 
 
+def with_exit_rule(segment: str, extra: dict | None) -> dict | None:
+    """``extra`` with the exit rule in force now (17 Dec 2026): a trade keeps the rule it started with,
+    so changing a trailing stop never moves the stop of an open trade."""
+    if isinstance(extra, dict) and extra.get("exit_rule"):
+        return extra
+    try:
+        from backend.decision.config import exit_rule_for
+        return {**(extra or {}), "exit_rule": exit_rule_for(segment)}
+    except Exception:          # a segment without an exit rule (old tables, tests): unchanged
+        return extra
+
+
 def add_records(rows: list[dict]) -> int:
     ensure_journal_table()
     cols = ("segment", "symbol", "instrument_token", "exchange", "signal_date", "signal_ts", "setup", "direction", "regime",
@@ -120,7 +132,8 @@ def add_records(rows: list[dict]) -> int:
             "entry_date", "fill_until", "time_stop_date", "extra", "stages", "rule_version")
     values = []
     for r in rows:
-        r = {**r, "signal_ts": r.get("signal_ts") or f"{r['signal_date']}T15:30:00"}
+        r = {**r, "signal_ts": r.get("signal_ts") or f"{r['signal_date']}T15:30:00",
+             "extra": with_exit_rule(r["segment"], r.get("extra"))}
         values.append(tuple(json.dumps(r.get(c)) if c in JSON_FIELDS and r.get(c) is not None else r.get(c)
                             for c in cols))
     with get_db() as conn:

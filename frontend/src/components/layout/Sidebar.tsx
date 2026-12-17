@@ -13,6 +13,7 @@ import {
   Radar,
   CandlestickChart,
   FlaskConical,
+  SlidersHorizontal,
   History,
   Settings,
   TrendingUp,
@@ -81,6 +82,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/postmortem", label: "Weekly Post-mortem", icon: ClipboardCheck, hint: "Saturday review of the week" },
       { href: "/rule-backtests", label: "Rule Backtest", icon: FlaskConical, hint: "Rule sets on history" },
+      { href: "/auto-tune", label: "Auto-Tune", icon: SlidersHorizontal, hint: "Test small changes, approve the ones that hold up" },
     ],
   },
   {

@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 
 from backend.decision.config import exit_rule_for, get_config
 from backend.journal.simulate import delivery_charges, futures_charges, simulate
-from backend.journal.store import list_records, update_record
+from backend.journal.store import list_records, update_record, with_exit_rule
 from backend.marketdata.candles import get_candles
 from tradingagents.utils.market_calendar import is_trading_day, session_windows
 
@@ -139,7 +139,7 @@ def track_record(rec: dict) -> dict:
                       time_stop_date=rec["time_stop_date"],
                       trail_start_r=get_config().global_.trailing_shadow.start_r,
                       trail_atr=get_config().global_.trailing_shadow.trail_atr,
-                      exit_rule=exit_rule_for(rec["segment"]))
+                      exit_rule=(rec.get("extra") or {}).get("exit_rule") or exit_rule_for(rec["segment"]))
     status = result["status"]
     if status == "pending":
         return {}
@@ -203,6 +203,10 @@ def track_open_records() -> dict:
     counts["retired"] = close_retired_journal()
     for rec in list_records("track_status IN ('pending', 'open')", limit=5000):
         counts["checked"] += 1
+        if not (rec.get("extra") or {}).get("exit_rule"):   # opened before 17 Dec 2026: fix its rule now
+            rec["extra"] = with_exit_rule(rec["segment"], rec.get("extra"))
+            if rec["extra"]:
+                update_record(rec["id"], {"extra": rec["extra"]})
         fields = track_record(rec)
         if not fields:
             continue

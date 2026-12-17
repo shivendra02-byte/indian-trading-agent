@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import threading
 from contextlib import contextmanager
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator, model_serializer
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "decision_engine.yaml"
 TIMEFRAMES = ("5minute", "10minute", "15minute", "30m", "60minute", "1h", "2h", "4h", "day", "week")
@@ -142,11 +143,19 @@ class ExitCfg(_Strict):
     moves to entry + ``breakeven_lock_r`` R. ``breakeven_trail``: breakeven, then
     from ``trail_start_r`` the stop trails ``trail_atr`` ATR behind the best
     close (never below breakeven). The target and time stop stay in place."""
-    mode: Literal["fixed", "breakeven", "breakeven_trail"] = "fixed"
+    mode: Literal["fixed", "breakeven", "breakeven_trail", "step_trail"] = "fixed"
+    # step_trail (17 Dec 2026): the stop shifts step_move_atr ATR for every step_atr ATR in our favour
+    step_atr: float | None = Field(default=None, gt=0, le=5)
+    step_move_atr: float | None = Field(default=None, gt=0, le=5)
     breakeven_at_r: float = Field(default=1.0, gt=0, le=5)
     breakeven_lock_r: float = Field(default=0.0, ge=0, lt=1)
     trail_start_r: float = Field(default=1.0, gt=0, le=5)
     trail_atr: float = Field(default=2.0, gt=0, le=10)
+
+    @model_serializer(mode="wrap")
+    def _plain(self, handler):
+        """Without the step settings when they are not used: the other rules keep their old form."""
+        return {k: v for k, v in handler(self).items() if v is not None}
 
     @model_validator(mode="after")
     def _order(self):
@@ -154,6 +163,8 @@ class ExitCfg(_Strict):
             raise ValueError("breakeven_lock_r must be below breakeven_at_r")
         if self.mode == "breakeven_trail" and self.trail_start_r < self.breakeven_at_r:
             raise ValueError("trail_start_r must be at or above breakeven_at_r")
+        if self.mode == "step_trail" and self.step_atr is None:
+            raise ValueError("step_trail needs step_atr")
         return self
 
 
@@ -630,10 +641,19 @@ def config_path() -> Path:
     return Path(os.getenv("TRADINGAGENTS_DECISION_CONFIG") or DEFAULT_PATH)
 
 
-@lru_cache(maxsize=4)
-def _load(path: str, mtime: float) -> DecisionConfig:
+@lru_cache(maxsize=8)
+def _load(path: str, mtime: float, tuned_stamp: float | None = None) -> DecisionConfig:
+    """``tuned_stamp``: set for the live file when config/tuned.yaml exists — the changes approved from
+    Auto-Tune are applied on top and become part of the rule version."""
     raw = Path(path).read_bytes()
     data = yaml.safe_load(raw)
+    if tuned_stamp is not None:
+        from backend import tuned
+        entries = tuned.entries("decision_engine")
+        if entries:
+            for e in entries:
+                data = tuned.apply(data, e["set"])
+            raw += json.dumps(entries, sort_keys=True).encode()
     cfg = DecisionConfig.model_validate(data)
     cfg.rule_version = f"v{cfg.version}-{hashlib.sha256(raw).hexdigest()[:8]}"
     return cfg
@@ -697,7 +717,15 @@ def get_config() -> DecisionConfig:
     """The current configuration (re-read automatically when the file changes)."""
     path = _override.get() or config_path()
     with _lock:
-        return _load(str(path), path.stat().st_mtime)
+        return _load(str(path), path.stat().st_mtime, _tuned_stamp(path))
+
+
+def _tuned_stamp(path: Path) -> float | None:
+    """Approved Auto-Tune changes apply to the live file only, never to an experiment or test rule set."""
+    if Path(path) != DEFAULT_PATH:
+        return None
+    from backend import tuned
+    return tuned.stamp()
 
 
 def instrument_or_live(name: str) -> InstrumentCfg:
@@ -708,4 +736,4 @@ def instrument_or_live(name: str) -> InstrumentCfg:
         return cfg.instruments[name]
     path = config_path()
     with _lock:
-        return _load(str(path), path.stat().st_mtime).instrument(name)
+        return _load(str(path), path.stat().st_mtime, _tuned_stamp(path)).instrument(name)

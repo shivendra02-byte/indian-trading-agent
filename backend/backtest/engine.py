@@ -22,6 +22,7 @@ import json
 import re
 import threading
 from collections import Counter
+from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta
 from typing import Callable
 
@@ -446,6 +447,7 @@ def _record(c: dict, symbol: str, signal_ts: str, decision: str, outcome: dict) 
             "pnl_r": outcome.get("pnl_r"), "mfe_r": outcome.get("mfe_r"), "mae_r": outcome.get("mae_r"),
             "exit_ts": outcome.get("exit_ts"), "trail_pnl_r": (outcome.get("trail") or {}).get("pnl_r"),
             "fixed_pnl_r": (outcome.get("fixed") or {}).get("pnl_r"),
+            **({"alt": outcome["alt"]} if outcome.get("alt") else {}),
             **({"size_mult": c["size_mult"], "vol_own": (c.get("vol") or {}).get("own"),
                 "vol_market": (c.get("vol") or {}).get("market")} if c.get("vol") else {})}
 
@@ -501,13 +503,27 @@ SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_pro
                       "orb15_proxy": "stock_futures"}
 
 
+# Auto-Tune (17 Dec 2026): other exit rules {name: rule} tried on every trade in the same pass over the
+# bars. Empty outside Auto-Tune, where nothing changes.
+EXIT_VARIANTS: ContextVar[dict] = ContextVar("exit_variants", default={})
+_ALT_KEYS = ("status", "exit_reason", "pnl_r", "mfe_r", "mae_r", "exit_ts")
+
+
 def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segment: str | None = None) -> dict:
     """``segment``: the instrument / book whose exit rule applies (``DecisionConfig.exit_rule``)."""
+    out = _simulate_rule(c, path, fill_until, time_stop, exit_rule_for(segment))
+    if variants := EXIT_VARIANTS.get():
+        out["alt"] = {name: {k: r.get(k) for k in _ALT_KEYS} for name, rule in variants.items()
+                      for r in [_simulate_rule(c, path, fill_until, time_stop, rule)]}
+    return out
+
+
+def _simulate_rule(c: dict, path: list[dict], fill_until: str, time_stop: date, rule: dict) -> dict:
     g = get_config().global_
     return simulate(direction=c["direction"], entry=c["entry"], stop=c["stop"], target=c["target"],
                     atr=c.get("atr"), bars=path, fill_until=fill_until, time_stop_date=time_stop.isoformat(),
                     trail_start_r=g.trailing_shadow.start_r, trail_atr=g.trailing_shadow.trail_atr,
-                    exit_rule=exit_rule_for(segment), entry_type=c.get("entry_type", "limit"),
+                    exit_rule=rule, entry_type=c.get("entry_type", "limit"),
                     exit_ref_field=c.get("exit_ref_field"))
 
 
