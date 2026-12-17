@@ -17,6 +17,8 @@ later by the backtester. Conservative conventions:
   The stop only moves after a bar has closed, and only to a level that bar
   closed beyond: a bar that reaches 1R and closes back below the entry leaves
   the original stop in place until a later bar closes above breakeven.
+* ``step_trail`` (17 Dec 2026, Auto-Tune): every full ``step_atr`` ATR the best close has moved in our
+  favour from the fill shifts the initial stop by ``step_move_atr`` ATR (same close-beyond rule).
 * Trailing shadow exit: after 1.5R in favour, the stop moves to breakeven, then
   trails 2 ATR behind the best close. Same target and time stop. Recorded next
   to the real exit for comparison, as is the plain fixed exit when the real
@@ -38,14 +40,29 @@ def _touch(bar: dict, level: float, s: int, side: str) -> bool:
     return bar["high"] >= level if s > 0 else bar["low"] <= level
 
 
-EXIT_MODES = ("fixed", "breakeven", "breakeven_trail")
+EXIT_MODES = ("fixed", "breakeven", "breakeven_trail", "step_trail")
+
+
+def step_stop(initial_stop: float, fill: float, best_close: float, close: float, s: int, atr: float | None,
+              step_atr: float, step_move_atr: float | None = None) -> float | None:
+    """The stepped stop: one shift of ``step_move_atr`` ATR (default: the step itself) for every full
+    ``step_atr`` ATR of favourable move. None when no step is complete, or when ``close`` is not beyond
+    the new level (a stop can't be placed on the wrong side of the market)."""
+    if not atr or atr <= 0 or not step_atr or step_atr <= 0:
+        return None
+    steps = int(s * (best_close - fill) / (step_atr * atr) + 1e-9)
+    if steps < 1:
+        return None
+    level = initial_stop + s * steps * (step_move_atr or step_atr) * atr
+    return level if s * (close - level) > 0 else None
 
 
 def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target: float, s: int,
               time_stop_date: str, atr: float | None, trailing: bool, fill_bar_done: bool,
               trail_start_r: float = TRAIL_START_R, trail_atr: float = TRAIL_ATR,
               breakeven_at_r: float | None = None, breakeven_lock_r: float = 0.0,
-              exit_ref_field: str | None = None) -> dict:
+              exit_ref_field: str | None = None, step_atr: float | None = None,
+              step_move_atr: float | None = None) -> dict:
     """``trailing``: trail ``trail_atr`` ATR behind the best close once the trade
     is ``trail_start_r`` in favour (floor: breakeven). ``breakeven_at_r``: move
     the stop to fill + ``breakeven_lock_r`` R once that far in favour."""
@@ -93,6 +110,10 @@ def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target
             candidate = max(floor, best_close - trail_atr * atr) if s > 0 else min(floor, best_close + trail_atr * atr)
             if not managed or s * (b["close"] - candidate) > 0:
                 trail = max(trail, candidate) if s > 0 else min(trail, candidate)
+        if step_atr:
+            level = step_stop(stop, fill, best_close, b["close"], s, atr, step_atr, step_move_atr)
+            if level is not None and s * (level - trail) > 0:
+                trail = level
         if risk_free["ts"] is None and s * (trail - fill) >= 0:
             risk_free["ts"] = b["ts"]
         # 9 Dec 2026 (experiment): close beyond a moving reference (e.g. the 10-day EMA) on a daily
@@ -123,6 +144,9 @@ def _managed_kwargs(exit_rule: dict | None) -> dict | None:
         raise ValueError(f"exit mode must be one of {EXIT_MODES}")
     if mode == "fixed":
         return None
+    if mode == "step_trail":
+        step = float(rule.get("step_atr") or 0.5)
+        return {"trailing": False, "step_atr": step, "step_move_atr": float(rule.get("step_move_atr") or step)}
     kw = {"breakeven_at_r": float(rule.get("breakeven_at_r", 1.0)),
           "breakeven_lock_r": float(rule.get("breakeven_lock_r", 0.0)), "trailing": False}
     if mode == "breakeven_trail":

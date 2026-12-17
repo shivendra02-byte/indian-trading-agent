@@ -815,7 +815,24 @@ def ensure_table() -> None:
 # intraday entries (24 Nov 2026): when and why, and the 1H close that invalidates the trade
 INTRADAY_COLUMNS = (("mode", "TEXT"), ("signal_ts", "TEXT"), ("setup", "TEXT"), ("direction", "TEXT"),
                     ("invalid", "TEXT"), ("iv_pct", "REAL"), ("spot", "REAL"), ("last_check_at", "TEXT"),
-                    ("event_note", "TEXT"))
+                    ("event_note", "TEXT"), ("exit_rule", "TEXT"))
+
+
+def stamp_exit_rules(cfg: dict) -> None:
+    """Store today's take profit / stop on every open spread that has none (17 Dec 2026): a spread keeps
+    the exit it was opened with when the settings change later."""
+    rule = json.dumps({k: cfg.get(k) for k in EXIT_KEYS})
+    with get_db() as conn:
+        conn.execute("UPDATE option_spreads SET exit_rule = ? WHERE status = 'open' AND exit_rule IS NULL", (rule,))
+
+
+EXIT_KEYS = ("take_profit_pct", "stop_multiple", "debit")
+
+
+def exit_cfg(sp: dict, cfg: dict) -> dict:
+    """``cfg`` with the exit settings this spread was opened with."""
+    rule = sp.get("exit_rule")
+    return {**cfg, **(json.loads(rule) if isinstance(rule, str) else rule)} if rule else cfg
 
 
 def _log_scan(now: datetime, manual: bool, results: dict, signals: dict) -> None:
@@ -1022,6 +1039,7 @@ def run_eod(day: date | None = None, llm_call: Callable[[str], tuple[str, str]] 
         return {"status": "skipped", "reason": "paused"}
     intraday = cfg["mode"] == "intraday"
     closed = []
+    stamp_exit_rules(cfg)
     for sp in spreads("open"):
         if intraday and (sp.get("last_check_at") or "")[:10] >= iso:
             continue        # already followed on today's 1H closes
@@ -1029,10 +1047,10 @@ def run_eod(day: date | None = None, llm_call: Callable[[str], tuple[str, str]] 
         if not chain:
             continue
         val = value(sp["legs"], _prices(chain), is_debit(sp["strategy"]))
-        reason = exit_check(sp, val, iso, sp["exit_by"], cfg)
+        reason = exit_check(sp, val, iso, sp["exit_by"], exit_cfg(sp, cfg))
         with get_db() as conn:
             if reason:
-                p = pnl(sp, val, cfg)
+                p = pnl(sp, val, exit_cfg(sp, cfg))
                 conn.execute("UPDATE option_spreads SET status='closed', last_value=?, exit_date=?, exit_value=?, "
                              "exit_reason=?, pnl_points=?, pnl_r=?, pnl_inr=? WHERE id=?",
                              (val, iso, round(val, 2), reason, p["pnl_points"], p["pnl_r"], p["pnl_inr"], sp["id"]))
@@ -1077,6 +1095,7 @@ def run_eod(day: date | None = None, llm_call: Callable[[str], tuple[str, str]] 
                 results[symbol] = "already recorded today"
                 continue
             c["id"] = cur.lastrowid
+        stamp_exit_rules(cfg)
         new.append(c)
         results[symbol] = f"{c['strategy']} shortlisted"
     reviews = _review_new(new, day, llm_call)
@@ -1432,6 +1451,7 @@ def scan_intraday(now: datetime | None = None, client=None, llm_call=None, manua
                 results[symbol] = "already recorded today (same expiry and strategy)"
                 continue
             c["id"] = cur.lastrowid
+        stamp_exit_rules(cfg)
         new.append(c)
         results[symbol] = f"{c['strategy']} shortlisted ({sig['kind'].replace('_', ' ')})" + \
             (f" — {event_note}" if event_note else "")
@@ -1479,6 +1499,7 @@ def follow_intraday(now: datetime | None = None, client=None) -> dict:
         return {"status": "skipped", "reason": "intraday mode off"}
     if is_paused():
         return {"status": "skipped", "reason": "paused"}
+    stamp_exit_rules(cfg)
     open_sp = spreads("open")
     if not open_sp:
         return {"status": "ok", "followed": 0, "closed": []}
@@ -1511,7 +1532,7 @@ def follow_intraday(now: datetime | None = None, client=None) -> dict:
             h1 = trend_bars(src, now)["h1"]
             closes[src] = h1[-1]["close"] if h1 and h1[-1]["ts"][:10] == iso else None
         last_day = sp["exit_by"] if now.time() >= exit_time else "9999-12-31"
-        reason = exit_check(sp, val, iso, last_day, cfg)
+        reason = exit_check(sp, val, iso, last_day, exit_cfg(sp, cfg))
         # 7 Dec 2026: option sellers earn the premium overnight (Bhat, Pandey & Rao 2024 on NIFTY options), so a
         # spread is never closed on its entry day by the invalidation rule — only by its take-profit or stop.
         hold_first_day = cfg.get("hold_entry_day", True) and sp.get("signal_date") == iso
@@ -1520,7 +1541,7 @@ def follow_intraday(now: datetime | None = None, client=None) -> dict:
             reason = "invalidated"
         with get_db() as conn:
             if reason:
-                p = pnl(sp, val, cfg)
+                p = pnl(sp, val, exit_cfg(sp, cfg))
                 conn.execute("UPDATE option_spreads SET status='closed', last_value=?, exit_date=?, exit_value=?, "
                              "exit_reason=?, pnl_points=?, pnl_r=?, pnl_inr=?, last_check_at=? WHERE id=?",
                              (round(val, 2), iso, round(val, 2), reason, p["pnl_points"], p["pnl_r"], p["pnl_inr"],

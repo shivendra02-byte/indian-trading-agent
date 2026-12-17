@@ -1,0 +1,35 @@
+# Auto-Tune (17 Dec 2026; backend/autotune/, page /auto-tune). Backtests only: nothing here is read by a
+# live scan. Each strategy has a baseline (its live rules), small one-change versions fixed in
+# backend/autotune/spec.py, and (optionally) AI suggestions, all on the same dates.
+#
+# The best version is picked on trades BEFORE ``split`` only, then judged once on the trades from
+# ``split`` on. Don't move the split dates after seeing a result: that defeats the check.
+
+github_repo: shivendra02-byte/indian-trading-agent   # "Make live" opens a pull request here
+github_base: main
+
+ai:
+  max_suggestions_per_strategy: 2
+  max_changes_per_suggestion: 2
+
+checks:                            # every one must pass before "Approve for shadow" is offered
+  min_test_trades: 50              # trades from the split date on (first trades only, no add-ons)
+  min_train_trades: 20
+  min_test_avg_r: 0.0              # after costs
+  # always on: better than the live rules before AND after the split; still positive after the split
+  # without the best instrument, and without the best year; the neighbouring setting also beats live
+
+shadow:
+  min_trades: 30                   # new trades of the challenger before "Make live" is offered
+  min_trades_slow: 5               # trend books (about 24 trades a year): the long backtest is the evidence
+
+strategies:                        # start = first day tested (limited by the stored history)
+  tsmom_metals: {start: "2018-01-01", split: "2023-01-01"}
+  trend_ewma: {start: "2018-01-01", split: "2023-01-01"}
+  momentum: {start: "2023-01-01", split: "2025-01-01"}
+  option_spreads: {start: "2024-11-01", split: "2025-12-01"}
+  trend_spreads: {start: "2024-11-01", split: "2025-12-01"}
+  mcx_1h: {start: "2026-08-25", split: "2026-11-01"}
+  stock_futures_1h: {start: "2025-12-01", split: "2026-06-01"}
+  sweep_trend: {start: "2025-12-01", split: "2026-06-01"}
+  pullback_wide: {start: "2025-12-01", split: "2026-06-01"}

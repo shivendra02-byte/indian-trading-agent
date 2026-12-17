@@ -771,3 +771,17 @@ export const runRiskSwitchStudy = (data: { start_date?: string | null; end_date?
 export const getWinModelSources = () => fetchAPI(`/api/research/lab/win-model/sources`);
 export const runWinModel = (data: { source: "journal" | "backtest"; run_id?: number | null; min_train?: number }) =>
   fetchAPI(`/api/research/lab/win-model`, { method: "POST", body: JSON.stringify(data) });
+
+// Auto-Tune (17 Dec 2026): baseline → small changes → AI suggestions → checks → shadow → pull request
+export const getAutoTune = () => fetchAPI(`/api/autotune`);
+export const startAutoTune = (data: { strategies?: string[]; use_ai: boolean }) =>
+  fetchAPI(`/api/autotune/run`, { method: "POST", body: JSON.stringify(data) });
+export const cancelAutoTune = () => fetchAPI(`/api/autotune/cancel`, { method: "POST" });
+export const getAutoTuneRun = (id: number) => fetchAPI(`/api/autotune/runs/${id}`);
+export const approveAutoTuneShadow = (run_id: number, strategy: string) =>
+  fetchAPI(`/api/autotune/shadow`, { method: "POST", body: JSON.stringify({ run_id, strategy }) });
+export const updateAutoTuneShadow = () => fetchAPI(`/api/autotune/shadow/update`, { method: "POST" });
+export const stopAutoTuneShadow = (id: number) => fetchAPI(`/api/autotune/challengers/${id}/stop`, { method: "POST" });
+export const makeAutoTuneLive = (id: number) => fetchAPI(`/api/autotune/challengers/${id}/make-live`, { method: "POST" });
+export const saveAutoTuneToken = (token: string) =>
+  fetchAPI(`/api/autotune/github-token`, { method: "POST", body: JSON.stringify({ token }) });

@@ -129,6 +129,27 @@ def _trend_before(daily: list[dict], day: str) -> str | None:
     i = bisect.bisect_left([b["ts"][:10] for b in daily], day)
     return current_regime(daily[max(0, i - 300):i], high_vol_trend=True).get("trend") if i else None
 
+
+def step_exit(book: dict, val: float | None, cfg: dict) -> str | None:
+    """Stepped stop on the spread's own value (17 Dec 2026, Auto-Tune test only; off unless
+    ``step_trail_r`` is set): for every full step of profit the stop moves in by the same amount. A spread
+    has no stop in ATR, so the step is counted in R (the loss at the normal stop)."""
+    from backend.options import spreads as sp_mod
+    step = cfg.get("step_trail_r")
+    if not step or val is None:
+        return None
+    one_r = sp_mod.one_r_points(book, cfg)
+    if one_r <= 0:
+        return None
+    s = 1 if sp_mod.is_debit(book["strategy"]) else -1       # a debit spread gains as its value rises
+    profit = s * (val - book["credit"]) / one_r
+    steps = int(book.get("_best_r", 0.0) / step + 1e-9)
+    if steps >= 1 and profit <= -1 + steps * step:
+        return "trail_stop"
+    book["_best_r"] = max(book.get("_best_r", 0.0), profit)
+    return None
+
+
 def condor_signal(entry: str, iso: str, view: "_View", mcfg: dict, regime: str) -> tuple[dict, datetime, float] | None:
     """(signal, time, index level) of the day's iron condor on the 1H bars, or None. The rejection entry
     is the live check (``spread_mtf.evaluate``) after each completed 1H bar."""
@@ -235,7 +256,9 @@ def _slow_trend_before(daily: list[dict], day: str, fast: int = 20, slow: int = 
 
 
 def run(start: date, end: date, variants: list[dict] | None = None, split_date: date | None = None,
-        symbols: list[str] | None = None, progress: Callable[[str], None] | None = None) -> dict:
+        symbols: list[str] | None = None, progress: Callable[[str], None] | None = None,
+        full_trades: bool = False) -> dict:
+    """``full_trades``: return every trade of each variant, not the last 60 (Auto-Tune)."""
     from backend.options import spreads as sp_mod
     from backend.options import store
     from backend.options.spread_mtf import evaluate, invalidated
@@ -338,13 +361,13 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                                        _years_to_expiry(at, book["expiry"]), rate, debit)
                     if width:
                         v = min(v, width)
-                    reason = sp_mod.exit_check(book, v, iso, "9999-12-31", vcfg)
+                    reason = sp_mod.exit_check(book, v, iso, "9999-12-31", vcfg) or step_exit(book, v, vcfg)
                     if not reason and is_close and use_inval and invalidated(book["invalid"], book["direction"], px):
                         reason = "invalidated"
                     if reason:
                         return close_trade(book, iso, round(v, 2), reason, eod, f"1h {at:%H:%M}")
         val = sp_mod.value(book["legs"], sp_mod._prices(eod), debit)
-        reason = sp_mod.exit_check(book, val, iso, book["exit_by"], vcfg)
+        reason = sp_mod.exit_check(book, val, iso, book["exit_by"], vcfg) or step_exit(book, val, vcfg)
         if not reason and val is not None and not hourly_ok and use_inval and any(
                 invalidated(book["invalid"], book["direction"], b["close"]) for b in h1_by_day[src][iso]):
             reason = "invalidated"
@@ -543,7 +566,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                "skipped": dict(sorted(r["skipped"].items(), key=lambda kv: -kv[1])),
                "trades": [{k: x.get(k) for k in ("symbol", "signal_ts", "strategy", "regime", "days_to_expiry", "credit",
                                                  "width", "entry_pricing", "exit_date", "exit_reason", "stop_check",
-                                                 "pnl_r", "pnl_inr")} for x in t][-60:]}
+                                                 "pnl_r", "pnl_inr", "signal_date", "direction")} for x in (t if full_trades else t[-60:])]}
         if split_date:
             cut = split_date.isoformat()
             row["by_period"] = {"train": stats([x for x in t if x["signal_date"] < cut]),

@@ -149,7 +149,13 @@ def follow(pos: dict, bars: Sequence[dict], cfg: dict) -> dict:
                     "exit": {"ts": b["ts"], "price": price, "reason": reason}}
         if s * (b["close"] - best) > 0:
             best = b["close"]
-        trail = best - s * cfg["trail_atr"] * pos["atr"]
+        if cfg.get("step_atr"):      # 17 Dec 2026 (Auto-Tune): the initial stop shifts in steps
+            from backend.journal.simulate import step_stop
+            level = step_stop(pos["initial_stop"], pos["entry"], best, b["close"], s, pos["atr"],
+                              float(cfg["step_atr"]), cfg.get("step_move_atr"))
+            trail = stop if level is None else level
+        else:
+            trail = best - s * cfg["trail_atr"] * pos["atr"]
         if s * (trail - stop) > 0:
             stop = trail
     return {"stop": stop, "best": best, "last_ts": last_ts, "exit": None}

@@ -58,7 +58,32 @@ def strategy(key: str) -> dict:
     s = (load().get("strategies") or {}).get(key)
     if s is None:
         raise KeyError(f"unknown research strategy {key}")
+    for e in _tuned(key):
+        s.update(copy.deepcopy(e["set"]))
     return s
+
+
+def _tuned(key: str) -> list[dict]:
+    """Changes approved from Auto-Tune for ``key`` (only on the real file, never in tests' overrides)."""
+    if _override is not None or _path() != DEFAULT_PATH:
+        return []
+    from backend import tuned
+    return tuned.entries("research", key)
+
+
+def versions(key: str) -> list[tuple[str | None, dict]]:
+    """[(first entry date, settings)], oldest first: the file's own settings, then one version per approved
+    change. Live runs use each version only for trades entered in its own period (17 Dec 2026)."""
+    changes = _tuned(key)
+    if not changes:
+        return [(None, strategy(key))]
+    from backend.tuned import effective_from
+    s = (load().get("strategies") or {})[key]
+    out: list[tuple[str | None, dict]] = [(None, copy.deepcopy(s))]
+    for e in changes:
+        s = {**s, **copy.deepcopy(e["set"])}
+        out.append((effective_from(e["id"]), s))
+    return out
 
 
 def capital() -> float:

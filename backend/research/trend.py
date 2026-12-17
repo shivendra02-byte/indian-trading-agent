@@ -27,7 +27,7 @@ signal off, filled at the next open).
 from __future__ import annotations
 
 import math
-from datetime import date
+from datetime import date, timedelta
 from itertools import product
 from typing import Callable
 
@@ -151,6 +151,21 @@ def intrabar_exit(t: dict, bar: dict, stop: float) -> tuple[float, str] | None:
     return None
 
 
+def _next_stop(t: dict, close: float, k: float, atr_now: float, stop: float, p: dict) -> float:
+    """Where the stop would move after this close: ``k`` ATR behind it (the paper's trail), or with
+    ``step_atr`` (17 Dec 2026, Auto-Tune) the initial stop shifted ``step_move_atr`` entry-ATR for every
+    full ``step_atr`` entry-ATR the best close has moved in our favour."""
+    sign = 1 if t["direction"] == "long" else -1
+    step = p.get("step_atr")
+    if not step:
+        return close - sign * k * atr_now
+    from backend.journal.simulate import step_stop
+    t["_best"] = max(t["_best"], close) if sign > 0 else min(t["_best"], close)
+    level = step_stop(t["stop"], t["entry_price"], t["_best"], close, sign, t["_risk_pts"] / k, float(step),
+                      p.get("step_move_atr"))
+    return stop if level is None else level
+
+
 def _set_target(t: dict, p: dict) -> None:
     r = p.get("target_r")
     if r and p.get("exit_check", "intrabar") == "intrabar":
@@ -211,7 +226,7 @@ def simulate_ewma(bars: list[dict], p: dict, symbol: str, ctx: dict,
                         trades.append(_close_trade(pos, bars[i + 1]["open"], dates[i + 1], "trailing_stop", ctx))
                         pos = None
                         continue
-            new_stop = closes[i] - sign * k * atrs[i]
+            new_stop = _next_stop(pos, closes[i], k, atrs[i], stop, p)
             stop = max(stop, new_stop) if sign > 0 else min(stop, new_stop)
             continue
         if end and dates[i] > end:
@@ -357,7 +372,7 @@ def simulate_tsmom(bars: list[dict], p: dict, symbol: str, ctx: dict,
                 if breach:
                     continue
             else:
-                new_stop = closes[i] - sign * k * atrs[i]
+                new_stop = _next_stop(pos, closes[i], k, atrs[i], stop, p)
                 if be_at is not None and pos["mfe_r"] >= float(be_at):
                     new_stop = max(new_stop, pos["entry_price"]) if sign > 0 else min(new_stop, pos["entry_price"])
                 stop = max(stop, new_stop) if sign > 0 else min(stop, new_stop)
@@ -681,6 +696,29 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
     return trades, states
 
 
+def run_versions(key: str, bars_for: Callable[[str], list[dict]], symbols: list[str] | None) -> tuple[list[dict], dict]:
+    """The live run over every settings version (``rcfg.versions``): a trade is followed to its end with
+    the settings it was entered under, so an approved change never moves the stop of an open trade. A new
+    version can't enter a market while a trade of an older one is still running there."""
+    versions = rcfg.versions(key)
+    if len(versions) == 1:
+        return run_trades(key, versions[0][1], bars_for=bars_for, symbols=symbols)
+    out: list[dict] = []
+    states: dict = {}
+    for n, (first, p) in enumerate(versions):
+        nxt = versions[n + 1][0] if n + 1 < len(versions) else None
+        last = (date.fromisoformat(nxt) - timedelta(days=1)).isoformat() if nxt else None
+        if first and last and last < first:
+            continue
+        rows, states = run_trades(key, p, first, last, bars_for=bars_for, symbols=symbols)
+        for t in sorted(rows, key=lambda r: r["entry_date"]):
+            clash = any(o["symbol"] == t["symbol"] and o.get("_v") != n
+                        and (o["status"] == "open" or o["exit_date"] > t["entry_date"]) for o in out)
+            if not clash:
+                out.append({**t, "_v": n})
+    return [{k: v for k, v in t.items() if k != "_v"} for t in out], states
+
+
 def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     """Re-run over stored daily bars (+ today's partial bar from hourly bars, so stops and targets
     are hit during the session). ``group`` ("nse" / "mcx") limits it to that exchange's instruments."""
@@ -688,7 +726,7 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     from backend.research.data import group_of
     p = rcfg.strategy(key)
     symbols = [s for s in p["instruments"] if group is None or group_of(s) == group]
-    trades, states = run_trades(key, p, bars_for=bars_with_today, symbols=symbols)
+    trades, states = run_versions(key, bars_with_today, symbols)
     synced = journal.sync(key, trades, rcfg.live_start(), symbols=symbols)
     out = {"status": "ok", **synced, "states": states}
     if (p.get("alerts") or {}).get("enabled"):

@@ -222,6 +222,13 @@ def _alert(text: str) -> str:
         return f"not sent: {type(exc).__name__}"
 
 
+def trail_text(cfg: dict) -> str:
+    if cfg.get("step_atr"):
+        return (f"Stop shifts {cfg.get('step_move_atr') or cfg['step_atr']:g} ATR for every {cfg['step_atr']:g} ATR "
+                f"in your favour")
+    return f"Trail {cfg['trail_atr']:g} ATR behind the best close"
+
+
 def entry_alert(p: dict) -> str:
     arrow = "LONG" if p["side"] == "long" else "SHORT"
     expiry = p["extra"].get("expiry")
@@ -232,7 +239,7 @@ def entry_alert(p: dict) -> str:
     return (f"📈 Momentum book — {arrow} {p['tradingsymbol']} (paper, rules only)\n"
             f"Entry ≈ {p['entry']:.2f} · stop {p['stop']:.2f} · {p['lots']} lot(s) × {p['lot_size']} "
             f"(risk {settings()['risk_per_trade_pct']:g}% of capital)\n"
-            f"Trail {settings()['trail_atr']:g} ATR behind the best close; exits on EMA reversal, leaving the "
+            f"{trail_text(settings())}; exits on EMA reversal, leaving the "
             f"top-{settings()['buffer_n']} group or after {settings()['max_hold_days']} days.\n"
             f"{out_by}"
             f"Rank #{p['extra'].get('rank')} · score {p['extra'].get('score')}")
@@ -241,6 +248,22 @@ def entry_alert(p: dict) -> str:
 def exit_alert(p: dict) -> str:
     return (f"🔚 Momentum book — exit {p['side']} {p['tradingsymbol']} at {p['exit_price']:.2f} "
             f"({p['exit_reason'].replace('_', ' ')}) · {p['pnl_r']:+.2f}R · ₹{p['pnl_inr']:,.0f}")
+
+
+EXIT_KEYS = ("trail_atr", "step_atr", "step_move_atr")
+
+
+def exit_rule_of(pos: dict, cfg: dict) -> dict:
+    """The trailing rule this position was opened with (17 Dec 2026); a position from before that gets
+    today's rule stored on it once."""
+    rule = (pos.get("extra") or {}).get("exit_rule")
+    if rule:
+        return rule
+    rule = {k: cfg.get(k) for k in EXIT_KEYS}
+    with get_db() as conn:
+        conn.execute("UPDATE momentum_positions SET extra = ? WHERE id = ?",
+                     (json.dumps({**(pos.get("extra") or {}), "exit_rule": rule}), pos["id"]))
+    return rule
 
 
 def hourly_run(now: datetime | None = None) -> dict:
@@ -261,7 +284,8 @@ def hourly_run(now: datetime | None = None) -> dict:
     closed, opened, skipped = [], [], {}
     for pos in positions("open"):
         expiry = contract_expiry(pos, now.date())
-        upd = rules.follow_to_expiry(pos, get_candles(pos["token"], "60minute", limit=200), cfg,
+        upd = rules.follow_to_expiry(pos, get_candles(pos["token"], "60minute", limit=200),
+                                     {**cfg, **exit_rule_of(pos, cfg)},
                                      expiry_exit_day(expiry, pos["entry_ts"]) if expiry else None,
                                      over=bool(expiry) and now.date().isoformat() > expiry)
         with get_db() as conn:
@@ -322,7 +346,8 @@ def hourly_run(now: datetime | None = None) -> dict:
                 continue
             extra = {"rank": row["rank"] if side == "long" else row["rank_from_bottom"], "score": row["score"],
                      "structure_level": trig["structure_level"], "pullback_extreme": trig["pullback_extreme"],
-                     "expiry": u.get("expiry")}
+                     "expiry": u.get("expiry"),
+                     "exit_rule": {k: cfg.get(k) for k in EXIT_KEYS}}
             with get_db() as conn:
                 cur = conn.execute(
                     "INSERT INTO momentum_positions (symbol, side, tradingsymbol, token, lot_size, lots, entry_ts, "

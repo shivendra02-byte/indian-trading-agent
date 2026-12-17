@@ -394,8 +394,11 @@ def _exit_line(rec: dict) -> str:
         return f"Exit: target or stop, otherwise at {html.escape(str(extra['exit_time']))} today (intraday)"
     if inst is None or inst.time_stop:
         return f"Time stop: close of {last}"
-    rule = cfg.exit_rule(rec["segment"])
-    if rule["mode"] == "breakeven_trail":
+    rule = extra.get("exit_rule") or cfg.exit_rule(rec["segment"])
+    if rule["mode"] == "step_trail":
+        how = (f"stop shifts {rule.get('step_move_atr') or rule['step_atr']:g} ATR for every "
+               f"{rule['step_atr']:g} ATR in your favour")
+    elif rule["mode"] == "breakeven_trail":
         how = (f"stop to breakeven at {rule['breakeven_at_r']:g}R, then trail {rule['trail_atr']:g} ATR "
                f"behind the best close")
     elif rule["mode"] == "breakeven":
