@@ -13,6 +13,7 @@ import { CalendarBanner } from "@/components/dashboard/CalendarBanner";
 import { ConcentrationWidget } from "@/components/dashboard/ConcentrationWidget";
 import { RegimeBadge } from "@/components/dashboard/RegimeBadge";
 import { TodayPnl } from "@/components/dashboard/TodayPnl";
+import { SystemPerformance } from "@/components/dashboard/SystemPerformance";
 import { useStoredValue } from "@/lib/stored";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
@@ -86,6 +87,9 @@ export default function DashboardPage() {
 
       {/* Today's P&L — your futures trades + the system's paper trades (asked 24 Nov 2026) */}
       <TodayPnl />
+
+      {/* How the system has done so far: numbers + running total (asked 17 Dec 2026) */}
+      <SystemPerformance />
 
       {/* The trading engine's NIFTY regime */}
       <RegimeBadge />
