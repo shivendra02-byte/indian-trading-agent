@@ -76,6 +76,22 @@ type TrendDays = {
   worst_day_r?: number;
   best_day_r?: number;
 };
+type ReclaimBlock = {
+  trades: number;
+  still_open: number;
+  months?: number;
+  win_rate?: number;
+  avg_r?: number;
+  margin_r?: number | null;
+  profit_factor?: number | null;
+  total_r?: number;
+  avg_cost_r?: number;
+};
+type Reclaim = {
+  groups: Record<string, ReclaimBlock>;
+  checks: { check: string; result: string; ok: boolean }[];
+  passed: boolean | null;
+};
 type Summary = {
   candidates: number;
   trades: number;
@@ -93,6 +109,7 @@ type Summary = {
   gap_stops_by_setup?: Record<string, Stats>;
   trend_days?: Record<string, TrendDays>;
   orb15_days?: Record<string, TrendDays>;
+  volume_reclaim?: Reclaim;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
   limitations: string[];
@@ -128,6 +145,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   sweep_proxy: "Liquidity sweep + reclaim, range only (stock futures 1H; MCX in the MCX replay) — shadow",
   trend_day_proxy: "Trend-day futures (NIFTY/BANKNIFTY + 3 stocks, 10-min, out by 15:15) — backtest only",
   orb15_proxy: "Opening range 30 min, 15-min entry: first breakout vs retest — backtest only",
+  volume_reclaim: "High-volume candle reclaim (daily, cash) vs normal volume — backtest only",
 };
 
 // Rule sets that only ever tested a retired strategy.
@@ -363,6 +381,58 @@ function DaysTable({ rows, title, note }: { rows: Record<string, TrendDays>; tit
   );
 }
 
+function ReclaimTable({ v }: { v: Reclaim }) {
+  const r = (x: number | null | undefined) => (x == null ? "—" : `${x > 0 ? "+" : ""}${x}`);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium">High-volume candle reclaim against its control, after costs</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              {["Group", "Trades", "Still open", "Win rate", "Avg R a trade", "± luck", "Profit factor", "Total R", "Costs a trade"].map((h) => (
+                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(v.groups).map(([name, b]) => (
+              <tr key={name} className="border-t">
+                <td className="py-1 pr-3">{name}</td>
+                <td className="py-1 pr-3">{b.trades}</td>
+                <td className="py-1 pr-3">{b.still_open}</td>
+                <td className="py-1 pr-3">{b.win_rate === undefined ? "—" : `${b.win_rate}%`}</td>
+                <td className="py-1 pr-3">{r(b.avg_r)}</td>
+                <td className="py-1 pr-3">{b.margin_r == null ? "—" : `±${b.margin_r}`}</td>
+                <td className="py-1 pr-3">{b.profit_factor ?? "—"}</td>
+                <td className="py-1 pr-3">{r(b.total_r)}</td>
+                <td className="py-1 pr-3">{b.avg_cost_r === undefined ? "—" : `${b.avg_cost_r}R`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {v.passed === null ? (
+        <p className="text-xs text-amber-600">Set a split date (2025-01-01) to judge this: the pass bar only counts signals after it.</p>
+      ) : (
+        <div className="text-xs">
+          <p className={v.passed ? "font-medium text-emerald-600" : "font-medium text-red-600"}>
+            {v.passed ? "Passes every check after the split" : "Does not pass after the split"}
+          </p>
+          <ul className="pl-4">
+            {v.checks.map((c) => (
+              <li key={c.check}>{c.ok ? "✓" : "✗"} {c.check}: {c.result}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">
+        “± luck” is how far the average could move by chance alone, counting each month&apos;s signals as one bet. A lead over the control smaller than that proves little.
+      </p>
+    </div>
+  );
+}
+
 function RunDetailCard({ run }: { run: RunDetail }) {
   const s = run.summary;
   if (!s) return null;
@@ -404,6 +474,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             note="A version and side passes only if it makes money in both periods and, after the split, averages at least +0.05R a trade on 30 or more days. “± luck” is how far the average could move by chance alone."
           />
         )}
+        {s.volume_reclaim && <ReclaimTable v={s.volume_reclaim} />}
         {s.by_period && <PeriodView p={s.by_period} />}
         {s.by_score_band && Object.keys(s.by_score_band).length > 0 && (
           <div>
