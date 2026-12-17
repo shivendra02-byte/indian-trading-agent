@@ -203,6 +203,33 @@ def _extra(st, key, default):
     return (st.model_extra or {}).get(key, default)
 
 
+def session_vwap(bars: Sequence[dict]) -> float | None:
+    """Average traded price of the last bar's session so far (typical price x volume), or None when
+    the bars are not intraday or carry no volume (index spot)."""
+    if not _is_intraday(bars):
+        return None
+    day = bars[-1]["ts"][:10]
+    value = volume = 0.0
+    for b in reversed(bars):
+        if b["ts"][:10] != day:
+            break
+        v = float(b.get("volume") or 0)
+        value += v * (b["high"] + b["low"] + b["close"]) / 3
+        volume += v
+    return value / volume if volume > 0 else None
+
+
+def _wrong_side_of_vwap(bars, st, s) -> str | None:
+    """17 Dec 2026 experiment (``vwap_side``, off live; "The Golden Nuggets", 2 May 2020: a stock that is
+    going up stays above its average traded price all day): why the signal fails, or None."""
+    if not _extra(st, "vwap_side", False):
+        return None
+    vwap = session_vwap(bars)
+    if vwap is None or s * (bars[-1]["close"] - vwap) > 0:
+        return None
+    return f"close {'below' if s > 0 else 'above'} the day's average traded price"
+
+
 # --- Stage 3: setup detection ----------------------------------------------------
 
 def _pullback(bars, ctx, s) -> tuple[bool, str, int, dict]:
@@ -251,6 +278,9 @@ def _pullback(bars, ctx, s) -> tuple[bool, str, int, dict]:
         return False, "no confirmed swing to define trend structure", 0, {}
     if any(s * (b["close"] - before[-1]) <= 0 for b in bars[last_peak_i:]):
         return False, "pullback broke trend structure", 0, {}
+    vwap_problem = _wrong_side_of_vwap(bars, st, s)
+    if vwap_problem:
+        return False, vwap_problem, 0, {}
     # 10 Dec 2026 experiment (``stop: pullback_low``): the stop goes under the pullback's own low
     # (the last ``touch_bars`` bars, signal bar included) instead of the last confirmed swing, which is often older and further.
     if _extra(st, "stop", "swing") == "pullback_low":
@@ -267,6 +297,29 @@ def _breakout(bars, ctx, s, volume_needed) -> tuple[bool, str, int, dict]:
     c, a = bars[-1]["close"], ctx["atr"][-1]
     if s * (c - level) <= 0:
         return False, f"no close beyond the {n}-bar {'high' if s > 0 else 'low'}", 0, {}
+    # 17 Dec 2026 experiments, all off live (rules from "The Golden Nuggets", Mitesh Patel's posts):
+    # ``max_box_atr``: "enter only when narrow range box breakout done with volume" (17 Jun 2020) — the
+    # ``lookback`` bars before the signal must span at most this many ATR (ATR before the signal bar).
+    before = ctx["atr"][-2] if len(ctx["atr"]) > 1 else None
+    max_box = _extra(st, "max_box_atr", None)
+    if max_box is not None and before:
+        width = (max(b["high"] for b in prior) - min(b["low"] for b in prior)) / before
+        if width > max_box:
+            return False, f"box {width:.1f} ATR wide (> {max_box}): not a narrow range", 0, {}
+    # ``stall_volume``: "very very high volume and still not able to move" (12 Aug 2020) — heavy volume with
+    # little progress from the previous close is a likely fake breakout.
+    stall = _extra(st, "stall_volume", None)
+    if stall is not None and before and ctx["vol_ratio"] >= stall:
+        moved = s * (c - bars[-2]["close"]) / before
+        if moved < float(_extra(st, "stall_min_move_atr", 0.5)):
+            return False, f"{ctx['vol_ratio']:.1f}x volume but only {moved:.1f} ATR of progress (fake breakout)", 0, {}
+    vwap_problem = _wrong_side_of_vwap(bars, st, s)
+    if vwap_problem:
+        return False, vwap_problem, 0, {}
+    # ``stop: breakout_bar``: "SL just little below / above breakout candle" (17 Jun 2020) instead of the
+    # last confirmed swing, which after a breakout is often more than ``max_stop_atr`` away.
+    if _extra(st, "stop", "swing") == "breakout_bar":
+        ctx["stop_anchor"] = bars[-1]["low"] if s > 0 else bars[-1]["high"]
     bonus = 5 if s * (c - level) >= _extra(st, "strong_close_atr", 0.25) * a else 0
     return True, "", bonus, {"volume": ctx["vol_ratio"] >= volume_needed}
 

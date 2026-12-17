@@ -440,6 +440,7 @@ class MarketDataScheduler:
                         self._research("mcx", now)
                     if interval in ("10minute", "60minute"):
                         self._my_trades(exchange, interval, now)
+                        self._missing_prices(exchange, interval, bar, now)
             self.last_results[job] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
             ran.append(job)
             if result.get("status") == "busy":
@@ -470,6 +471,17 @@ class MarketDataScheduler:
         except Exception as exc:  # never let it stop the scheduler
             result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
         self.last_results[f"my_trades:{exchange}"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
+
+    def _missing_prices(self, exchange: str, interval: str, bar: datetime, now: datetime) -> None:
+        """Telegram when an open trade you were told about gets no new bars (17 Dec 2026)."""
+        try:
+            from backend.marketdata.open_trades import warn_missing_prices
+            result = warn_missing_prices(exchange, interval, bar)
+        except Exception as exc:  # never let it stop the scheduler
+            result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+        self.last_results[f"missing_prices:{exchange}:{interval}"] = {"at": now.isoformat(timespec="seconds"),
+                                                                      **_brief(result)}
+
     def _watchdog(self, now: datetime, state: dict) -> None:
         """Telegram warning when the hourly scans go quiet during market hours (one per stall)."""
         from backend.watchdog import check_and_warn, stall_reason
@@ -689,7 +701,7 @@ class MarketDataScheduler:
 
 def _brief(result: dict) -> dict:
     keep = ("status", "reason", "series_synced", "candles_saved", "valid_setups", "above_60", "shortlisted",
-            "closed", "ai_status", "counts", "complete", "telegram", "new", "alert", "checked", "by_pattern", "moved", "hit")
+            "closed", "ai_status", "counts", "complete", "telegram", "new", "alert", "checked", "by_pattern", "moved", "hit", "warned")
     out = {k: result[k] for k in keep if k in result}
     if result.get("errors"):
         out["errors"] = result["errors"][:5]

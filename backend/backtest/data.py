@@ -125,6 +125,16 @@ def backfill_for_backtests(client, daily_years: float = HISTORY_DAILY_YEARS,
                         if (inst := spot_instrument(index))}
     except Exception:
         log.exception("10-minute history for the trend-day backtest was skipped")
+    fifteen_min = set()
+    try:   # 16 Dec 2026: the opening-range backtest with 15-minute entries
+        from backend.backtest.orb15 import INDICES, settings as orb15_settings
+        from backend.signals.orb import liquid_universe
+        fc = orb15_settings()
+        if fc["history_enabled"]:
+            fifteen_min |= {s["spot_token"] for s in liquid_universe(now.date(), fc["history_pool"])}
+            fifteen_min |= {inst["instrument_token"] for index in INDICES if (inst := spot_instrument(index))}
+    except Exception:
+        log.exception("15-minute history for the opening-range backtest was skipped")
     five_min = set()
     try:  # NIFTY option buying: 5-minute index history (same depth as the 10-minute history)
         from backend.signals.nifty_options import settings as opt_settings
@@ -149,6 +159,9 @@ def backfill_for_backtests(client, daily_years: float = HISTORY_DAILY_YEARS,
                     saved += backfill_series(client, token, "10minute", ten_min_start, now)
                     # nothing live keeps the stocks' 10-minute bars current any more: fill up to now
                     saved += sync_candles(client, token, "10minute", NSE, HISTORY_10MIN_MONTHS * 31, now=now)
+                if token in fifteen_min:
+                    saved += backfill_series(client, token, "15minute", ten_min_start, now)
+                    saved += sync_candles(client, token, "15minute", NSE, HISTORY_10MIN_MONTHS * 31, now=now)
                 if token in five_min:
                     saved += backfill_series(client, token, "5minute", ten_min_start, now)
             except Exception as exc:

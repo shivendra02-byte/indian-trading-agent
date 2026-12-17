@@ -48,6 +48,44 @@ trend_day:
   exit_time: "15:15"               # always out the same day
   skip_event_days: true            # RBI / Budget days
 
+# 30-minute opening range, 15-minute entries (asked 16 Dec 2026; backend/backtest/orb15.py, Rule
+# Backtest segment "orb15_proxy"). BACKTEST ONLY: no scan, journal or alert reads this block. The
+# values were fixed before the first run; don't tune them on its result.
+orb15:
+  history_enabled: true            # "Download history" keeps 15-minute bars for history_pool stocks + the indices
+  history_pool: 60                 # most liquid today; the test then picks the most liquid before its start date
+  stocks: 30
+  retest_bars: 3                   # the retest must come within 3 bars (45 minutes) of the breakout
+  last_signal: "13:30"             # end of the last bar that may signal (breakout and retest)
+  exit_time: "15:15"
+  target_r: 2.0                    # fixed target and fixed stop, the same for both versions
+  mid_stop_above_atr: 0.6          # stop = other side of the range; its middle when wider than this (daily ATR)
+  min_range_atr: 0.15
+  max_range_atr: 2.0
+  max_gap_pct: 8
+  atr_period: 14
+  skip_event_days: true            # RBI / Budget days
+
+# High-volume candle reclaim on daily cash bars (asked 17 Dec 2026; backend/backtest/volume_reclaim.py,
+# Rule Backtest segment "volume_reclaim"). BACKTEST ONLY: no scan, journal or alert reads this block. The
+# values were fixed before the first run; don't tune them on its result.
+volume_reclaim:
+  volume_mult: 2.0                 # a red day on at least 2x its 50-day average volume; below = the control
+  volume_avg_days: 50
+  lookback: 10                     # the first close above that day's high comes within 10 sessions
+  atr_period: 14
+  stop_buffer_atr: 0.25            # stop below the lowest low since the candle ...
+  min_stop_atr: 1.0                # ... at least 1 ATR from the entry
+  max_stop_pct: 8                  # ... and skipped when wider than 8%
+  target_r: 2.5                    # target and exit as the latest cash book (dip in a winner)
+  exit: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}
+  max_hold_bars: 60                # safety exit, as cash swing
+  max_entry_gap_days: 7            # no entry across a hole in the price history
+  min_turnover_cr: 50              # 20-day average turnover (NIFTY 500 stocks outside F&O: their own floor, 20 cr)
+  pass_bar:                        # judged only on signals from the split date on (use 2025-01-01)
+    min_trades: 100                # and: positive after costs, better than the control
+    min_profit_factor: 1.2
+
 strategies:
   # Sepp & Lucic (2026) "American" trend system: EWMA crossover with an ATR buffer to enter,
   # an ATR trailing stop, and an exit only when the stop is hit AND the signal is off.

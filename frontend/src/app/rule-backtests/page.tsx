@@ -70,10 +70,27 @@ type TrendDays = {
   trades?: number;
   winning_days_pct?: number;
   avg_r_per_trade?: number;
+  margin_r?: number | null;
   avg_r_per_day?: number;
   total_r?: number;
   worst_day_r?: number;
   best_day_r?: number;
+};
+type ReclaimBlock = {
+  trades: number;
+  still_open: number;
+  months?: number;
+  win_rate?: number;
+  avg_r?: number;
+  margin_r?: number | null;
+  profit_factor?: number | null;
+  total_r?: number;
+  avg_cost_r?: number;
+};
+type Reclaim = {
+  groups: Record<string, ReclaimBlock>;
+  checks: { check: string; result: string; ok: boolean }[];
+  passed: boolean | null;
 };
 type Summary = {
   candidates: number;
@@ -81,6 +98,7 @@ type Summary = {
   no_fill: number;
   symbols: number;
   groups: Record<string, Stats>;
+  after_costs?: { bps_per_side: number; groups: Record<string, Stats> };
   by_setup: Record<string, Stats>;
   by_regime: Record<string, Stats>;
   by_exit: Record<string, Stats>;
@@ -91,6 +109,8 @@ type Summary = {
   by_vol_state?: Record<string, Stats>;
   gap_stops_by_setup?: Record<string, Stats>;
   trend_days?: Record<string, TrendDays>;
+  orb15_days?: Record<string, TrendDays>;
+  volume_reclaim?: Reclaim;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
   limitations: string[];
@@ -125,6 +145,8 @@ const SEGMENT_LABEL: Record<string, string> = {
   rsi_fade_proxy: "RSI fade with 200-day filter (stock futures; MCX live) — shadow",
   sweep_proxy: "Liquidity sweep + reclaim, range only (stock futures 1H; MCX in the MCX replay) — shadow",
   trend_day_proxy: "Trend-day futures (NIFTY/BANKNIFTY + 3 stocks, 10-min, out by 15:15) — backtest only",
+  orb15_proxy: "Opening range 30 min, 15-min entry: first breakout vs retest — backtest only",
+  volume_reclaim: "High-volume candle reclaim (daily, cash) vs normal volume — backtest only",
 };
 
 // Rule sets that only ever tested a retired strategy.
@@ -320,16 +342,17 @@ function PeriodView({ p }: { p: { train: PeriodBlock; test: PeriodBlock; split_d
   );
 }
 
-function TrendDaysTable({ rows }: { rows: Record<string, TrendDays> }) {
+function DaysTable({ rows, title, note }: { rows: Record<string, TrendDays>; title: string; note: string }) {
+  const withMargin = Object.values(rows).some((d) => d.margin_r !== undefined);
   const r = (v: number | undefined) => (v === undefined ? "—" : `${v > 0 ? "+" : ""}${v}`);
   return (
     <div>
-      <p className="mb-1 text-xs font-medium">By trend day, after costs (the trades of one day are one bet)</p>
+      <p className="mb-1 text-xs font-medium">{title}</p>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
             <tr className="text-left text-muted-foreground">
-              {["Group", "Days", "Trades", "Winning days", "Avg R a trade", "Avg R a day", "Total R", "Worst day", "Best day"].map((h) => (
+              {["Group", "Days", "Trades", "Winning days", "Avg R a trade", ...(withMargin ? ["± luck"] : []), "Avg R a day", "Total R", "Worst day", "Best day"].map((h) => (
                 <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
               ))}
             </tr>
@@ -342,6 +365,7 @@ function TrendDaysTable({ rows }: { rows: Record<string, TrendDays> }) {
                 <td className="py-1 pr-3">{d.trades ?? "—"}</td>
                 <td className="py-1 pr-3">{d.winning_days_pct === undefined ? "—" : `${d.winning_days_pct}%`}</td>
                 <td className="py-1 pr-3">{r(d.avg_r_per_trade)}</td>
+                {withMargin && <td className="py-1 pr-3">{d.margin_r == null ? "—" : `±${d.margin_r}`}</td>}
                 <td className="py-1 pr-3">{r(d.avg_r_per_day)}</td>
                 <td className="py-1 pr-3">{r(d.total_r)}</td>
                 <td className="py-1 pr-3">{r(d.worst_day_r)}</td>
@@ -352,7 +376,59 @@ function TrendDaysTable({ rows }: { rows: Record<string, TrendDays> }) {
         </table>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        Worth a live trial only if the test half is positive after costs on at least 30 trend days and beats the control.
+        {note}
+      </p>
+    </div>
+  );
+}
+
+function ReclaimTable({ v }: { v: Reclaim }) {
+  const r = (x: number | null | undefined) => (x == null ? "—" : `${x > 0 ? "+" : ""}${x}`);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium">High-volume candle reclaim against its control, after costs</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              {["Group", "Trades", "Still open", "Win rate", "Avg R a trade", "± luck", "Profit factor", "Total R", "Costs a trade"].map((h) => (
+                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(v.groups).map(([name, b]) => (
+              <tr key={name} className="border-t">
+                <td className="py-1 pr-3">{name}</td>
+                <td className="py-1 pr-3">{b.trades}</td>
+                <td className="py-1 pr-3">{b.still_open}</td>
+                <td className="py-1 pr-3">{b.win_rate === undefined ? "—" : `${b.win_rate}%`}</td>
+                <td className="py-1 pr-3">{r(b.avg_r)}</td>
+                <td className="py-1 pr-3">{b.margin_r == null ? "—" : `±${b.margin_r}`}</td>
+                <td className="py-1 pr-3">{b.profit_factor ?? "—"}</td>
+                <td className="py-1 pr-3">{r(b.total_r)}</td>
+                <td className="py-1 pr-3">{b.avg_cost_r === undefined ? "—" : `${b.avg_cost_r}R`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {v.passed === null ? (
+        <p className="text-xs text-amber-600">Set a split date (2025-01-01) to judge this: the pass bar only counts signals after it.</p>
+      ) : (
+        <div className="text-xs">
+          <p className={v.passed ? "font-medium text-emerald-600" : "font-medium text-red-600"}>
+            {v.passed ? "Passes every check after the split" : "Does not pass after the split"}
+          </p>
+          <ul className="pl-4">
+            {v.checks.map((c) => (
+              <li key={c.check}>{c.ok ? "✓" : "✗"} {c.check}: {c.result}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">
+        “± luck” is how far the average could move by chance alone, counting each month&apos;s signals as one bet. A lead over the control smaller than that proves little.
       </p>
     </div>
   );
@@ -385,7 +461,30 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             One open trade per instrument: {s.stacked_signals ?? 0} signals on a stock already in a trade were left out.
           </p>
         )}
-        {s.trend_days && <TrendDaysTable rows={s.trend_days} />}
+        {s.after_costs && (
+          <div>
+            <p className="mb-1 text-xs font-medium">Shortlisted trades after costs ({s.after_costs.bps_per_side} bps a side)</p>
+            <StatsTable rows={Object.entries(s.after_costs.groups)} />
+            <p className="mt-1 text-xs text-muted-foreground">
+              The other tables are before costs. Compare rule sets on &quot;After the split&quot; here.
+            </p>
+          </div>
+        )}
+        {s.trend_days && (
+          <DaysTable
+            rows={s.trend_days}
+            title="By trend day, after costs (the trades of one day are one bet)"
+            note="Worth a live trial only if the test half is positive after costs on at least 30 trend days and beats the control."
+          />
+        )}
+        {s.orb15_days && (
+          <DaysTable
+            rows={s.orb15_days}
+            title="Opening range by version and side, after costs (each day counts once)"
+            note="A version and side passes only if it makes money in both periods and, after the split, averages at least +0.05R a trade on 30 or more days. “± luck” is how far the average could move by chance alone."
+          />
+        )}
+        {s.volume_reclaim && <ReclaimTable v={s.volume_reclaim} />}
         {s.by_period && <PeriodView p={s.by_period} />}
         {s.by_score_band && Object.keys(s.by_score_band).length > 0 && (
           <div>
