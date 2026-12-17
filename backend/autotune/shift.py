@@ -1,0 +1,102 @@
+"""Parameter shift table (17 Dec 2026): which settings walk-forward chose in each round, next to the live rules.
+Display only. Only settings that moved in at least one round become a row."""
+
+from __future__ import annotations
+
+from backend.autotune import spec as S
+
+# setting → (name, unit). A setting missing here shows its own key (a test keeps the list complete).
+NAMES = {
+    "skip": ("Left out", ""), "step": ("Stop shifts in steps", ""),
+    "exit.trail_atr": ("Trailing distance", " ATR"), "exit.breakeven_at_r": ("Stop to breakeven at", "R"),
+    "trail_atr": ("Trailing distance", " ATR"), "trail": ("2H trailing stop", ""), "stop_atr": ("Stop distance", " ATR"),
+    "target_r": ("Target", "R"), "entry_threshold": ("Signal needed to enter", ""),
+    "lookback_blend": ("Blended lookbacks", " blocks"), "slow": ("Slow average", " days"),
+    "entry_buffer_atr": ("Entry buffer", " ATR"), "pullback_touch_atr": ("Pullback comes within", " ATR of the 20 EMA"),
+    "structure_bars": ("Enter beyond the last", " bars"), "top_n": ("Strongest stocks used", ""),
+    "lookbacks_days": ("Ranked on the return over", " days"), "short_enabled": ("Shorts the weakest", ""),
+    "step_trail_r": ("Stop shifts in steps of", "R"), "take_profit_pct": ("Take profit at", "% of the credit"),
+    "stop_multiple": ("Stop at", "× the credit"), "short_delta": ("Short leg delta", ""),
+    "min_credit_ratio_single": ("Minimum credit (share of the width)", ""),
+    "intraday.h4_structure": ("4H higher lows needed", ""), "intraday.h4_check": ("4H trend check", ""),
+    "intraday.h1_trend_check": ("1H trend check", ""), "add_after_breakeven": ("Add-on after breakeven", ""),
+    "second_trade.enabled": ("Second trade at half size", ""), "min_stop_daily_atr": ("Stop no closer than", " daily ATR"),
+    "strategies.breakout.volume_multiplier": ("Breakout volume at least", "× normal"),
+    "liquidity_sweep.volume": ("Volume check on", ""), "liquidity_sweep.entry": ("Entry after", ""),
+    "strategies.pullback_wide.touch_tolerance_atr": ("Pullback comes within", " ATR of the 20 EMA"),
+    "strategies.pullback_wide.stop": ("Stop placed at", ""),
+}
+_WORDS = {"none": "no check", "reclaim": "the reclaim", "sweep": "the sweep bar", "confirm": "the next bar confirms",
+          "swing": "the last swing", "pullback_low": "the pullback's low"}
+_REPLACED_BY_STEP = {"exit.trail_atr", "exit.breakeven_at_r", "trail_atr"}
+
+
+def live_value(key: str, name: str):
+    """The live rules' value of one setting, None when it is off or not set."""
+    from backend.decision.config import exit_rule_for, get_config
+    spec = S.STRATEGIES[key]
+    if name == "skip":
+        return None
+    if name in (spec.get("base") or {}):
+        return spec["base"][name]
+    if spec["kind"] == "trend":
+        from backend.research.config import strategy
+        at = strategy(spec["research_key"])
+    elif name.startswith("exit."):
+        at, name = exit_rule_for(spec["block"].split(".")[1]), name[5:]
+    else:
+        at = get_config().model_dump(mode="json")
+        name = name if name.startswith("strategies.") else f"{spec['block']}.{name}"
+    for part in name.split("."):
+        at = at.get(part) if isinstance(at, dict) else getattr(at, part, None)
+    return at
+
+
+def _skip_text(blocks) -> str:
+    return "; ".join(" ".join(str(b[f]).replace("_", " ") + ("s" if f == "direction" else "")
+                              for f in ("regime", "symbol", "setup", "direction") if f in b) for b in blocks)
+
+
+def show(name: str, value) -> str:
+    if name == "skip":
+        return _skip_text(value) if value else "nothing extra"
+    if value is None:
+        return "none" if name == "target_r" else "off"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if name == "trail":
+        return f"{value['atr_mult']:g} ATR" if isinstance(value, dict) else str(value)
+    if isinstance(value, (list, tuple)):
+        text = "–".join(f"{v:.2f}" for v in value) if name == "short_delta" else ", ".join(f"{v:g}" for v in value)
+    elif isinstance(value, (int, float)):
+        text = f"{value:g}"
+    else:
+        text = _WORDS.get(str(value), str(value))
+    return text + NAMES.get(name, ("", ""))[1]
+
+
+def _step(change: dict, live: dict) -> str:
+    for p in ("exit.", ""):
+        size = change.get(f"{p}step_atr", live.get(f"{p}step_atr"))
+        if size:
+            move = change.get(f"{p}step_move_atr", live.get(f"{p}step_move_atr")) or size
+            return f"{move:g} ATR for every {size:g} ATR"
+    return "off"
+
+
+def table(key: str, picks: list[dict]) -> list[dict]:
+    """``picks``: the change chosen in each round ({} = the live rules). One row per setting that moved:
+    its live value, and per round the value used and whether it differs from live."""
+    names = list(dict.fromkeys("step" if n.split(".")[-1] in ("step_atr", "step_move_atr") else n for c in picks for n in c))
+    live = {n: live_value(key, n) for c in picks for n in c}
+    rows = []
+    for n in names:
+        now = _step({}, live) if n == "step" else show(n, live[n])
+        cells = []
+        for c in picks:
+            stepped = any(k.split(".")[-1] == "step_atr" for k in c)
+            text = (_step(c, live) if n == "step" else "not used" if stepped and n in _REPLACED_BY_STEP and n not in c
+                    else show(n, c[n]) if n in c else now)
+            cells.append({"value": text, "changed": text != now})
+        rows.append({"setting": NAMES.get(n, (n, ""))[0], "live": now, "rounds": cells})
+    return rows

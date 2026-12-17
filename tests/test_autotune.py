@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from backend import tuned
-from backend.autotune import checks, engine, promote, runner, spec as S, walk
+from backend.autotune import checks, engine, promote, runner, shift, spec as S, walk
 from backend.decision import config as dconf
 from tests._support import IsolatedStateTestCase
 
@@ -286,6 +286,56 @@ class WalkForwardTests(unittest.TestCase):
                          [("2021-02-01", "2023-01-31"), ("2023-02-01", "2025-01-31"), ("2025-02-01", "2026-12-16")])
 
 
+class WalkViewTests(unittest.TestCase):
+    """Fold visualizer, parameter shift table, illusion vs reality."""
+    year, run_it = WalkForwardTests.year, WalkForwardTests.run_it
+    LIMITS, MONTHS, NAMES = WalkForwardTests.LIMITS, WalkForwardTests.MONTHS, WalkForwardTests.NAMES
+
+    def test_illusion_compares_with_the_live_rules_on_the_same_rounds(self):
+        # A looked 0.5R better in 2022, then made nothing; the live rules made 0.1R throughout
+        live = [t for y in range(2022, 2026) for t in self.year(y, .1)]
+        w = self.run_it({"": live, "a": self.year(2022, .6) + self.year(2023, 0) + self.year(2024, 0) + self.year(2025, 0)})
+        x = w["illusion"]
+        self.assertEqual([r["past"]["avg_r"] for r in w["rounds"]], [.6, .3, .2])
+        self.assertEqual((x["before"], x["after"], x["live_before"], x["live_after"]), (.367, 0, .1, .1))
+        self.assertEqual((x["promised"], x["delivered"]), (.267, -.1))
+        same = self.run_it({"": live, "a": [{**t, "pnl_r": 0} for t in live]})["illusion"]
+        self.assertEqual((same["promised"], same["delivered"]), (0, 0))        # live rules kept: no illusion
+
+    def test_timeline_shows_what_is_still_missing(self):
+        live = self.year(2022, .1) + self.year(2023, .1) + self.year(2024, .1, 5)
+        w = self.run_it({"": live}, date(2025, 3, 31))
+        self.assertFalse(w["enough"])
+        self.assertEqual([(f["from"], f["to"], f["status"]) for f in w["folds"]],
+                         [("2023-01-01", "2023-12-31", "counted"), ("2024-01-01", "2024-12-31", "few"),
+                          ("2025-01-01", "2025-12-31", "coming"), ("2026-01-01", "2026-12-31", "coming")])
+        self.assertEqual(w["began"], "2022-01-01")
+
+    def test_shift_table(self):
+        rows = {r["setting"]: r for r in shift.table("trend_ewma", [
+            {}, {"target_r": 4.0}, {"skip": [{"symbol": "NIFTY"}, {"direction": "short"}]},
+            {"step_atr": .5, "step_move_atr": .75}, {"target_r": None}])}
+        self.assertEqual((rows["Target"]["live"], [c["value"] for c in rows["Target"]["rounds"]]),
+                         ("3R", ["3R", "4R", "3R", "3R", "none"]))
+        self.assertEqual([c["changed"] for c in rows["Target"]["rounds"]], [False, True, False, False, True])
+        self.assertEqual(rows["Left out"]["rounds"][2]["value"], "NIFTY; shorts")
+        self.assertEqual(rows["Stop shifts in steps"]["rounds"][3], {"value": "0.75 ATR for every 0.5 ATR", "changed": True})
+        self.assertEqual(shift.table("trend_ewma", [{}, {}]), [])
+
+    def test_a_stepped_stop_replaces_the_trail(self):
+        rows = {r["setting"]: r for r in shift.table("mcx_1h", [{"exit.trail_atr": 2.0}, {"exit.step_atr": 1.0}])}
+        self.assertEqual([rows["Trailing distance"]["live"], *[c["value"] for c in rows["Trailing distance"]["rounds"]]],
+                         ["1.5 ATR", "2 ATR", "not used"])
+
+    def test_every_fixed_version_reads_as_a_change_from_live(self):
+        for key, s in S.STRATEGIES.items():
+            for v in s["variants"]:
+                for n in v["set"]:
+                    self.assertTrue(n in shift.NAMES or n.endswith(("step_atr", "step_move_atr")), (key, n))
+                rows = shift.table(key, [v["set"]])
+                self.assertTrue(any(r["rounds"][0]["changed"] for r in rows), (key, v["key"], rows))
+
+
 class SpecTests(unittest.TestCase):
     def test_every_fixed_change_is_a_valid_rule_set(self):
         import yaml
@@ -455,7 +505,7 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("Keep the live rules (1 of", text)
         self.assertIn("AI review failed", text)
         workbook, versions = files[0]
-        for name in ("Summary", "Versions", "Checks", "Walk-forward", "Won and lost", "AI review", "About"):
+        for name in ("Summary", "Versions", "Checks", "Walk-forward", "Parameter shift", "Won and lost", "AI review", "About"):
             self.assertIn(f'name="{name}"', workbook)
         for v in S.STRATEGIES["trend_ewma"]["variants"]:
             self.assertIn(escape(v["label"]), versions)

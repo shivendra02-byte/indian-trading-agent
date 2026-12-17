@@ -95,25 +95,31 @@ def sheets(run: dict) -> list[tuple[str, list[list]]]:
         review += [[label, name, v[k], None] for k, name in (("earns", "What earns"), ("loses", "What loses"),
                                                              ("weakest", "Weakest part")) if v.get(k)]
         review += [[label, "Idea, needs a new rule (not tested)", i["idea"], i["why"]] for i in v["ideas"]]
-    walks = [["Strategy", "Test period", "To", "Chosen on earlier trades", "Earlier trades", "Trades re-tuned", "Avg R re-tuned",
-              "Total R re-tuned", "Trades live rules", "Avg R live rules", "Total R live rules", "Result"]]
+    walks = [["Strategy", "Test period", "To", "Chosen on earlier trades", "Earlier trades", "Avg R while tuning",
+              "Trades re-tuned", "Avg R re-tuned", "Total R re-tuned", "Trades live rules", "Avg R live rules", "Total R live rules", "Result"]]
     for r in results.values():
         w = r.get("walk")
         if not w:
             continue
         for x in w["rounds"]:
-            walks.append([r["label"], x["from"], x["to"], x["label"], x["past_trades"],
+            walks.append([r["label"], x["from"], x["to"], x["label"], x["past_trades"], x["past"].get("avg_r"),
                           *[x[p].get(k) for p in ("tuned", "live") for k in ("trades", "avg_r", "total_r")]])
         total = [w[p].get(k) for p in ("tuned", "live") for k in ("trades", "avg_r", "total_r")] if w["enough"] else [None] * 6
-        walks.append([r["label"], "All test periods", None, None, None, *total, w["text"]])
+        walks.append([r["label"], "All test periods", None, None, None, (w.get("illusion") or {}).get("before"), *total,
+                      w["text"]])
+    shifts = [["Strategy", "Setting", "Live rules now", "Test period", "Value used", "Differs from live"]]
+    for r in results.values():
+        w = r.get("walk") or {}
+        shifts += [[r["label"], s["setting"], s["live"], f"{x['from']} to {x['to']}", c["value"], "yes" if c["changed"] else "no"]
+                   for s in w.get("shift") or [] for x, c in zip(w["rounds"], s["rounds"])]
     about = [["Item", "Value"], ["Run", run["id"]], ["Status", run["status"]], ["Progress", run.get("progress")],
              ["Started", run.get("created_at")], ["Finished", run.get("finished_at")], ["Last day tested", params.get("end")],
              ["AI review", ai.get("status") or "not used"], ["AI model", ai.get("model")],
              *[["AI suggestion refused", f"{x['strategy']}: {x['why']}"] for x in ai.get("refused") or []],
              ["How to read it", "R is after costs. The best change is chosen on trades before the split only and judged on the "
                                 "later ones. First trades leave out add-ons on the same move."]]
-    return [("Summary", summary), ("Versions", versions), ("Checks", checks), ("Walk-forward", walks), ("Won and lost", groups),
-            ("AI review", review), ("About", about)]
+    return [("Summary", summary), ("Versions", versions), ("Checks", checks), ("Walk-forward", walks), ("Parameter shift", shifts),
+            ("Won and lost", groups), ("AI review", review), ("About", about)]
 
 
 def write_file(run: dict) -> str:

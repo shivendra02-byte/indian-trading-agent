@@ -33,6 +33,31 @@ def periods(first: date, end: date, train_months: int, test_months: int) -> list
     return out
 
 
+def _plan(first: date, spans: list, enough: list, live: list[dict], months: dict, need: int) -> dict:
+    """The timeline for the page: every finished test period, then the next ones until there are enough."""
+    folds = [{"from": a.isoformat(), "to": b.isoformat(), "status": "counted" if (a, b) in enough else "few",
+              "trades": sum(a.isoformat() <= r["date"] <= b.isoformat() for r in live)} for a, b in spans]
+    for i in range(len(spans), len(spans) + max(0, need - len(enough))):
+        a = _months(first, months["train_months"] + i * months["test_months"])
+        folds.append({"from": a.isoformat(), "to": (_months(a, months["test_months"]) - timedelta(days=1)).isoformat(),
+                      "status": "coming", "trades": sum(r["date"] >= a.isoformat() for r in live) if i == len(spans) else 0})
+    return {"began": first.isoformat(), "folds": folds}
+
+
+def _illusion(rounds: list[dict]) -> dict | None:
+    """What the choice looked like on the trades it was made on, next to what came after. Every round weighs by its
+    later trades on both sides. The live rules are the yardstick: if they dropped as much, the market changed,
+    not the tuning. promised / delivered = the advantage over the live rules before and after."""
+    use = [r for r in rounds if r["tuned"]["trades"] and r["live_past"]["trades"]]
+    n = sum(r["tuned"]["trades"] for r in use)
+    if not n:
+        return None
+    mean = {k: sum(r[k]["avg_r"] * r["tuned"]["trades"] for r in use) / n for k in ("past", "live_past", "tuned", "live")}
+    out = {"before": mean["past"], "after": mean["tuned"], "live_before": mean["live_past"], "live_after": mean["live"],
+           "promised": mean["past"] - mean["live_past"], "delivered": mean["tuned"] - mean["live"]}
+    return {k: round(v, 3) for k, v in out.items()}
+
+
 def _beyond_luck(tuned: list[dict], live: list[dict], z: float = 1.64) -> bool:
     """Is the monthly gap in R between the two larger than its own noise? Without a real advantage this says
     yes about 1 time in 20 or less."""
@@ -61,6 +86,7 @@ def walk(rows: dict[str, list[dict]], labels: dict[str, str], start: date, end: 
     def entered(trades, a, b):
         return [r for r in trades if a.isoformat() <= r["date"] <= b.isoformat()]
     good = [s for s in spans if len(entered(live, *s)) >= least]
+    out.update(_plan(date.fromisoformat(began), spans, good, live, months, need))
     if len(good) < need:
         few = len(spans) - len(good)
         return {**out, "text": f"Not enough history yet: {len(good)} of {need} test periods"
@@ -76,7 +102,8 @@ def walk(rows: dict[str, list[dict]], labels: dict[str, str], start: date, end: 
         tuned_all += tuned
         live_all += base
         out["rounds"].append({"from": a.isoformat(), "to": b.isoformat(), "pick": pick, "label": labels[pick],
-                              "past_trades": past[pick]["trades"], "tuned": stats(tuned), "live": stats(base)})
+                              "past_trades": past[pick]["trades"], "past": past[pick], "live_past": past[""],
+                              "tuned": stats(tuned), "live": stats(base)})
     t, v = stats(tuned_all), stats(live_all)
     n = len(good)
     better = sum((r["tuned"].get("avg_r") or 0) > r["live"]["avg_r"] for r in out["rounds"])
@@ -92,4 +119,4 @@ def walk(rows: dict[str, list[dict]], labels: dict[str, str], start: date, end: 
     if won and (t.get("avg_r") or 0) <= 0:
         text += " It still lost money after costs."
     return {**out, "enough": True, "won": won, "better": better, "tuned": t, "live": v, "text": text,
-            "same_choice": {"label": labels[usual], "rounds": times}}
+            "illusion": _illusion(out["rounds"]), "same_choice": {"label": labels[usual], "rounds": times}}

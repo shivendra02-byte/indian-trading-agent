@@ -13,7 +13,7 @@ from typing import Callable
 
 import yaml
 
-from backend.autotune import checks, report, runner, spec as S, walk
+from backend.autotune import checks, report, runner, shift, spec as S, walk
 from backend.db import get_db
 
 log = logging.getLogger(__name__)
@@ -176,6 +176,8 @@ def execute(run_id: int, keys: list[str], use_ai: bool, end: date, run_fn=None,
             _add(res, rows[key], versions, out[1:], dates["split"])
             names = {"": "Live rules", **{v["key"]: v["label"] for v in versions}}
             res["walk"] = walk.walk(rows[key], names, date.fromisoformat(dates["start"]), end, dates, cfg["walk_forward"])
+            changes = {"": {}, **{v["key"]: v["change"] for v in versions}}
+            res["walk"]["shift"] = shift.table(key, [changes[r["pick"]] for r in res["walk"]["rounds"]])
             _save(run_id, results=results)
 
         if use_ai and any(r.get("baseline") for r in results.values()):

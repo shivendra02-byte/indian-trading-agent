@@ -14,6 +14,7 @@ import {
   stopAutoTuneShadow,
   updateAutoTuneShadow,
 } from "@/lib/api";
+import { Cells, signed, tone, WalkForward, type Stats, type Walk } from "@/components/autotune/WalkForward";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,14 +22,6 @@ import { errorMessage } from "@/lib/utils";
 
 // Auto-Tune (17 Dec 2026). Backtests only: a live rule changes when you merge the pull request and update the server.
 
-type Stats = {
-  trades: number;
-  win_rate?: number;
-  avg_r?: number;
-  total_r?: number;
-  profit_factor?: number | null;
-  max_drawdown_r?: number;
-};
 type Result = { all: Stats; train: Stats; test: Stats };
 type Version = {
   key: string;
@@ -48,13 +41,6 @@ type Verdict = {
   tried?: number;
   luck_r?: number | null;
   not_live_reason?: string | null;
-};
-type Walk = {
-  enough: boolean;
-  text: string;
-  rounds: { from: string; to: string; label: string; tuned: Stats; live: Stats }[];
-  tuned?: Stats;
-  live?: Stats;
 };
 type Group = { name: string; train: Stats; test: Stats };
 type Review = { earns: string; loses: string; weakest: string; ideas: { idea: string; why: string }[] };
@@ -105,20 +91,6 @@ type Overview = {
 const STATUS: Record<string, string> = { shadow: "in shadow", pull_request: "pull request open", stopped: "stopped" };
 
 const num = (v: number | null | undefined, digits = 2) => (v === null || v === undefined ? "–" : v.toFixed(digits));
-const signed = (v: number | null | undefined, digits = 3) =>
-  v === null || v === undefined ? "–" : `${v > 0 ? "+" : ""}${v.toFixed(digits)}`;
-const tone = (v: number | null | undefined) =>
-  !v ? "" : v > 0 ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400";
-
-function Cells({ s }: { s?: Stats }) {
-  return (
-    <>
-      <td className="py-1 pr-3 text-right">{s?.trades ?? "–"}</td>
-      <td className={`py-1 pr-3 text-right ${tone(s?.avg_r)}`}>{signed(s?.avg_r)}</td>
-    </>
-  );
-}
-
 function VersionRow({ name, note, r, error, strong }: { name: string; note?: string; r?: Result | null; error?: string; strong?: boolean }) {
   return (
     <tr className={`border-b last:border-0 ${strong ? "font-medium" : ""}`}>
@@ -194,56 +166,6 @@ function AiReview({ v }: { v: Review }) {
           </ul>
         </>
       )}
-    </div>
-  );
-}
-
-function WalkForward({ w }: { w: Walk }) {
-  if (!w.enough) {
-    return (
-      <p className="text-sm">
-        <span className="font-medium">Walk-forward:</span> <span className="text-muted-foreground">{w.text}</span>
-      </p>
-    );
-  }
-  return (
-    <div className="space-y-2 rounded border p-3 text-sm">
-      <p className="font-medium">Walk-forward</p>
-      <p>{w.text}</p>
-      <div className="overflow-x-auto">
-        <table className="w-full">
-          <thead className="text-xs text-muted-foreground">
-            <tr className="border-b text-right">
-              <th className="py-1 pr-3 text-left">Test period</th>
-              <th className="py-1 pr-3 text-left">Chosen on earlier trades</th>
-              <th className="py-1 pr-3">Trades</th>
-              <th className="py-1 pr-3">Avg R</th>
-              <th className="py-1 pr-3">Live trades</th>
-              <th className="py-1 pr-3">Live avg R</th>
-            </tr>
-          </thead>
-          <tbody>
-            {w.rounds.map((x) => (
-              <tr key={x.from} className="border-b">
-                <td className="py-1 pr-3">{x.from.slice(0, 7)} to {x.to.slice(0, 7)}</td>
-                <td className="min-w-40 !whitespace-normal py-1 pr-3">{x.label}</td>
-                <Cells s={x.tuned} />
-                <Cells s={x.live} />
-              </tr>
-            ))}
-            <tr className="font-medium">
-              <td className="py-1 pr-3">All test periods</td>
-              <td />
-              <Cells s={w.tuned} />
-              <Cells s={w.live} />
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Each round chooses on closed trades from before its period, then counts only that period. AI suggestions are left out. For
-        information only: it doesn&apos;t change the checks below.
-      </p>
     </div>
   );
 }
