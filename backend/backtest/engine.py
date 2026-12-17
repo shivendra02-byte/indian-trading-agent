@@ -43,7 +43,7 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("winner_dip", "lowvol_mom", "stock_futures_proxy", "index_futures_proxy", "rsi_fade_proxy",
             "cash_swing", "sector_leaders", "fhm_proxy", "sweep_proxy", "trend_day_proxy",
-            "orb15_proxy")
+            "orb15_proxy", "volume_reclaim")
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy",
                     "nr7_proxy")
 _COMMON = [
@@ -53,7 +53,8 @@ _COMMON = [
 _SURVIVORSHIP = "Universe is today's F&O list: stocks removed from F&O in the past are missing (survivorship bias)."
 _SURVIVORSHIP_CASH = ("Universe is today's F&O list plus today's NIFTY 500: stocks that left either list in the past "
                       "are missing, so results look better than they really were (survivorship bias).")
-CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders")
+CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders",
+                  "volume_reclaim")
 
 
 def _daily_atr_of(daily: list[dict] | None) -> float | None:
@@ -157,6 +158,19 @@ LIMITATIONS = {
         "Futures are approximated by the index / spot stock, because expired contracts cannot be downloaded; no "
         "bid-ask spreads, F&O ban list, lot sizing or results dates.",
         "RBI and Budget days are skipped. Portfolio limits are not applied: live could take only a few of these a day."],
+    "volume_reclaim": [
+        "Backtest only: nothing live trades this. Settings: volume_reclaim in config/research.yaml (the rule set "
+        "chosen here only changes NIFTY's regime label).",
+        "The headline counts the high-volume version; the control (the same rules on red candles with normal volume) "
+        "is shown under shadow setups and in the reclaim table, never added to it.",
+        "R is after costs (cost_bps.cash in config/research.yaml: 12 bps a side).",
+        _SURVIVORSHIP_CASH,
+        "Daily bars only: entry at the next session's open, and a day that touches both the stop and the target "
+        "counts as a stop.",
+        "Daily history is about 3 years on a fresh download: a stock without enough bars before the start date is "
+        "tested from a later date (the funnel counts them).",
+        "No company results dates, surveillance lists or RBI / Budget filter. Portfolio limits are not applied: live "
+        "could take only a few of these at a time."],
     "orb_proxy": [
         "Stocks in play (7 Dec 2026): each day the top in_play_size of the candidate_pool most liquid F&O stocks "
         "(today's turnover ranking: survivorship bias) by relative opening volume.",
@@ -1556,6 +1570,7 @@ _SHORTLIST = {
     "fhm_proxy": ("index_futures", "ts"),
     "trend_day_proxy": ("stock_futures", "ts"),
     "orb15_proxy": ("stock_futures", "ts"),
+    "volume_reclaim": ("cash_swing", "ts"),
 }
 OPEN_FOREVER = "9999-12-31"
 
@@ -2007,6 +2022,7 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         "stacked_signals": sum(1 for t in trades_all if t.get("stacked_all")),
         **({"trend_days": trend_day_summary(trades, split_date)} if segment == "trend_day_proxy" else {}),
         **({"orb15_days": orb15_summary(trades, split_date)} if segment == "orb15_proxy" else {}),
+        **({"volume_reclaim": volume_reclaim_summary(trades, split_date)} if segment == "volume_reclaim" else {}),
         **({"premium": premium_summary(closed)} if segment == "nifty_options_proxy" else {}),
     }
 
@@ -2030,6 +2046,17 @@ def orb15_summary(trades: list[dict], split_date: str | None) -> dict:
 def run_orb15(*args, **kw) -> list[dict]:
     """30-minute opening range, 15-minute entries (16 Dec 2026): ``backend/backtest/orb15.py``."""
     from backend.backtest.orb15 import run
+    return run(*args, **kw)
+
+
+def volume_reclaim_summary(trades: list[dict], split_date: str | None) -> dict:
+    from backend.backtest.volume_reclaim import reclaim_summary
+    return reclaim_summary(trades, split_date)
+
+
+def run_volume_reclaim(*args, **kw) -> list[dict]:
+    """High-volume candle reclaim, daily cash bars (17 Dec 2026): ``backend/backtest/volume_reclaim.py``."""
+    from backend.backtest.volume_reclaim import run
     return run(*args, **kw)
 
 
@@ -2156,6 +2183,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7,
                       "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm,
                       "sweep_proxy": run_sweep, "trend_day_proxy": run_trend_day, "orb15_proxy": run_orb15,
+                      "volume_reclaim": run_volume_reclaim,
                       "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom,
                       "sector_leaders": run_sector_leaders}[segment]
             funnel = Funnel()
@@ -2169,17 +2197,22 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
                             else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "trend_day_proxy",
-                                                                  "orb15_proxy")
+                                                                  "orb15_proxy", "volume_reclaim")
                             # every NIFTY option signal is a trade (one book per setup); the option
                             # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
                             else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"
                             else instrument_or_live(block_name).shortlist_per_scan)
                 stacking = apply_position_books(trades, per_scan, scan_key)
             summary = summarize(trades, segment, split_date.isoformat() if split_date else None)
+            if segment == "volume_reclaim":     # its own exit, from config/research.yaml
+                from backend.backtest.volume_reclaim import settings as reclaim_settings
+                exit_mode = reclaim_settings()["exit"].get("mode", "fixed")
+            else:
+                exit_mode = exit_rule_for(SEGMENT_INSTRUMENT.get(segment, segment))["mode"]
             summary.update({"symbols": len(symbols), "rule_version": get_config().rule_version,
                             "one_open_trade_per_instrument": stacking is not None, "stacking": stacking,
                             "daily_only": daily_only, "funnel": funnel.as_dict(),
-                            "exit_mode": exit_rule_for(SEGMENT_INSTRUMENT.get(segment, segment))["mode"]})
+                            "exit_mode": exit_mode})
             _update(run_id, status="done", progress="done", summary=summary, trades=trades)
             return summary
         except Exception as exc:

@@ -34,6 +34,8 @@ export function setupName(setup: string | null | undefined, direction?: string |
   if (setup === "first_hour_break") return "first-hour break (control)";
   if (setup === "orb15_first") return "opening range, first breakout";
   if (setup === "orb15_retest") return "opening range, retest";
+  if (setup === "vol_reclaim") return "high-volume candle reclaim";
+  if (setup === "any_reclaim") return "normal-volume reclaim (control)";
   if (setup === "trendline_bounce") return "trendline bounce";
   if (setup === "trendline_break") return direction === "short" ? "trendline breakdown" : "trendline break";
   if (setup === "triangle_breakout") return "triangle breakout";
