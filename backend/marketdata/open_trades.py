@@ -39,27 +39,15 @@ def _journal_trades() -> list[dict]:
 
 
 def _momentum_trades() -> list[dict]:
-    from backend.momentum.book import positions, settings
+    from backend.decision.config import get_config
+    from backend.momentum.book import contract_expiry, positions, settings
     if not settings()["enabled"]:
         return []
-    from backend.db import get_db
-    from backend.decision.config import get_config
-    from backend.marketdata.store import ensure_marketdata_tables
-    ensure_marketdata_tables()
     live = not get_config().global_.is_shadow("momentum", "momentum")
-    held = [p for p in positions("open") if p.get("token")]
-    with get_db() as conn:
-        expiry = {r["instrument_token"]: r["expiry"] for r in conn.execute(
-            "SELECT instrument_token, expiry FROM instruments WHERE segment = 'NFO-FUT'")}
-
-    def ends(p: dict) -> str | None:
-        """The table has no expiry; a contract gone from the daily Kite list expired after its last bar."""
-        if p["token"] in expiry or not expiry:
-            return expiry.get(p["token"])
-        return (p["last_ts"] or p["entry_ts"])[:10]
     return [{"contract": p["tradingsymbol"] or p["symbol"], "token": p["token"], "interval": "60minute",
-             "exchange": "NSE", "expiry": ends(p), "since": p["entry_ts"], "direction": p["side"],
-             "book": "Momentum book", "told": live} for p in held]
+             "exchange": "NSE", "expiry": contract_expiry(p, date.today()), "since": p["entry_ts"],
+             "direction": p["side"], "book": "Momentum book", "told": live}
+            for p in positions("open") if p.get("token")]
 
 
 def _my_trades() -> list[dict]:

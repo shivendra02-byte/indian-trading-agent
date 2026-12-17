@@ -29,7 +29,7 @@ from backend.signals.indicators import atr
 
 LIMITATIONS = [
     "Survivorship: today's F&O stock list is used for the whole period.",
-    "Spot prices stand in for futures (no rollover or basis).",
+    "Spot prices stand in for futures (no rollover or basis; the live exit before contract expiry is not modelled).",
     "No lot sizes: every trade risks the same 1R; the live book skips stocks where one lot risks more than 1%.",
     "No historical F&O ban list, results dates or open interest; no costs.",
 ]
