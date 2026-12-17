@@ -169,8 +169,9 @@ def _readme(kind: str, now: datetime, details: dict) -> str:
 
 
 def send_to_telegram(path: str, caption: str) -> dict:
-    """Upload a backup file to the configured Telegram chat (sendDocument)."""
+    """Upload a file to the configured Telegram chat (sendDocument)."""
     import json
+    import mimetypes
     import urllib.request
     import uuid
 
@@ -184,13 +185,14 @@ def send_to_telegram(path: str, caption: str) -> dict:
     except telegram.TelegramConfigError as exc:
         return {"status": "not_sent", "reason": str(exc)}
     boundary = uuid.uuid4().hex
+    mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
     with open(path, "rb") as fh:
         payload = fh.read()
     parts = []
     for field, value in (("chat_id", chat_id), ("caption", caption[:1000])):
         parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{value}\r\n'.encode())
     parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="document"; '
-                  f'filename="{os.path.basename(path)}"\r\nContent-Type: application/zip\r\n\r\n').encode())
+                  f'filename="{os.path.basename(path)}"\r\nContent-Type: {mime}\r\n\r\n').encode())
     body = b"".join(parts) + payload + f"\r\n--{boundary}--\r\n".encode()
     request = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/sendDocument", data=body, method="POST",

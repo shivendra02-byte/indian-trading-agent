@@ -1,0 +1,126 @@
+"""The Telegram message and the Excel file sent when an Auto-Tune run ends (17 Dec 2026). Read-only: it
+only describes a stored run, and a failed send never changes the run."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+
+log = logging.getLogger(__name__)
+HEAD = {"done": "finished", "error": "stopped on an error", "interrupted": "was cut off by a server restart"}
+PARTS = (("all", "Whole period, every trade"), ("train", "Before the split, first trades"),
+         ("test", "After the split, first trades"), ("test_without_best_symbol", "After the split, without the best instrument"),
+         ("test_without_best_year", "After the split, without the best year"))
+STATS = ("trades", "win_rate", "avg_r", "total_r", "profit_factor", "max_drawdown_r", "left_out")
+
+
+def _line(name: str, s: dict | None) -> str:
+    if not (s or {}).get("trades"):
+        return f"{name}: no trades after the split"
+    return f"{name}: {s['avg_r']:+.2f}R over {s['trades']} trades after the split"
+
+
+def message(run: dict) -> str:
+    """Plain text, short enough for one Telegram message (4,096 characters)."""
+    out = [f"🔧 Auto-Tune run {run['id']} {HEAD.get(run['status'], run['status'])}"]
+    if run["status"] != "done":
+        out.append(str(run.get("progress") or "")[:200])
+    results = run.get("results") or {}
+    if run["status"] == "done":
+        passed = sum(bool((r.get("verdict") or {}).get("passed")) for r in results.values())
+        out.append(f"{passed} of {len(results)} strategies have a change that passed every check. R is after costs.")
+    for r in results.values():
+        out += ["", r["label"]]
+        if r.get("error"):
+            out.append(f"Could not be tested: {r['error'][:120]}")
+            continue
+        if not r.get("baseline"):
+            out.append("Not tested yet")
+            continue
+        out.append(_line("Live rules", r["baseline"]["test"]))
+        v = r.get("verdict")
+        if not v:
+            out.append("Changes not judged: the run did not finish")
+            continue
+        best = next((x for x in r["versions"] if x["key"] == v.get("version")), None)
+        if best:
+            out.append(_line(f"Best change, {best['label'][:60]}", best["result"]["test"]))
+        failed = sum(not c["ok"] for c in v.get("checks") or [])
+        out.append("✅ Passed every check: you can approve it for shadow" if v["passed"] else
+                   f"Keep the live rules ({failed} of {len(v['checks'])} checks failed)" if best else
+                   "Keep the live rules (no change was better before the split)")
+    ai = (run.get("ai") or {}).get("status")
+    if ai and ai != "ok":
+        out += ["", f"AI suggestions {ai}"]
+    return "\n".join(out)[:4000]
+
+
+def sheets(run: dict) -> list[tuple[str, list[list]]]:
+    results, params = run.get("results") or {}, run.get("params") or {}
+    summary = [["Strategy", "Tested from", "Split", "Best change", "Passed", "Versions tried so far",
+                "Average R luck alone could show", "Can't go live from here because", "Result"]]
+    versions = [["Strategy", "Version", "Source", "Change", "Period", "Trades", "Win %", "Avg R", "Total R", "Profit factor",
+                 "Max drawdown R", "Left out", "AI reason or error"]]
+    checks = [["Strategy", "Best change", "Check", "Passed", "Detail"]]
+    for r in results.values():
+        v = r.get("verdict") or {}
+        summary.append([r["label"], r.get("start"), r.get("split"), v.get("label"), {True: "yes", False: "no"}.get(v.get("passed")),
+                        v.get("tried"), v.get("luck_r"), v.get("not_live_reason"), r.get("error") or v.get("text") or "not judged"])
+        rows = [{"label": "Live rules", "source": "live", "change": {}, "result": r["baseline"]}] if r.get("baseline") else []
+        for x in rows + (r.get("versions") or []):
+            lead, note = [r["label"], x["label"], x["source"], json.dumps(x["change"])], x.get("error") or x.get("reason")
+            if not x.get("result"):
+                versions.append([*lead, "", *[None] * len(STATS), note])
+            for part, name in PARTS:
+                if s := (x.get("result") or {}).get(part):
+                    versions.append([*lead, name, *[s.get(k) for k in STATS], note])
+        checks += [[r["label"], v["label"], c["check"], "yes" if c["ok"] else "no", c["detail"]] for c in v.get("checks") or []]
+    ai = run.get("ai") or {}
+    about = [["Item", "Value"], ["Run", run["id"]], ["Status", run["status"]], ["Progress", run.get("progress")],
+             ["Started", run.get("created_at")], ["Finished", run.get("finished_at")], ["Last day tested", params.get("end")],
+             ["AI suggestions", ai.get("status") or "not used"], ["AI model", ai.get("model")],
+             *[["AI suggestion refused", f"{x['strategy']}: {x['why']}"] for x in ai.get("refused") or []],
+             ["How to read it", "R is after costs. The best change is chosen on trades before the split only and judged on the "
+                                "later ones. First trades leave out add-ons on the same move."]]
+    return [("Summary", summary), ("Versions", versions), ("Checks", checks), ("About", about)]
+
+
+def write_file(run: dict) -> str:
+    from backend.backtest.batch import export_dir, write_workbook
+    path = os.path.join(export_dir(), f"auto-tune-run-{run['id']}.xlsx")
+    write_workbook(path, sheets(run))
+    os.chmod(path, 0o600)
+    return path
+
+
+def send(run_id: int) -> dict:
+    """Message, then the file. Each is tried on its own; nothing raises."""
+    from backend.autotune import engine
+    from backend.backup import send_to_telegram
+    from backend.notifications.telegram import TelegramConfigError, send_message
+    out = {}
+    try:
+        run = engine.get_run(run_id)
+        try:
+            send_message(message(run))
+            out["message"] = "sent"
+        except TelegramConfigError as exc:
+            return {"message": str(exc)}
+        except Exception as exc:
+            out["message"] = f"failed: {type(exc).__name__}"
+        if any(r.get("baseline") or r.get("error") for r in (run.get("results") or {}).values()):
+            out["file"] = send_to_telegram(write_file(run), f"Auto-Tune run {run_id}: every version, before and after the split, "
+                                                            f"and the checks")["status"]
+    except Exception as exc:
+        log.exception("auto-tune report failed")
+        out["error"] = type(exc).__name__
+    log.info("auto-tune run %s report: %s", run_id, out)
+    return out
+
+
+def send_later(run_ids: list[int]) -> None:
+    """At startup: a slow or unreachable Telegram must not hold up the server."""
+    if run_ids:
+        threading.Thread(target=lambda: [send(i) for i in run_ids], daemon=True, name="autotune-report").start()

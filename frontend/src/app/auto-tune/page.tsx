@@ -302,7 +302,7 @@ export default function AutoTunePage() {
   const start = () => {
     setShown(null);
     const keys = (data?.strategies ?? []).map((s) => s.key).filter((k) => !off.includes(k));
-    act(() => startAutoTune({ strategies: keys, use_ai: useAi }), "Auto-Tune started. You can leave this page.",
+    act(() => startAutoTune({ strategies: keys, use_ai: useAi }), "Auto-Tune started. You can leave this page; with Telegram set up, the results are sent there.",
         "Could not start Auto-Tune");
   };
   const challenger = (what: "live" | "stop", c: Challenger) =>

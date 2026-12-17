@@ -11,6 +11,7 @@ import random
 import tempfile
 import unittest
 import urllib.error
+from xml.sax.saxutils import escape
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -345,6 +346,63 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
         res = engine.execute(rid, ["momentum", "trend_ewma"], False, date(2026, 12, 16), fake)
         self.assertIn("no history", res["momentum"]["error"])
         self.assertIn("Keep the live rules", res["trend_ewma"]["verdict"]["text"])
+
+    def test_finished_run_is_sent_with_its_file(self):
+        import zipfile
+        rid, _ = self.run_it(llm=lambda p: ("no json", "m"))
+        files = []
+
+        def upload(path, caption):
+            with zipfile.ZipFile(path) as z:
+                files.append([z.read(n).decode() for n in ["xl/workbook.xml", "xl/worksheets/sheet2.xml"]])
+            return {"status": "sent"}
+        with mock.patch("backend.notifications.telegram.send_message") as msg, \
+                mock.patch("backend.backup.send_to_telegram", side_effect=upload), \
+                mock.patch.object(engine, "execute"):
+            engine._safely(rid)
+        text = msg.call_args[0][0]
+        self.assertIn("finished", text)
+        self.assertIn("Live rules: +0.10R over 28 trades after the split", text)
+        self.assertIn("Keep the live rules (1 of", text)
+        self.assertIn("AI suggestions failed", text)
+        workbook, versions = files[0]
+        for name in ("Summary", "Versions", "Checks", "About"):
+            self.assertIn(f'name="{name}"', workbook)
+        for v in S.STRATEGIES["trend_ewma"]["variants"]:
+            self.assertIn(escape(v["label"]), versions)
+
+    def test_failed_run_and_restart_are_reported_but_stop_is_not(self):
+        engine.ensure_tables()
+        from backend.db import get_db
+
+        def new():
+            with get_db() as conn:
+                return conn.execute("INSERT INTO autotune_runs (status, results) VALUES ('running', '{}')").lastrowid
+        for exc, sent in ((ValueError("bad"), 1), (engine.Cancelled(), 0)):
+            with mock.patch("backend.notifications.telegram.send_message") as msg, \
+                    mock.patch.object(engine, "execute", side_effect=exc):
+                engine._safely(new())
+            self.assertEqual(msg.call_count, sent)
+        rid = new()
+        with mock.patch.object(engine.report, "send_later") as later:
+            engine.recover_interrupted()
+            later.assert_called_once_with([rid])
+        self.assertIn("server restart", engine.report.message(engine.get_run(rid)))
+
+    def test_telegram_trouble_never_changes_the_run(self):
+        rid, _ = self.run_it()
+        with mock.patch.object(engine, "execute"):
+            engine._safely(rid)                                   # Telegram not set up
+            with mock.patch("backend.notifications.telegram.send_message", side_effect=OSError), \
+                    mock.patch("backend.backup.send_to_telegram", side_effect=OSError):
+                engine._safely(rid)
+        self.assertEqual(engine.get_run(rid)["status"], "done")
+
+    def test_message_fits_telegram_with_every_strategy(self):
+        _, run = self.run_it()
+        one = {**run["results"]["trend_ewma"], "label": "x" * 60}
+        text = engine.report.message({**run, "results": {k: one for k in S.STRATEGIES}})
+        self.assertLess(len(text), 4000)
 
     def test_retired_and_shared_settings_cannot_go_live(self):
         self.assertIn("retired", S.step_is_test_only("sweep_trend", {"exit.step_atr": 0.5}))

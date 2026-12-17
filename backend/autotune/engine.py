@@ -13,7 +13,7 @@ from typing import Callable
 
 import yaml
 
-from backend.autotune import checks, runner, spec as S
+from backend.autotune import checks, report, runner, spec as S
 from backend.db import get_db
 
 log = logging.getLogger(__name__)
@@ -42,7 +42,9 @@ def ensure_tables() -> None:
 def recover_interrupted() -> None:
     ensure_tables()
     with get_db() as conn:
+        ids = [r["id"] for r in conn.execute("SELECT id FROM autotune_runs WHERE status = 'running'")]
         conn.execute("UPDATE autotune_runs SET status = 'interrupted', progress = 'backend restarted' WHERE status = 'running'")
+    report.send_later(ids)
 
 
 def _save(run_id: int, **f) -> None:
@@ -125,9 +127,11 @@ def _safely(run_id, *args) -> None:
         execute(run_id, *args)
     except Cancelled:
         _save(run_id, status="cancelled", progress="stopped by you")
+        return                       # you pressed Stop: no message needed
     except Exception as exc:
         log.exception("auto-tune failed")
         _save(run_id, status="error", progress=f"{type(exc).__name__}: {exc}"[:300])
+    report.send(run_id)
 
 
 def execute(run_id: int, keys: list[str], use_ai: bool, end: date, run_fn=None,
@@ -139,23 +143,23 @@ def execute(run_id: int, keys: list[str], use_ai: bool, end: date, run_fn=None,
     before: dict[str, list[str]] = {}
     with _lock:
         def progress_for(n, key, what):
-            def report(msg):
+            def on_progress(msg):
                 if _cancel.is_set():
                     raise Cancelled()
                 _save(run_id, progress=f"{n}/{len(keys)} {S.STRATEGIES[key]['label']} · {what} · {msg}"[:200])
-            report("starting")
-            return report
+            on_progress("starting")
+            return on_progress
 
         for n, key in enumerate(keys, 1):
             spec, dates = S.STRATEGIES[key], cfg["strategies"][key]
             res = results[key] = {"label": spec["label"], "start": dates["start"], "split": dates["split"], "versions": [],
                                   "baseline": None}
             earlier = tried_before(key, run_id)
-            report = progress_for(n, key, "baseline and small changes")
+            on_step = progress_for(n, key, "baseline and small changes")
             versions = [{"key": v["key"], "label": v["label"], "change": v["set"], "source": "fixed",
                          "neighbour": v.get("neighbour")} for v in spec["variants"]]
             try:
-                out = run_fn(key, [{}, *[v["change"] for v in versions]], date.fromisoformat(dates["start"]), end, report)
+                out = run_fn(key, [{}, *[v["change"] for v in versions]], date.fromisoformat(dates["start"]), end, on_step)
                 if isinstance(out[0], Exception):
                     raise out[0]
             except Cancelled:
