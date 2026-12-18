@@ -185,10 +185,14 @@ STRATEGIES: dict[str, dict] = {
         "label": "MCX 1H futures", "kind": "mcx", "block": "instruments.mcx", "can_go_live": True,
         "strategies": ["pullback", "pullback_wide", "breakout", "breakout_10", "range_reversal", "mcx_trend"],
         "rules": _FUTURES_RULES + "Also mcx_trend (4H trend, 2H pullback, 1H trigger) and rsi14_fade / rsi2_fade (daily RSI "
-                 "extreme, 1H reversal, only with the 200-day average). The market regime is each commodity's own on 4H bars.",
+                 "extreme, 1H reversal, only with the 200-day average). The market regime is each commodity's own on 4H bars. "
+                 "Since 18 Dec 2026, expansion_breakout: only in an UNSTABLE 4H regime, a 4-bar 1H coil at most 2 ATR "
+                 "wide, then a close beyond the 10-bar high/low on 1.5x the same hour's volume, in the outer quarter of "
+                 "the bar, at most 1 ATR beyond the coil; stop beyond the coil, target 2R.",
         "skip": {"setup": ["pullback", "pullback_wide", "breakout", "breakout_10", "range_reversal", "mcx_trend",
-                           "rsi14_fade", "rsi2_fade"],
-                 "direction": _BOTH, "symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI"], "regime": _REGIMES},
+                           "rsi14_fade", "rsi2_fade", "expansion_breakout"],
+                 "direction": _BOTH, "symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI"],
+                 "regime": [*_REGIMES, "UNSTABLE"]},
         "variants": [
             *_FUTURES_EXITS,
             {"key": "single_trade", "label": "One open trade per commodity (no add-ons, no second trade)",
@@ -198,11 +202,16 @@ STRATEGIES: dict[str, dict] = {
             _skip("no_mcx_trend", "No trend pullbacks (4H/2H/1H)", {"setup": "mcx_trend"}),
             _skip("no_range", "No range reversals", {"setup": "range_reversal"}),
             _skip("no_rsi", "No RSI fades", {"setup": "rsi14_fade"}, {"setup": "rsi2_fade"}),
+            _skip("no_expansion", "No expansion breakouts (live since 18 Dec)", {"setup": "expansion_breakout"}),
+            {"key": "expansion_vol_12", "label": "Expansion breakout volume 1.2× instead of 1.5×",
+             "set": {"expansion_breakout.volume_mult": 1.2}},
             *_SIDES,
             *[_skip(f"no_{s.lower()}", f"Without {s}", {"symbol": s})
               for s in (*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI")],
         ],
-        "knobs": {**_EXIT_KNOBS, "one_lot_max_risk_pct": (1.0, 3.5), **_TIMING_KNOBS}},
+        "knobs": {**_EXIT_KNOBS, "one_lot_max_risk_pct": (1.0, 3.5), **_TIMING_KNOBS,
+                  "expansion_breakout.volume_mult": (1.0, 2.5), "expansion_breakout.box_max_atr": (1.0, 3.0),
+                  "expansion_breakout.box_bars": [3, 4, 5, 6], "expansion_breakout.max_extension_atr": (0.5, 2.0)}},
     "stock_futures_1h": {
         "label": "1H stock futures", "kind": "proxy", "segment": "stock_futures_proxy", "block": "instruments.stock_futures",
         "can_go_live": True,
@@ -244,7 +253,7 @@ STRATEGIES: dict[str, dict] = {
                   "relative_strength_filter.top_n": (10, 60), "relative_strength_filter.bottom_n": (10, 60),
                   "relative_strength_filter.lookback_days": [21, 42, 63, 126]}},
 }
-INTEGER = {"structure_bars", "top_n", "bottom_n", "lookback_days", "early_exit_bars", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
+INTEGER = {"structure_bars", "top_n", "bottom_n", "box_bars", "lookback_days", "early_exit_bars", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
            "trigger_lookback", "range_bars", "lookback", "reclaim_bars", "touch_bars"}
 _EXIT_WORDS = {"early_exit_bars", "early_exit_min_r", "stop_atr", "target_r", "trail", "trail_atr", "breakeven_at_r", "step_atr", "step_move_atr", "step_trail_r",
                "take_profit_pct", "stop_multiple", "max_hold_days", "stop", "min_stop_daily_atr"}
