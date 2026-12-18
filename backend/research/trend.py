@@ -684,6 +684,8 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         if max((len(x) for x in parts), default=0) < need:
             continue
         ctx = _ctx(symbol)
+        if p.get("etf"):   # 18 Dec 2026: traded through an ETF: cash costs, no rolls, no lots
+            ctx.update(kind="cash", pv=None, cost_bps=rcfg.cost_bps(p["etf"].get("cost_kind", "etf")))
         trail = p.get("trail") or {}
         if trail.get("timeframe") == "2h":
             try:
@@ -693,7 +695,56 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         for n, part in enumerate(parts, 1):      # each stretch starts afresh; no trade crosses a hole
             if len(part) >= need:
                 trades += sim(part, p, symbol, {**ctx, "data_gap": n < len(parts)}, start, end)
+    if p.get("etf"):
+        trades = [etf_terms(t, p) for t in trades]
     return trades, states
+
+
+def etf_terms(t: dict, p: dict) -> dict:
+    """A trade of the ETF book (18 Dec 2026) in the book's own terms. Sized so the initial stop risks
+    ``risk_pct`` of capital (any amount can be bought), at most ``max_position_pct`` of capital in one
+    fund (then sized down: ``size_mult`` < 1); the fund's yearly fee is taken off for the days held.
+    ``pnl_r`` becomes book R (rupees ÷ 1% of capital), ``pnl_rupees`` = book R × 1R; the trade's own R
+    is kept in ``extra.trade_r``. The price moves are the MCX continuous series', a stand-in for the fund's
+    (which follows the same metal in rupees, less the fee and a small tracking difference)."""
+    e = p["etf"]
+    load = rcfg.load()
+    risk_pct = float(load.get("risk_pct", 1.0))
+    entry, stop = float(t["entry_price"]), float(t["stop"])
+    stop_pct = abs(entry - stop) / entry * 100 if entry else 0.0
+    if stop_pct <= 0:
+        return t
+    alloc = risk_pct / stop_pct * 100                       # % of capital that risks risk_pct at the stop
+    cap = float(e.get("max_position_pct", 100))
+    size = min(1.0, cap / alloc) if alloc > 0 else 1.0
+    end = t.get("exit_date") or (t.get("extra") or {}).get("last_date") or t["entry_date"]
+    days = max(0, (date.fromisoformat(str(end)[:10]) - date.fromisoformat(str(t["entry_date"])[:10])).days)
+    fee_r = float(e.get("expense_pct_year", 0.0)) / 100 * days / 365 * entry / abs(entry - stop)
+    trade_r = (t["pnl_r"] or 0.0) - fee_r
+    book_r = round(trade_r * size, 3)
+    extra = {**(t.get("extra") or {}), "fund": (e.get("funds") or {}).get(t["symbol"]),
+             "stop_pct": round(stop_pct, 2), "position_pct": round(min(alloc, cap), 1),
+             "position_rupees": round(float(load.get("capital", 1_000_000)) * min(alloc, cap) / 100, -2),
+             "size_mult": round(size, 3), "fee_r": round(fee_r, 3), "trade_r": round(trade_r, 3)}
+    return {**t, "pnl_r": book_r, "pnl_rupees": round(book_r * rcfg.one_r_rupees(), 0), "lots": None, "extra": extra}
+
+
+def etf_table(trades: list[dict]) -> dict:
+    """Per fund: how big the positions were and how often the cap cut a trade down (ETF book)."""
+    from statistics import median
+    out = {}
+    for sym in sorted({t["symbol"] for t in trades}):
+        mine = [t.get("extra") or {} for t in trades if t["symbol"] == sym]
+        if not mine or "position_pct" not in mine[0]:
+            continue
+        out[sym] = {"fund": mine[0].get("fund"), "trades": len(mine),
+                    "median_stop_pct": round(median(x["stop_pct"] for x in mine), 2),
+                    "median_position_pct": round(median(x["position_pct"] for x in mine), 1),
+                    "largest_position_pct": max(x["position_pct"] for x in mine),
+                    "median_position_rupees": round(median(x["position_rupees"] for x in mine), -2),
+                    "sized_down": sum(1 for x in mine if x["size_mult"] < 1),
+                    "fees_r": round(sum(x["fee_r"] * x["size_mult"] for x in mine), 2)}
+    return out
 
 
 def run_versions(key: str, bars_for: Callable[[str], list[dict]], symbols: list[str] | None) -> tuple[list[dict], dict]:
@@ -746,6 +797,14 @@ def backtest(key: str, params: dict, progress: Callable[[str], None] | None = No
     start, end = params.get("start_date"), params.get("end_date")
     trades, states = run_trades(key, base, start, end)
     extra = {"sizing": sizing_table(trades)}
+    if base.get("etf"):   # 18 Dec 2026: position sizes, and the same signals in the futures book
+        from backend.research.stats import stats
+        extra["etf"] = etf_table(trades)
+        fut = {**{k: v for k, v in base.items() if k not in ("etf", "label")}}
+        fut_trades, _ = run_trades("trend_ewma", fut, start, end)
+        extra["futures_same_signals"] = stats(fut_trades)
+        extra["futures_same_signals_note"] = ("The same long-only signals in the futures book, in the trade's "
+                                              "own R (one lot, before the lot-size problem)")
     if model_of(key, base) == "trend_portfolio":
         from backend.research import trend_portfolio as tp
         extra.update(portfolio=states.get("_portfolio"), by_market=tp.by_market(trades),

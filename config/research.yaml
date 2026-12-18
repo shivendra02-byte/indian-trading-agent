@@ -18,6 +18,9 @@ cost_bps:                          # one side (entry or exit), % of traded value
   stock_futures: 4.0
   cash: 12.0                       # delivery: STT 0.1% both sides + charges + slippage
   roll: 4.0                        # futures roll (close + open), per roll, on the position value
+  etf: 8.0                         # 18 Dec 2026, gold / silver ETF delivery: no STT on these non-equity funds;
+                                   # exchange + SEBI + GST + stamp (buy) + DP charge on a ~₹1L order + ~5 bps
+                                   # spread / slippage. A model: check against your contract notes.
 
 postmortem:
   enabled: true                    # Saturday from 08:30, after the main post-mortem; one AI call
@@ -121,6 +124,37 @@ strategies:
     live:
       enabled: true
       from: "2026-12-17"           # trades still open on this day, or opened later, count as live
+
+  # The EWMA 20/250 book on gold and silver, traded through ETFs (asked 18 Dec 2026): one GOLDM / SILVERM lot
+  # risks 25–43% of ₹10 lakh at the 5 ATR stop, so the futures book can't be sized at 1%. An ETF can be
+  # bought in any amount: signals from the MCX continuous daily series (same rules as trend_ewma, long only:
+  # ETFs can't be shorted), each trade sized so its stop risks 1% of capital, at most max_position_pct of
+  # capital in one fund. Costs: etf bps per side, no rolls, the fund's yearly fee while held. R here =
+  # rupees ÷ 1% of capital. Research only: no alerts until you decide on the backtest.
+  ewma_etf:
+    enabled: true
+    label: "Trend book — EWMA 20/250 through gold / silver ETFs (long only)"
+    model: trend_ewma
+    instruments: [GOLDM, SILVERM]
+    fast: 20
+    slow: 250
+    atr_period: 33
+    entry_buffer_atr: 1.0
+    stop_atr: 5.0
+    exit_rule: stop_and_signal_off
+    exit_check: intrabar
+    target_r: 3.0
+    long_enabled: true
+    short_enabled: false
+    warmup_bars: 300
+    max_gap_days: 10
+    etf:
+      funds: {GOLDM: GOLDBEES, SILVERM: SILVERBEES}
+      cost_kind: etf
+      expense_pct_year: 0.8          # yearly fee while held (check the funds' current expense ratios)
+      max_position_pct: 25           # at most this % of capital in one fund; above it the trade is sized down
+    alerts:
+      enabled: false
 
   # Time-series momentum (Moskowitz et al.; Sepp & Lucic's best M = L = 10): the sign of each of
   # the last M blocks of L days of volatility-scaled returns, averaged; rebalanced weekly.

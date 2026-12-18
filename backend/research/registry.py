@@ -23,20 +23,30 @@ LIMITS_FUTURES = [
 ]
 
 
-def _trend(key: str) -> dict:
+LIMITS_ETF = [
+    "Signals and prices are the MCX continuous futures series, a stand-in for the ETF's price: the fund follows "
+    "the same metal in rupees, less its yearly fee (modelled) and a small tracking difference (not modelled).",
+    "SILVERBEES only exists since 2022 and GOLDBEES trades thinner than the futures; check spreads before sizing up.",
+    "Long only: an ETF can't be shorted, so falls are sat out, not traded.",
+    "Fills at the next day's open; costs from research.yaml cost_bps.etf (a model).",
+]
+
+
+def _trend(key: str, limits: list[str] | None = None) -> dict:
     from backend.research import trend
     return {
         "key": key, "page": "trend", "kind": "trades", "live_after": "both", "hourly": True,
         "live": lambda today=None, group=None: trend.live(key, today, group),
         "backtest": lambda params, progress=None: trend.backtest(key, params, progress),
         "status": lambda: trend.status(key),
-        "limitations": LIMITS_FUTURES,
+        "limitations": limits or LIMITS_FUTURES,
     }
 
 
 def _entries() -> dict[str, dict]:
     out = {"trend_ewma": _trend("trend_ewma"), "tsmom": _trend("tsmom"), "tsmom_metals": _trend("tsmom_metals"),
-           "donchian_squeeze": _trend("donchian_squeeze"), "trend_portfolio": _trend("trend_portfolio")}
+           "donchian_squeeze": _trend("donchian_squeeze"), "trend_portfolio": _trend("trend_portfolio"),
+           "ewma_etf": _trend("ewma_etf", LIMITS_ETF)}
     try:
         from backend.research import intraday
         for key in intraday.HOURLY_KEYS:

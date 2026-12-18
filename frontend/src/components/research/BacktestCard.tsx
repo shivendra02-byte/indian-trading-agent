@@ -19,6 +19,17 @@ type ImprovementRow = {
   test?: RStats;
   by_symbol: Record<string, { all: RStats; train?: RStats; test?: RStats }>;
 };
+type EtfRow = {
+  fund: string | null;
+  trades: number;
+  median_stop_pct: number;
+  median_position_pct: number;
+  largest_position_pct: number;
+  median_position_rupees: number;
+  sized_down: number;
+  fees_r: number;
+};
+
 type SizingRow = {
   trades: number;
   median_lot_risk: number;
@@ -171,6 +182,8 @@ export function BacktestCard({
   const current = runs.find((r) => r.id === selected);
   const s = current?.summary;
   const sizing = s?.extra?.sizing as Record<string, SizingRow> | undefined;
+  const etf = s?.extra?.etf as Record<string, EtfRow> | undefined;
+  const futuresSame = s?.extra?.futures_same_signals as RStats | undefined;
   const improvements = s?.extra?.improvements as ImprovementRow[] | undefined;
   const portfolio = s?.extra?.portfolio as PortfolioReport | undefined;
   const byMarket = s?.extra?.by_market as Record<string, RStats> | undefined;
@@ -313,6 +326,49 @@ export function BacktestCard({
                     [`${sym} · test`, p.test] as [string, RStats],
                   ])}
                 />
+              </details>
+            )}
+            {etf && Object.keys(etf).length > 0 && (
+              <details open>
+                <summary className="cursor-pointer text-xs text-muted-foreground">
+                  ETF positions — each sized so its stop risks 1% of capital
+                </summary>
+                <table className="mt-1 w-full text-xs">
+                  <thead className="text-muted-foreground">
+                    <tr>
+                      <th className="py-1 pr-3 text-left font-normal">Fund</th>
+                      <th className="py-1 pr-3 text-right font-normal">Trades</th>
+                      <th className="py-1 pr-3 text-right font-normal">Stop (median)</th>
+                      <th className="py-1 pr-3 text-right font-normal">Position (median)</th>
+                      <th className="py-1 pr-3 text-right font-normal">Largest</th>
+                      <th className="py-1 pr-3 text-right font-normal">Sized down</th>
+                      <th className="py-1 text-right font-normal">Fund fees</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(etf).map(([sym, z]) => (
+                      <tr key={sym} className="border-t">
+                        <td className="py-1 pr-3">{z.fund ?? sym}</td>
+                        <td className="py-1 pr-3 text-right">{z.trades}</td>
+                        <td className="py-1 pr-3 text-right">{z.median_stop_pct}%</td>
+                        <td className="py-1 pr-3 text-right">
+                          {z.median_position_pct}% · {rupees(z.median_position_rupees)}
+                        </td>
+                        <td className="py-1 pr-3 text-right">{z.largest_position_pct}%</td>
+                        <td className="py-1 pr-3 text-right">{z.sized_down}</td>
+                        <td className="py-1 text-right">{z.fees_r.toFixed(2)}R</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {futuresSame && (
+                  <div className="mt-2">
+                    <p className="text-xs text-muted-foreground">
+                      The same long signals in the futures book (MCX costs and rolls, the trade&apos;s own R):
+                    </p>
+                    <StatsTable rows={[["Futures, long only", futuresSame]]} />
+                  </div>
+                )}
               </details>
             )}
             {sizing && Object.keys(sizing).length > 0 && (

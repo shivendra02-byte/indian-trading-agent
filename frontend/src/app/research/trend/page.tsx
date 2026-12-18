@@ -49,6 +49,11 @@ export default function ResearchTrendPage() {
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
+        strategy="ewma_etf"
+        description="The EWMA 20/250 rules on gold and silver, traded through ETFs (GOLDBEES, SILVERBEES) instead of futures, long only: an ETF can be bought in any amount, so each trade is sized for its stop to risk 1% of capital — which one GOLDM or SILVERM lot can't do at ₹10 lakh. Signals and prices come from the MCX continuous daily series, a stand-in for the funds' prices; ETF costs, no rolls, the funds' yearly fee while held, and at most 25% of capital in one fund. R here = rupees ÷ 1% of capital. Research only, no alerts: run the backtest from 2018 with a 2023 split and compare it with the futures line under the ETF table."
+        gridKeys={["fast", "slow", "stop_atr"]}
+      />
+      <StrategyPanel
         strategy="trend_portfolio"
         description="One trend book over GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, COPPER, NIFTY and BANKNIFTY instead of separate books trading the same markets. Each Friday every market gets two votes: the EWMA 20/250 trend and the 10×10 time-series momentum. Both long = full-size long, one long and one flat = half size, the two disagreeing = no position (never long in one book and short in another). Stop 4 ATR (the trade's 1R), trailing behind each close; no target. Every market is sized to the same rupee risk (1% of capital; one lot may go up to 2% when even one lot is over 1%, else the market is skipped); open risk is capped at 6% in total and 2.5% per group (gold + silver, crude + gas, zinc + copper, NIFTY + BANKNIFTY). R here = rupees ÷ 1% of capital, so trades of different sizes add up. Research only, no alerts until the backtest's test half supports it — run it from 2018 with a 2023 split, and use the capital grid (e.g. 1000000, 2500000) to see what more capital would let it trade."
         gridKeys={["stop_atr", "max_lot_risk_pct", "capital", "max_open_risk_pct"]}
