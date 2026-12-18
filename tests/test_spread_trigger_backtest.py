@@ -494,6 +494,12 @@ class SignalTimePricingTests(unittest.TestCase):
                 mock.patch("backend.options.spread_research.cost_points", return_value=0.0):
             res = mtf_backtest.run(date(2026, 11, 23), date(2026, 11, 23), symbols=["NIFTY"],
                                    variants=[{"name": "live", "pullback_touch_atr": 0.25, "pullback_bars": 6}])
+            cfg = {**sp.settings(), "blocked_strategies": [{"strategy": "bull_put", "regimes": ["STRONG_UP"]}]}
+            with mock.patch.object(sp, "settings", return_value=cfg):     # 17 Dec 2026: live blocks count here too
+                stopped = mtf_backtest.run(date(2026, 11, 23), date(2026, 11, 23), symbols=["NIFTY"],
+                                           variants=[{"name": "live", "pullback_touch_atr": 0.25, "pullback_bars": 6}])
+        self.assertEqual(stopped["variants"][0]["all"]["trades"], 0)
+        self.assertTrue(any(k.startswith("blocked: ") for k in stopped["variants"][0]["skipped"]))
         self.assertEqual(seen["expiries"], [self.EXPIRY])
         self.assertTrue(seen["chain"])
         self.assertTrue(all(r["priced_at"] == "2026-11-23T10:00" for r in seen["chain"]))

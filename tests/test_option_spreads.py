@@ -124,17 +124,17 @@ class DebitSpreadTests(unittest.TestCase):
         built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, cfg)   # credit 20 = 10% of 200
         self.assertTrue(built, why)
 
-    def test_live_single_minimum_is_10_pct(self):
-        # 16 Dec 2026: 10%, the owner's choice (12% from 26 Nov, 15% from 4 Dec); the condor keeps 15%
+    def test_live_single_minimum_is_12_pct(self):
+        # 18 Dec 2026: back to 12% (10% from 16 Dec, 15% from 4 Dec, 12% from 26 Nov); the condor keeps 15%
         live = spreads.settings()
-        self.assertEqual(live["min_credit_ratio_single"], 0.10)
+        self.assertEqual(live["min_credit_ratio_single"], 0.12)
         self.assertEqual(live["min_credit_ratio"], 0.15)
         cfg = {**self.cfg, "min_credit_ratio_single": live["min_credit_ratio_single"]}
-        built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, cfg)   # credit 20 = 10%
+        built, why = spreads.build(chain("2025-11-19", 34, 10), "bull_put", RULE, cfg)   # credit 24 = 12%
         self.assertTrue(built, why)
-        built, why = spreads.build(chain("2025-11-19", 28, 10), "bull_put", RULE, cfg)   # credit 18 = 9%
+        built, why = spreads.build(chain("2025-11-19", 30, 10), "bull_put", RULE, cfg)   # credit 20 = 10%
         self.assertIsNone(built)
-        self.assertIn("0.1 ", why)
+        self.assertIn("0.12 ", why)
 
 
 def _store(rows):

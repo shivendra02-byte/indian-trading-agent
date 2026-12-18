@@ -152,7 +152,8 @@ def entry(c: dict) -> tuple[str, dict]:
     spec = S.STRATEGIES[c["strategy"]]
     base = {"id": f"t{c['id']}-{date.today():%Y%m%d}", "strategy": spec.get("research_key") or c["strategy"], "note": c["label"]}
     if spec["kind"] == "trend":
-        return "research", {**base, "set": c["change"]}
+        from backend.research.config import strategy
+        return "research", {**base, "set": S.research_set(c["change"], strategy(spec["research_key"]))}
     live = dconf.exit_rule_for(spec["block"].split(".")[1]) if any(k.startswith("exit.") for k in c["change"]) else {}
     return "decision_engine", {**base, "set": S.overrides(c["strategy"], c["change"], live)}
 

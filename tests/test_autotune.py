@@ -11,12 +11,13 @@ import random
 import tempfile
 import unittest
 import urllib.error
+from xml.sax.saxutils import escape
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from backend import tuned
-from backend.autotune import checks, engine, promote, runner, spec as S
+from backend.autotune import checks, engine, promote, runner, shift, spec as S, walk
 from backend.decision import config as dconf
 from tests._support import IsolatedStateTestCase
 
@@ -219,6 +220,132 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(all(c["ok"] for c in checks.judge(v, [v, nb], base, LIMITS)))
 
 
+class WalkForwardTests(unittest.TestCase):
+    LIMITS = {"min_periods": 3, "min_trades": 20, "min_train_trades": 20}
+    MONTHS = {"train_months": 12, "test_months": 12}
+    NAMES = {"": "Live rules", "a": "A", "b": "B"}
+
+    def year(self, y, r, n=24):
+        return [row(f"{y}-{i % 12 + 1:02d}-{i // 12 + 1:02d}", r) for i in range(n)]
+
+    def run_it(self, rows, end=date(2025, 12, 31)):
+        return walk.walk(rows, self.NAMES, date(2022, 1, 1), end, self.MONTHS, self.LIMITS)
+
+    def test_each_round_knows_only_the_past(self):
+        # A is best until 2023, B from 2024: a round can only follow one year late
+        live = [t for y in range(2022, 2026) for t in self.year(y, .1)]
+        a = self.year(2022, .5) + self.year(2023, .5) + self.year(2024, -1) + self.year(2025, -1)
+        b = self.year(2022, 0) + self.year(2023, 0) + self.year(2024, 3) + self.year(2025, .4)
+        w = self.run_it({"": live, "a": a, "b": b})
+        self.assertEqual([(r["from"][:4], r["pick"], r["tuned"]["avg_r"]) for r in w["rounds"]],
+                         [("2023", "a", .5), ("2024", "a", -1.0), ("2025", "b", .4)])
+        self.assertEqual((w["tuned"]["trades"], w["live"]["trades"], w["better"], w["won"]), (72, 72, 2, False))
+        later = {"": live, "a": a, "b": b[:72] + self.year(2025, 99)}          # changing a test year moves no choice
+        self.assertEqual([r["pick"] for r in self.run_it(later)["rounds"]], ["a", "a", "b"])
+
+    def test_a_trade_still_open_at_the_boundary_is_not_used_to_choose(self):
+        live = [t for y in range(2022, 2026) for t in self.year(y, .1)]
+        a = [{**t, "exit_date": "2023-01-05"} if t["date"] >= "2022-12" else t for t in self.year(2022, 0)]
+        a[11]["pnl_r"] = 50                                                     # the big win closes in the test year
+        w = self.run_it({"": live, "a": a + self.year(2023, 0) + self.year(2024, 0) + self.year(2025, 0)})
+        self.assertEqual(w["rounds"][0]["pick"], "")
+
+    def test_keeps_the_live_rules_when_nothing_is_better(self):
+        live = [t for y in range(2022, 2026) for t in self.year(y, .1)]
+        w = self.run_it({"": live, "a": [{**t, "pnl_r": 0} for t in live]})
+        self.assertEqual(({r["pick"] for r in w["rounds"]}, w["tuned"], w["won"]), ({""}, w["live"], False))
+        self.assertIn("stayed the choice", w["text"])
+
+    def test_only_a_gap_beyond_luck_counts_as_beating_the_live_rules(self):
+        rnd = random.Random(4)
+        live = [{**t, "pnl_r": rnd.gauss(.1, 1.2)} for y in range(2022, 2026) for t in self.year(y, 0)]
+        noisy = [{**t, "pnl_r": t["pnl_r"] + .05 + (1 if i % 2 else -1)} for i, t in enumerate(live)]
+        w = self.run_it({"": live, "a": noisy})
+        self.assertEqual((w["better"], w["won"]), (3, False))
+        self.assertIn("small enough to be luck", w["text"])
+        w = self.run_it({"": live, "a": [{**t, "pnl_r": t["pnl_r"] + .3} for t in live]})
+        self.assertTrue(w["won"])
+        wins = 0
+        for seed in range(800):                                                 # no version has an edge
+            rnd = random.Random(seed)
+            wins += self.run_it({k: [{**t, "pnl_r": rnd.gauss(.1, 1.2)} for t in live] for k in self.NAMES})["won"]
+        self.assertLess(wins / 800, .06)
+
+    def test_not_enough_history(self):
+        live = [t for y in range(2022, 2025) for t in self.year(y, .1)]
+        w = self.run_it({"": live}, date(2025, 6, 30))                          # half of 2025: not a period yet
+        self.assertEqual((w["enough"], w["rounds"]), (False, []))
+        self.assertIn("2 of 3 test periods", w["text"])
+        w = self.run_it({"": live + self.year(2025, .1, 5)})
+        self.assertIn("1 more had under 20 trades", w["text"])
+        self.assertFalse(self.run_it({"": []})["enough"])
+
+    def test_periods(self):
+        p = walk.periods(date(2018, 2, 9), date(2026, 12, 16), 36, 24)
+        self.assertEqual([(a.isoformat(), b.isoformat()) for a, b in p],
+                         [("2021-02-01", "2023-01-31"), ("2023-02-01", "2025-01-31"), ("2025-02-01", "2026-12-16")])
+
+
+class WalkViewTests(unittest.TestCase):
+    """Fold visualizer, parameter shift table, illusion vs reality."""
+    year, run_it = WalkForwardTests.year, WalkForwardTests.run_it
+    LIMITS, MONTHS, NAMES = WalkForwardTests.LIMITS, WalkForwardTests.MONTHS, WalkForwardTests.NAMES
+
+    def test_illusion_compares_with_the_live_rules_on_the_same_rounds(self):
+        # A looked 0.5R better in 2022, then made nothing; the live rules made 0.1R throughout
+        live = [t for y in range(2022, 2026) for t in self.year(y, .1)]
+        w = self.run_it({"": live, "a": self.year(2022, .6) + self.year(2023, 0) + self.year(2024, 0) + self.year(2025, 0)})
+        x = w["illusion"]
+        self.assertEqual([r["past"]["avg_r"] for r in w["rounds"]], [.6, .3, .2])
+        self.assertEqual((x["before"], x["after"], x["live_before"], x["live_after"]), (.367, 0, .1, .1))
+        self.assertEqual((x["promised"], x["delivered"]), (.267, -.1))
+        same = self.run_it({"": live, "a": [{**t, "pnl_r": 0} for t in live]})["illusion"]
+        self.assertEqual((same["promised"], same["delivered"]), (0, 0))        # live rules kept: no illusion
+
+    def test_timeline_shows_what_is_still_missing(self):
+        live = self.year(2022, .1) + self.year(2023, .1) + self.year(2024, .1, 5)
+        w = self.run_it({"": live}, date(2025, 3, 31))
+        self.assertFalse(w["enough"])
+        self.assertEqual([(f["from"], f["to"], f["status"]) for f in w["folds"]],
+                         [("2023-01-01", "2023-12-31", "counted"), ("2024-01-01", "2024-12-31", "few"),
+                          ("2025-01-01", "2025-12-31", "coming"), ("2026-01-01", "2026-12-31", "coming")])
+        self.assertEqual(w["began"], "2022-01-01")
+
+    def test_shift_table(self):
+        rows = {r["setting"]: r for r in shift.table("trend_ewma", [
+            {}, {"target_r": 4.0}, {"skip": [{"symbol": "NIFTY"}, {"direction": "short"}]},
+            {"step_atr": .5, "step_move_atr": .75}, {"target_r": None}])}
+        self.assertEqual((rows["Target"]["live"], [c["value"] for c in rows["Target"]["rounds"]]),
+                         ("3R", ["3R", "4R", "3R", "3R", "none"]))
+        self.assertEqual([c["changed"] for c in rows["Target"]["rounds"]], [False, True, False, False, True])
+        self.assertEqual(rows["Left out"]["rounds"][2]["value"], "NIFTY; shorts")
+        self.assertEqual(rows["Stop shifts in steps"]["rounds"][3], {"value": "0.75 ATR for every 0.5 ATR", "changed": True})
+        self.assertEqual(shift.table("trend_ewma", [{}, {}]), [])
+
+    def test_a_stepped_stop_replaces_the_trail(self):
+        rows = {r["setting"]: r for r in shift.table("mcx_1h", [{"exit.trail_atr": 2.0}, {"exit.step_atr": 1.0}])}
+        self.assertEqual([rows["Trailing distance"]["live"], *[c["value"] for c in rows["Trailing distance"]["rounds"]]],
+                         ["1.5 ATR", "2 ATR", "not used"])
+
+    def test_every_fixed_version_reads_as_a_change_from_live(self):
+        for key, s in S.STRATEGIES.items():
+            for v in s["variants"]:
+                for n in v["set"]:
+                    self.assertTrue(n in shift.NAMES or n.endswith(("step_atr", "step_move_atr")), (key, n))
+                rows = shift.table(key, [v["set"]])
+                self.assertTrue(any(r["rounds"][0]["changed"] for r in rows), (key, v["key"], rows))
+
+
+class DroppedStrategiesTests(unittest.TestCase):
+    def test_seven_strategies_and_credit_versions_around_12(self):
+        self.assertEqual(len(S.STRATEGIES), 7)
+        self.assertNotIn("sweep_trend", S.STRATEGIES)
+        self.assertNotIn("pullback_wide", S.STRATEGIES)
+        credit = {v["key"]: v["set"]["min_credit_ratio_single"] for v in S.STRATEGIES["trend_spreads"]["variants"]
+                  if "min_credit_ratio_single" in v["set"]}
+        self.assertEqual(credit, {"credit_10": 0.10, "credit_11": 0.11, "credit_15": 0.15})
+
+
 class SpecTests(unittest.TestCase):
     def test_every_fixed_change_is_a_valid_rule_set(self):
         import yaml
@@ -318,11 +445,19 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
 
         def llm(prompt):
             asked.append(prompt)
-            return ('Here: {"suggestions": [{"strategy": "trend_ewma", "change": {"step_atr": 0.4}, "label": "0.4 step", "reason": "r"},'
-                    '{"strategy": "trend_ewma", "change": {"capital": 1}}, {"strategy": "nope", "change": {"stop_atr": 3}},'
-                    '{"strategy": "trend_ewma", "change": {"stop_atr": 4.0}}]}'), "model"
+            return ('Here: {"review": {"earns": "gold", "loses": "crude", "weakest": "x"}, "ideas": [{"idea": "i", "why": "w"}],'
+                    '"suggestions": [{"change": {"step_atr": 0.4}, "label": "0.4 step", "reason": "r"},'
+                    '{"change": {"capital": 1}}, {"change": {"skip": [{"symbol": "TATA"}]}},'
+                    '{"change": {"skip": [{"direction": "short"}]}}]}'), "model"
         _, run = self.run_it(llm=llm)
-        self.assertNotIn("0.4,", asked[0].split("RESULTS")[1].replace("0.45", ""))       # the later average is 0.4
+        results = asked[0].split("BACKTEST RESULTS")[1].split("SETTINGS YOU MAY")[0]
+        self.assertNotIn("0.4,", results)                                                # the later average is 0.4
+        self.assertNotIn('"test"', results)
+        self.assertEqual(run["results"]["trend_ewma"]["groups"]["Year"][-1]["train"], {"trades": 0})
+        for later in {g["name"] for g in run["results"]["trend_ewma"]["groups"]["Year"] if not g["train"]["trades"]}:
+            self.assertNotIn(f'"{later}"', results)
+        self.assertIn('"entry_buffer_atr": 1.0', asked[0])                               # the live settings are there
+        self.assertEqual(run["ai"]["reviews"]["trend_ewma"]["ideas"], [{"idea": "i", "why": "w"}])
         self.assertEqual([s["change"] for s in run["ai"]["suggestions"]], [{"step_atr": 0.4}])
         self.assertEqual(len(run["ai"]["refused"]), 3)
         self.assertEqual(self.calls[-1], ("trend_ewma", [{"step_atr": 0.4}]))
@@ -331,6 +466,21 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
     def test_ai_failure_never_stops_the_run(self):
         _, run = self.run_it(llm=lambda p: ("no json", "m"))
         self.assertEqual((run["status"], run["ai"]["suggestions"]), ("done", []))
+
+    def test_each_strategy_gets_its_own_review(self):
+        asked = []
+
+        def llm(prompt):
+            asked.append(prompt)
+            if len(asked) == 1:
+                raise OSError("down")
+            return '{"review": {"earns": "a"}, "suggestions": [], "ideas": []}', "m"
+        _, run = self.run_it(llm=llm, keys=("tsmom_metals", "trend_ewma"))
+        self.assertEqual((len(asked), list(run["ai"]["reviews"])), (2, ["trend_ewma"]))
+        self.assertIn("failed for 1 of 2", run["ai"]["status"])
+        with mock.patch("backend.system_state.is_paused", return_value=True):
+            _, run = self.run_it(llm=llm)
+        self.assertEqual((len(asked), run["status"]), (2, "done"))
 
     def test_one_failing_strategy_is_recorded(self):
         engine.ensure_tables()
@@ -346,10 +496,85 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("no history", res["momentum"]["error"])
         self.assertIn("Keep the live rules", res["trend_ewma"]["verdict"]["text"])
 
+    def test_finished_run_is_sent_with_its_file(self):
+        import zipfile
+        rid, _ = self.run_it(llm=lambda p: ("no json", "m"))
+        files = []
+
+        def upload(path, caption):
+            with zipfile.ZipFile(path) as z:
+                files.append([z.read(n).decode() for n in ["xl/workbook.xml", "xl/worksheets/sheet2.xml"]])
+            return {"status": "sent"}
+        with mock.patch("backend.notifications.telegram.send_message") as msg, \
+                mock.patch("backend.backup.send_to_telegram", side_effect=upload), \
+                mock.patch.object(engine, "execute"):
+            engine._safely(rid)
+        text = msg.call_args[0][0]
+        self.assertIn("finished", text)
+        self.assertIn("Live rules: +0.10R over 28 trades after the split", text)
+        self.assertIn("Keep the live rules (1 of", text)
+        self.assertIn("AI review failed", text)
+        workbook, versions = files[0]
+        for name in ("Summary", "Versions", "Checks", "Walk-forward", "Parameter shift", "Won and lost", "AI review", "About"):
+            self.assertIn(f'name="{name}"', workbook)
+        for v in S.STRATEGIES["trend_ewma"]["variants"]:
+            self.assertIn(escape(v["label"]), versions)
+
+    def test_failed_run_and_restart_are_reported_but_stop_is_not(self):
+        engine.ensure_tables()
+        from backend.db import get_db
+
+        def new():
+            with get_db() as conn:
+                return conn.execute("INSERT INTO autotune_runs (status, results) VALUES ('running', '{}')").lastrowid
+        for exc, sent in ((ValueError("bad"), 1), (engine.Cancelled(), 0)):
+            with mock.patch("backend.notifications.telegram.send_message") as msg, \
+                    mock.patch.object(engine, "execute", side_effect=exc):
+                engine._safely(new())
+            self.assertEqual(msg.call_count, sent)
+        rid = new()
+        with mock.patch.object(engine.report, "send_later") as later:
+            engine.recover_interrupted()
+            later.assert_called_once_with([rid])
+        self.assertIn("server restart", engine.report.message(engine.get_run(rid)))
+
+    def test_telegram_trouble_never_changes_the_run(self):
+        rid, _ = self.run_it()
+        with mock.patch.object(engine, "execute"):
+            engine._safely(rid)                                   # Telegram not set up
+            with mock.patch("backend.notifications.telegram.send_message", side_effect=OSError), \
+                    mock.patch("backend.backup.send_to_telegram", side_effect=OSError):
+                engine._safely(rid)
+        self.assertEqual(engine.get_run(rid)["status"], "done")
+
+    def test_message_fits_telegram_with_every_strategy(self):
+        _, run = self.run_it()
+        one = {**run["results"]["trend_ewma"], "label": "x" * 60}
+        text = engine.report.message({**run, "results": {k: one for k in S.STRATEGIES}})
+        self.assertLess(len(text), 4000)
+
     def test_retired_and_shared_settings_cannot_go_live(self):
-        self.assertIn("retired", S.step_is_test_only("sweep_trend", {"exit.step_atr": 0.5}))
         self.assertIn("iron condors", S.step_is_test_only("trend_spreads", {"stop_multiple": 2.0}))
         self.assertIsNone(S.step_is_test_only("trend_spreads", {"min_credit_ratio_single": 0.12}))
+        self.assertIn("other futures books", S.step_is_test_only("mcx_1h", {"strategies.breakout.lookback": 30}))
+
+    def test_leaving_trades_out_can_go_live(self):
+        c = {"id": 8, "strategy": "mcx_1h", "label": "x", "change": {"skip": [{"setup": "breakout", "direction": "long"}]}}
+        data = tuned.parse(promote.new_file("", c))
+        self.assertEqual(data["decision_engine"][0]["set"],
+                         {"instruments.mcx.blocked_setups": [{"setup": "breakout", "directions": ["long"]}]})
+        c = {"id": 9, "strategy": "trend_ewma", "label": "x", "change": {"skip": [{"symbol": "NIFTY"}, {"direction": "short"}]}}
+        data = tuned.parse(promote.new_file("", c))["research"][0]["set"]
+        self.assertEqual((data["short_enabled"], "NIFTY" in data["instruments"], len(data["instruments"])), (False, False, 5))
+
+    def test_trend_spreads_never_block_the_condors(self):
+        from backend.options.spreads import blocked_strategy, settings
+        with runner.rules(S.overrides("trend_spreads", {"skip": [{"symbol": "SENSEX"}]})):
+            cfg = settings()
+        self.assertIsNone(blocked_strategy("SENSEX", "SIDEWAYS", "iron_condor", cfg))
+        self.assertTrue(blocked_strategy("SENSEX", "STRONG_UP", "bull_put", cfg))
+        self.assertTrue(blocked_strategy("NIFTY", "STRONG_DOWN", "bear_call", cfg))           # the live block stays
+        self.assertIsNone(blocked_strategy("NIFTY", "MODERATE_DOWN", "bear_call", cfg))
 
     def test_new_file_for_a_futures_book_loads(self):
         c = {"id": 7, "strategy": "mcx_1h", "label": "step", "change": {"exit.step_atr": 0.5}}
@@ -426,6 +651,29 @@ class RealBacktesterTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual([(r["symbol"], r["date"]) for r in out[1]], alone)
         self.assertEqual(be.EXIT_VARIANTS.get(), {})
 
+    def test_leaving_trades_out_equals_a_run_with_the_live_block(self):
+        from backend.backtest import engine as be
+        data = {i: market(i, 420, 60) for i in range(1, 9)}
+        stocks = [{"symbol": f"S{i}", "spot_token": i} for i in data]
+        start, end = date(2025, 10, 1), date(2026, 1, 12)
+        for nifty, skip in ((2, [{"setup": "breakout_10", "direction": "short"}]), (11, [{"regime": "STRONG_DOWN"}])):
+            bars = {**data, 99: market(nifty, 420, 0)}
+
+            def candles(token, interval, limit=0, **kw):
+                return bars[token][0 if interval == "day" else 1]
+            with mock.patch.object(be, "get_candles", candles), mock.patch("backend.marketdata.candles.get_candles", candles), \
+                    mock.patch("backend.marketdata.instruments.spot_instrument", return_value={"instrument_token": 99}), \
+                    mock.patch("backend.marketdata.instruments.fno_universe", return_value=stocks):
+                live, out = runner.run("stock_futures_1h", [{}, {"skip": skip}], start, end)
+                with runner.rules(S.overrides("stock_futures_1h", {"skip": skip})):   # what the live scan would read
+                    own = be.run_futures_proxy(start, end, stocks, bars[99][0])
+            own = [t for t in own if not t.get("shadow_setup") and t["setup"] != "pullback_wide"]
+            be.apply_position_books(own, dconf.get_config().instrument("stock_futures").shortlist_per_scan)
+            self.assertEqual([(r["symbol"], r["date"], r["setup"], r["direction"]) for r in out],
+                             [(t["symbol"], t["signal_ts"][:10], t["setup"], t["direction"]) for t in own
+                              if t["status"] == "closed" and t["shortlisted"]])
+            self.assertTrue(out and len(out) < len(live))
+
     def test_exit_tried_alongside_equals_its_own_backtest(self):
         """Every simulated trade, shortlisted or not: the side-by-side exit gives the same result as a full run."""
         from backend.backtest import engine as be
@@ -457,11 +705,27 @@ class RealBacktesterTests(IsolatedStateTestCase, unittest.TestCase):
         real = mcx_replay.exit_rule_for
         with mock.patch.object(mcx_replay, "_load", return_value=(fut, hourly, daily, "x")), \
                 mock.patch.object(mcx_replay, "exit_rule_for", side_effect=lambda s: seen.append(real(s)) or real(s)):
-            out = runner.run("mcx_1h", [{}, {"exit.step_atr": 0.5}, {"add_after_breakeven": False, "second_trade.enabled": False}],
+            out = runner.run("mcx_1h", [{}, {"exit.step_atr": 0.5}, {"add_after_breakeven": False, "second_trade.enabled": False},
+                                        {"skip": [{"symbol": "GOLDM"}]}, {"skip": [{"direction": "long"}]}],
                              date.fromisoformat(hourly[0]["ts"][:10]), date(2030, 1, 1))
         self.assertTrue(all(isinstance(r, list) for r in out), out)
         self.assertEqual({r["mode"] for r in seen}, {"breakeven_trail", "step_trail"})
         self.assertTrue(all(r["first"] for r in out[2]))
+        self.assertNotIn("GOLDM", {r["symbol"] for r in out[3]})
+        self.assertTrue(len(out[3]) < len(out[0]) and all(r["direction"] == "short" for r in out[4]))
+
+    def test_every_live_mcx_setup_can_be_left_out(self):
+        from backend import mcx_replay
+        daily, hourly = market(1, 420, 35, start=date(2025, 5, 1), per_day=14, first="09:00")
+        fut = {"tradingsymbol": "X", "expiry": "2027-12-31", "instrument_token": 1}
+        skips = [v["set"] for v in S.STRATEGIES["mcx_1h"]["variants"] if v["key"] in ("no_breakout", "no_mcx_trend", "no_rsi")]
+        with mock.patch.object(mcx_replay, "_load", return_value=(fut, hourly, daily, "x")):
+            live, *out = runner.run("mcx_1h", [{}, *skips], date.fromisoformat(hourly[0]["ts"][:10]), date(2030, 1, 1))
+        families = ({"breakout", "breakout_10"}, {"mcx_trend"}, {"rsi14_fade", "rsi2_fade"})
+        for rows, gone in zip(out, families):
+            self.assertTrue(gone & {r["setup"] for r in live})
+            self.assertFalse(gone & {r["setup"] for r in rows})
+            self.assertTrue(rows)
 
     def test_momentum(self):
         from backend.momentum import backtest as mb
@@ -515,7 +779,7 @@ class ApiTests(IsolatedStateTestCase, unittest.TestCase):
     def test_overview_and_token_is_never_sent_back(self):
         from backend.routers import autotune as r
         out = r.overview()
-        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (9, False, None))
+        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (7, False, None))
         self.assertEqual(r.github_token(r.TokenRequest(token="secret-value")), {"github_ready": True})
         self.assertNotIn("secret-value", json.dumps(r.overview()))
 

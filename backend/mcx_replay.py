@@ -53,7 +53,7 @@ from backend.signals.fno import (
 )
 from backend.signals.regime import current_regime
 from backend.signals.selection import add_after_breakeven, second_trade
-from backend.signals.setups import drop_duplicate_levels, evaluate, htf_trend, min_score
+from backend.signals.setups import apply_blocked_setups, drop_duplicate_levels, evaluate, htf_trend, min_score
 from tradingagents.utils.market_calendar import MCX, session_windows
 
 RULE_SETS = ("before", "new")
@@ -109,17 +109,23 @@ def candidates_at(rule_set: str, name: str, hourly: list[dict], h2: list[dict], 
                      confirmations={"2h": h2}, context=context, min_primary_bars=inst.min_primary_bars,
                      stock_regime=current_regime(daily)["regime"], breakdown_shorts=breakdown_shorts("mcx"),
                      book="mcx")
+    blocks = extra.get("blocked_setups")   # 17 Dec 2026: as the live scan
+    apply_blocked_setups(cands, blocks, regime["regime"], name)
     drop_duplicate_levels(cands)   # 16 Dec 2026: as the live scan — the same order from two setups is one trade
     trend_cfg = mcx_trend.config_for(extra)
     if trend_cfg:
-        cands += mcx_trend.candidates(hourly, h2, h4, regime, htf_trend(daily) if "day" in context else None,
-                                      directions=tuple(inst.directions), oi=oi, cfg=trend_cfg,
-                                      min_primary_bars=inst.min_primary_bars)
+        rows = mcx_trend.candidates(hourly, h2, h4, regime, htf_trend(daily) if "day" in context else None,
+                                    directions=tuple(inst.directions), oi=oi, cfg=trend_cfg,
+                                    min_primary_bars=inst.min_primary_bars)
+        apply_blocked_setups(rows, blocks, regime["regime"], name)
+        cands += rows
     mcx_engine.apply_daily_context(cands, st, regime, daily)
     rsi_cfg = rsi_extreme.config_for(extra)
     if rsi_cfg:   # RSI fade (shadow, 6 Dec 2026): after the daily context, which is for the trend setups only
-        cands += rsi_extreme.candidates(hourly, daily, rsi_cfg, directions=tuple(inst.directions),
-                                        regime=regime["regime"])
+        rows = rsi_extreme.candidates(hourly, daily, rsi_cfg, directions=tuple(inst.directions),
+                                      regime=regime["regime"])
+        apply_blocked_setups(rows, blocks, regime["regime"], name)
+        cands += rows
     sweep_cfg = liquidity_sweep.config_for(extra)
     if sweep_cfg:   # liquidity sweep + reclaim (shadow, 14 Dec 2026), the commodity's own regime for the range fade
         cands += liquidity_sweep.candidates(hourly, daily, sweep_cfg, directions=tuple(inst.directions),

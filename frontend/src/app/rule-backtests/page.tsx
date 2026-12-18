@@ -139,7 +139,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   lowvol_mom: "Low-vol momentum portfolio (monthly, cash) — shadow",
   cash_swing: "Cash swing (daily) — shadow",
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
-  stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — live (pullback wide shadow)",
+  stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — live (pullback wide retired)",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — live",
   fhm_proxy: "First-half-hour momentum (NIFTY/BANKNIFTY 10-min, MCX 1H) — shadow",
   rsi_fade_proxy: "RSI fade with 200-day filter (stock futures; MCX live) — shadow",

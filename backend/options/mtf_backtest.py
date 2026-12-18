@@ -493,6 +493,11 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     pricing = "day_close"          # no usable previous chain: the old end-of-day pricing
                     c = sp_mod.candidate(symbol, d, ccfg, lambda day, e: store.chain(symbol, day, e),
                                          lambda day: exps, eff, store.vix_on(iso))
+                # 17 Dec 2026: live refuses these (blocked_strategies, e.g. no NIFTY bear call in STRONG_DOWN)
+                if why := sp_mod.blocked_strategy(symbol, regime, c.get("strategy"), vcfg):
+                    skipped[f"blocked: {why}"] += 1
+                    d += timedelta(days=1)
+                    continue
                 if c["ok"]:                        # spreads that opened (refused ones were counted as "day_close")
                     pricing_counts[pricing] += 1
                 if not c["ok"]:

@@ -1,7 +1,7 @@
 """Run one strategy with a list of changes and return plain trade rows (R after costs).
 
 Row: symbol, setup, direction, date (entry / signal day), exit_date, pnl_r, first (False for an add-on or
-second trade on a position that is already open). Live settings are never written: a change is applied to a
+second trade on a position that is already open), regime and exit (where the backtester knows them). Live settings are never written: a change is applied to a
 temporary copy of the rules (decision engine) or to the settings dict in memory (research strategies).
 """
 
@@ -40,8 +40,8 @@ def rules(changes: dict):
         os.unlink(path)
 
 
-def _row(symbol, setup, direction, day, exit_day, r, first=True) -> dict:
-    return {"symbol": symbol, "setup": setup, "direction": direction, "date": str(day)[:10],
+def _row(symbol, setup, direction, day, exit_day, r, first=True, regime=None, exit=None) -> dict:
+    return {"regime": regime, "exit": exit, "symbol": symbol, "setup": setup, "direction": direction, "date": str(day)[:10],
             "exit_date": str(exit_day or day)[:10], "pnl_r": round(float(r), 4), "first": bool(first)}
 
 
@@ -74,11 +74,12 @@ def _trend(key, changes, start, end, progress):
         return cache[sym]
 
     def one(ch):
-        trades, states = trend.run_trades(S.STRATEGIES[key]["research_key"], {**base, **ch}, start.isoformat(),
+        trades, states = trend.run_trades(S.STRATEGIES[key]["research_key"], {**base, **S.research_set(ch, base)}, start.isoformat(),
                                           end.isoformat(), bars_for=bars)
         if not trades and all((s or {}).get("note") or not bars(sym) for sym, s in states.items()):
             raise RuntimeError("no daily history stored; use 'Download research history' first")
-        return [_row(t["symbol"], key, t["direction"], t["entry_date"], t["exit_date"], t["pnl_r"])
+        return [_row(t["symbol"], key, t["direction"], t["entry_date"], t["exit_date"], t["pnl_r"],
+                     exit=t.get("exit_reason"))
                 for t in trades if t["status"] == "closed"]
     return _each(changes, progress, one)
 
@@ -107,7 +108,7 @@ def _momentum(key, changes, start, end, progress):
         if res.get("status") != "ok":
             raise RuntimeError(res.get("reason") or "momentum backtest failed")
         return [_row(t["symbol"], "momentum", t["side"], t["entry_date"], t["exit_date"],
-                     t["pnl_r"] - (cost_r(t["entry"], t.get("stop"), bps) or 0))
+                     t["pnl_r"] - (cost_r(t["entry"], t.get("stop"), bps) or 0), exit=t["exit_reason"])
                 for t in res["trades"] if t["exit_reason"] != "open_at_end"]
     return _each(changes, progress, one)
 
@@ -125,7 +126,8 @@ def _spreads(key, changes, start, end, progress):
         trades = res["variants"][0]["trades"]
         if trend_only:
             trades = [t for t in trades if t["strategy"] in ("bull_put", "bear_call")]
-        return [_row(t["symbol"], t["strategy"], t.get("direction"), t["signal_date"], t["exit_date"], t["pnl_r"])
+        return [_row(t["symbol"], t["strategy"], t.get("direction"), t["signal_date"], t["exit_date"], t["pnl_r"],
+                     regime=t.get("regime"), exit=t.get("exit_reason"))
                 for t in trades if t.get("pnl_r") is not None]
     return _each(changes, progress, one)
 
@@ -147,19 +149,39 @@ def _mcx(key, changes, start, end, progress):
             mult = float(s.get("second_size_mult") or 1.0)
             net = (s["pnl_r"] - (cost_r(s["entry"], s["stop"], bps) or 0)) * mult
             rows.append(_row(s["symbol"], s["setup"], s["direction"], s["signal_ts"], s.get("exit_ts"), net,
-                             first=not (s.get("add_on") or s.get("second_trade"))))
+                             first=not (s.get("add_on") or s.get("second_trade")), regime=s.get("regime"),
+                             exit=s.get("exit_reason")))
         return rows
-    return _each(changes, progress, one)
+
+    # Every commodity has its own book, so leaving one out is the live run without its rows (no new replay).
+    def only_symbols(ch):
+        return list(ch) == ["skip"] and all(set(b) == {"symbol"} for b in ch["skip"])
+    todo = [ch for ch in changes if not only_symbols(ch)]
+    if len(todo) < len(changes) and {} not in todo:
+        todo = [{}, *todo]
+    done = _each(todo, progress, one)
+    out = []
+    for ch in changes:
+        if not only_symbols(ch):
+            out.append(done[todo.index(ch)])
+            continue
+        base = done[todo.index({})]
+        gone = {b["symbol"] for b in ch["skip"]}
+        out.append(base if isinstance(base, Exception) else [r for r in base if r["symbol"] not in gone])
+    return out
 
 
 def _proxy(key, changes, start, end, progress):
-    """Stock-futures 1H setups: all versions that only change the exit are followed in one pass over the bars
-    (the pass over every F&O stock is the slow part); a version that changes the entry needs its own pass."""
+    """Stock-futures 1H setups: all versions that only change the exit or leave trades out share one pass over
+    the bars (the pass over every F&O stock is the slow part); the shortlist is then chosen again from what is
+    left. A version with other entry rules needs its own pass."""
     from backend.backtest import engine
     spec = S.STRATEGIES[key]
     live = dconf.exit_rule_for("stock_futures")
     base = {f"{spec['block']}.{k}": v for k, v in (spec.get("base") or {}).items()}
-    exit_only = {n: S.exit_rule(ch, live) for n, ch in enumerate(changes) if ch and all(k.startswith("exit.") for k in ch)}
+    bases = {name: (p.model_extra or {}).get("base") for name, p in dconf.get_config().strategies.items()}
+    shared = {n for n, ch in enumerate(changes) if all(k == "skip" or k.startswith("exit.") for k in ch)}
+    exit_only = {n: S.exit_rule(changes[n], live) for n in shared if any(k.startswith("exit.") for k in changes[n])}
     out: list = [None] * len(changes)
 
     def one_pass(changes_: dict, variants: dict) -> tuple[list[dict], int]:
@@ -182,12 +204,19 @@ def _proxy(key, changes, start, end, progress):
                 else dconf.get_config().instrument("stock_futures").shortlist_per_scan
             return trades, per_scan
 
-    def rows(trades: list[dict], per_scan: int, variant=None) -> list[dict]:
+    def skipped(t: dict, blocks) -> bool:
+        return any(("setup" not in b or b["setup"] in (t["setup"], bases.get(t["setup"])))
+                   and b.get("direction", t["direction"]) == t["direction"]
+                   and b.get("regime", t.get("regime")) == t.get("regime") for b in blocks or ())
+
+    def rows(trades: list[dict], per_scan: int, variant=None, blocks=None) -> list[dict]:
         kept = []
         for t in trades:
             if t.get("shadow_setup") or t["setup"] in (spec.get("exclude_setups") or ()):
                 continue
             if spec.get("only_setups") and t["setup"] not in spec["only_setups"]:
+                continue
+            if skipped(t, blocks):
                 continue
             kept.append({**t, **(t["alt"][variant] if variant is not None else {})})
         engine.apply_position_books(kept, per_scan)
@@ -195,27 +224,26 @@ def _proxy(key, changes, start, end, progress):
         from backend.research.config import cost_bps
         bps = cost_bps("stock_futures")
         return [_row(t["symbol"], t["setup"], t["direction"], t["signal_ts"], t["exit_ts"],
-                     t["pnl_r"] - (cost_r(t["entry"], t["stop"], bps) or 0))
+                     t["pnl_r"] - (cost_r(t["entry"], t["stop"], bps) or 0), regime=t.get("regime"),
+                     exit=t.get("exit_reason"))
                 for t in kept if t["status"] == "closed" and t.get("shortlisted")]
 
-    first = 1 if exit_only or any(not ch for ch in changes) else 0
-    passes = first + sum(1 for n, ch in enumerate(changes) if ch and n not in exit_only)
+    first = 1 if shared else 0
+    passes = first + len(changes) - len(shared)
     trades, per_scan = [], 0
     if first:
         progress(f"pass 1/{passes}")
         trades, per_scan = one_pass({}, exit_only)
     for n, ch in enumerate(changes):
-        if not ch:
-            out[n] = rows(trades, per_scan)
-        elif n in exit_only:
-            out[n] = rows(trades, per_scan, n)
+        if n in shared:
+            out[n] = rows(trades, per_scan, n if n in exit_only else None, ch.get("skip"))
     done = first
     for n, ch in enumerate(changes):
         if out[n] is None:
             done += 1
             progress(f"pass {done}/{passes}")
             try:
-                out[n] = rows(*one_pass(S.overrides(key, ch, live), {}))
+                out[n] = rows(*one_pass(S.overrides(key, ch, live), {}), blocks=ch.get("skip"))
             except Exception as exc:
                 out[n] = exc
     return out

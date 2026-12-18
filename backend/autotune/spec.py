@@ -1,9 +1,16 @@
-"""What Auto-Tune tests: the nine strategies, their fixed one-change versions, and the settings the AI may
+"""What Auto-Tune tests: the seven strategies (nine until 18 Dec 2026: the liquidity sweep's trend version and the wide pullback were dropped), their fixed one-change versions, and the settings the AI may
 change (with limits). Everything is data; ``runner.py`` runs it.
 
 A change is ``{setting: value}``. Settings starting with ``exit.`` describe the trailing stop of a futures
 book (``exit.step_atr`` 0.5 = shift the stop for every 0.5 ATR in our favour) and become its
 ``exit_management`` block; all others are paths in the strategy's own settings block.
+
+``skip`` (17 Dec 2026) leaves trades out: a list of ``{setup, direction, symbol, regime}`` (any of them),
+e.g. ``{"skip": [{"setup": "breakout", "direction": "long"}]}``. It becomes the same block the live scan
+reads (``blocked_setups`` / ``blocked_strategies``; for a trend book its instruments and sides).
+
+``knobs``: what the AI may change, as (lowest, highest) or a list of allowed values. ``skip`` in a strategy:
+the values the AI may leave out. ``rules``: the entry rules in plain words, for the AI.
 """
 
 from __future__ import annotations
@@ -30,11 +37,51 @@ _FUTURES_EXITS = [*_steps("exit."),
                   {"key": "breakeven_075", "label": "Stop to breakeven at 0.75R instead of 1R",
                    "set": {"exit.breakeven_at_r": 0.75}}]
 
+
+
+def _skip(key: str, label: str, *blocks: dict) -> dict:
+    return {"key": key, "label": label, "set": {"skip": list(blocks)}}
+
+
+_SIDES = [_skip("long_only", "Longs only", {"direction": "short"}), _skip("short_only", "Shorts only", {"direction": "long"})]
+_REGIMES = ["STRONG_UP", "MODERATE_UP", "SIDEWAYS", "MODERATE_DOWN", "STRONG_DOWN", "HIGH_VOL"]
+_BOTH = ["long", "short"]
+_METALS = ["GOLDM", "SILVERM"]
+_FUTURES_RULES = (
+    "Signals on completed 1H bars. Setups: pullback (price dips to the 20 EMA in a trend and a rejection candle closes "
+    "back; pullback_wide = a looser version), breakout (close beyond the 20-bar high/low on higher volume; a short is a "
+    "breakdown; breakout_10 = the same on 10 bars), range_reversal (fade the edge of a range, sideways market only). "
+    "Blocking pullback or breakout also blocks its looser version. Stop beyond the last swing + 0.25 ATR, target at least "
+    "min_rr before the next level. Entry: limit at the signal close for 2 bars. ")
+_SPREAD_RULES = (
+    "The index's daily regime picks the spread: uptrend = bull put, downtrend = bear call, sideways = iron condor (cheap "
+    "volatility can turn a trend spread into a debit spread). Trend entry: 4H trend check, then a 1H pullback to the 20 EMA "
+    "or a close through the last swing, then the first 15-minute close beyond the last 3 bars. Condor entry: a 1H rejection "
+    "at the edge of the range. 1R = the loss at the stop. ")
+_SPREAD_ENTRIES = [
+    {"key": "h4_loose", "label": "4H trend without the higher-lows check", "set": {"intraday.h4_structure": False},
+     "neighbour": "h1_trend"},
+    {"key": "h1_trend", "label": "1H trend check instead of 4H",
+     "set": {"intraday.h4_check": False, "intraday.h1_trend_check": True}, "neighbour": "h4_loose"},
+]
+_SPREAD_KNOBS = {"intraday.h4_structure": [True, False], "intraday.h4_check": [True, False],
+                 "intraday.h1_trend_check": [True, False], "intraday.trigger_tf": ["15m", "1h"],
+                 "intraday.pullback_bars": (3, 14), "intraday.pullback_touch_atr": (0.1, 1.0),
+                 "intraday.trigger_lookback": (2, 6)}
+_TIMING_KNOBS = {"strategies.pullback.touch_tolerance_atr": (0.1, 1.0), "strategies.pullback.min_rr": (1.0, 3.0),
+                 "strategies.breakout.volume_multiplier": (1.0, 2.5), "strategies.breakout.lookback": (10, 40),
+                 "strategies.breakout.min_rr": (1.0, 3.0)}
 STRATEGIES: dict[str, dict] = {
     "tsmom_metals": {
         "label": "Momentum 10×10, GOLDM + SILVERM", "kind": "trend", "research_key": "tsmom_metals",
-        "can_go_live": True, "slow": True,
+        "can_go_live": True, "slow": True, "skip": {"symbol": _METALS, "direction": _BOTH},
+        "rules": "Weekly, on daily bars: the average sign of 10 blocks of 10 days of volatility-scaled returns. Above "
+                 "entry_threshold = long, below minus it = short, between = flat. Entry at the next open, stop stop_atr ATR(33).",
         "variants": [
+            {"key": "threshold_010", "label": "Weaker signal is enough: 0.1 instead of 0.2", "set": {"entry_threshold": 0.1}},
+            {"key": "threshold_040", "label": "Stronger signal needed: 0.4 instead of 0.2", "set": {"entry_threshold": 0.4}},
+            *_SIDES,
+            _skip("no_silver", "Gold only", {"symbol": "SILVERM"}), _skip("no_gold", "Silver only", {"symbol": "GOLDM"}),
             {"key": "no_2h_trail", "label": "Daily 5 ATR trail only (no 2H trail, as first backtested)", "set": {"trail": None}},
             *_steps("", {"trail": None}),
             {"key": "target_4r", "label": "Target 4R instead of 3R", "set": {"target_r": 4.0}, "neighbour": "no_target"},
@@ -43,13 +90,22 @@ STRATEGIES: dict[str, dict] = {
             {"key": "stop_3", "label": "Stop 3 ATR instead of 5", "set": {"stop_atr": 3.0}, "neighbour": "stop_4"},
             {"key": "stop_4", "label": "Stop 4 ATR instead of 5", "set": {"stop_atr": 4.0}, "neighbour": "stop_3"},
         ],
-        "knobs": {"stop_atr": (2.0, 7.0), "target_r": (1.5, 8.0), "entry_threshold": (0.0, 0.6),
+        "knobs": {"stop_atr": (2.0, 7.0), "target_r": (1.5, 8.0), "entry_threshold": (0.0, 0.6), "block_days": (5, 20), "blocks": (5, 20),
                   "breakeven_at_r": (0.5, 2.0), "short_size_mult": (0.0, 1.0), "step_atr": (0.25, 2.0),
                   "step_move_atr": (0.25, 2.0)}},
     "trend_ewma": {
         "label": "EWMA trend, 6 instruments", "kind": "trend", "research_key": "trend_ewma",
         "can_go_live": True, "slow": True,
+        "skip": {"symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "NIFTY", "BANKNIFTY"], "direction": _BOTH},
+        "rules": "On daily bars: long when the fast EWMA is above the slow EWMA by entry_buffer_atr ATR, short when below by "
+                 "the same; entry at the next open; trailing stop stop_atr ATR(33).",
         "variants": [
+            {"key": "slow_200", "label": "Slow average 200 days instead of 250", "set": {"slow": 200}, "neighbour": "slow_150"},
+            {"key": "slow_150", "label": "Slow average 150 days instead of 250", "set": {"slow": 150}, "neighbour": "slow_200"},
+            {"key": "buffer_050", "label": "Entry buffer 0.5 ATR instead of 1", "set": {"entry_buffer_atr": 0.5}},
+            *_SIDES,
+            _skip("no_energy", "Without crude and natural gas", {"symbol": "CRUDEOILM"}, {"symbol": "NATGASMINI"}),
+            _skip("no_indices", "Without NIFTY and BANKNIFTY", {"symbol": "NIFTY"}, {"symbol": "BANKNIFTY"}),
             *_steps(""),
             {"key": "target_4r", "label": "Target 4R instead of 3R", "set": {"target_r": 4.0}, "neighbour": "no_target"},
             {"key": "no_target", "label": "No target, the trail alone (the original rule)", "set": {"target_r": None},
@@ -57,22 +113,33 @@ STRATEGIES: dict[str, dict] = {
             {"key": "stop_4", "label": "Stop 4 ATR instead of 5", "set": {"stop_atr": 4.0}},
             {"key": "buffer_150", "label": "Entry buffer 1.5 ATR instead of 1", "set": {"entry_buffer_atr": 1.5}},
         ],
-        "knobs": {"stop_atr": (2.0, 7.0), "target_r": (1.5, 8.0), "entry_buffer_atr": (0.0, 4.0),
+        "knobs": {"stop_atr": (2.0, 7.0), "target_r": (1.5, 8.0), "entry_buffer_atr": (0.0, 4.0), "fast": (5, 60), "slow": (100, 300),
                   "step_atr": (0.25, 2.0), "step_move_atr": (0.25, 2.0)}},
     "momentum": {
         "label": "Stock-futures momentum", "kind": "momentum", "block": "instruments.momentum", "can_go_live": True,
+        "rules": "Weekly rank of F&O stocks by return over lookbacks_days (leaving out the last skip_days) minus NIFTY's; the "
+                 "top_n strongest can be bought. Entry: daily trend up, then on 1H bars a touch of the 20 EMA within "
+                 "pullback_bars and the first close above the last structure_bars highs. At most 3 positions a side.",
         "variants": [
             *_steps(""),
             {"key": "trail_250", "label": "Trail 2.5 ATR instead of 3", "set": {"trail_atr": 2.5}},
             {"key": "stop_250", "label": "First stop 2.5 ATR instead of 2", "set": {"stop_atr": 2.5}},
             {"key": "touch_050", "label": "Looser pullback: within 0.5 ATR of the 20 EMA", "set": {"pullback_touch_atr": 0.5}},
+            {"key": "structure_3", "label": "Enter above the last 3 bars instead of 5", "set": {"structure_bars": 3}},
+            {"key": "structure_8", "label": "Enter above the last 8 bars instead of 5", "set": {"structure_bars": 8}},
+            {"key": "top_5", "label": "Only the 5 strongest stocks instead of 10", "set": {"top_n": 5}},
+            {"key": "rank_126", "label": "Rank on the 6-month return only", "set": {"lookbacks_days": [126]}},
+            {"key": "both_sides", "label": "Short the weakest stocks too", "set": {"short_enabled": True}},
         ],
         "knobs": {"trail_atr": (1.5, 5.0), "stop_atr": (1.0, 4.0), "pullback_touch_atr": (0.1, 1.0),
-                  "structure_bars": (3, 12), "top_n": (5, 20), "max_hold_days": (20, 120), "step_atr": (0.25, 2.0),
+                  "structure_bars": (3, 12), "top_n": (5, 20), "max_hold_days": (20, 120), "pullback_bars": (4, 16),
+                  "skip_days": (0, 30), "short_enabled": [True, False], "step_atr": (0.25, 2.0),
                   "step_move_atr": (0.25, 2.0)}},
     "option_spreads": {
         "label": "Option spreads (live intraday rules)", "kind": "spreads", "block": "instruments.option_spreads",
-        "can_go_live": True,
+        "can_go_live": True, "rules": _SPREAD_RULES,
+        "skip": {"setup": ["bull_put", "bear_call", "iron_condor", "bull_call", "bear_put"],
+                 "symbol": ["NIFTY", "BANKNIFTY", "SENSEX"], "regime": _REGIMES},
         "variants": [
             {"key": "step_050r", "label": "Stop shifts 0.5R for every 0.5R of profit", "set": {"step_trail_r": 0.5},
              "test_only": "a spread has no stop in ATR; the live spread follower doesn't support a stepped stop yet",
@@ -83,81 +150,150 @@ STRATEGIES: dict[str, dict] = {
             {"key": "tp_65", "label": "Take profit at 65% of the credit instead of 50%", "set": {"take_profit_pct": 65}},
             {"key": "stop_200", "label": "Stop at 2× the credit instead of 1.5×", "set": {"stop_multiple": 2.0}},
             {"key": "delta_010", "label": "Short leg further out (delta 0.10–0.15)", "set": {"short_delta": [0.10, 0.15]}},
+            *_SPREAD_ENTRIES,
+            _skip("no_condor", "No iron condors", {"setup": "iron_condor"}),
+            _skip("no_debit", "No debit spreads", {"setup": "bull_call"}, {"setup": "bear_put"}),
+            _skip("no_banknifty", "Without BANKNIFTY", {"symbol": "BANKNIFTY"}),
+            _skip("no_sensex", "Without SENSEX", {"symbol": "SENSEX"}),
         ],
         "knobs": {"take_profit_pct": (25, 80), "stop_multiple": (1.25, 3.0), "min_credit_ratio_single": (0.08, 0.25),
-                  "min_credit_ratio": (0.10, 0.30), "max_vix": (14.0, 30.0)}},
+                  "min_credit_ratio": (0.10, 0.30), "max_vix": (14.0, 30.0), **_SPREAD_KNOBS,
+                  "intraday.range_bars": (15, 60), "intraday.range_edge_pct": (10, 35)}},
     "trend_spreads": {
-        "label": "Bull put / bear call at 10% credit (live setting)", "kind": "spreads", "trend_only": True,
-        "block": "instruments.option_spreads", "can_go_live": True,
+        "label": "Bull put / bear call at 12% credit (live setting)", "kind": "spreads", "trend_only": True,
+        "block": "instruments.option_spreads", "can_go_live": True, "rules": _SPREAD_RULES + "Only bull puts and bear calls count here.",
+        "skip": {"setup": ["bull_put", "bear_call"], "symbol": ["NIFTY", "BANKNIFTY", "SENSEX"], "regime": _REGIMES},
         "shared": {"take_profit_pct", "stop_multiple", "short_delta", "max_vix"},   # also used by the iron condors
         "variants": [
-            {"key": "credit_12", "label": "Minimum credit 12% instead of 10%", "set": {"min_credit_ratio_single": 0.12},
+            {"key": "credit_10", "label": "Minimum credit 10% instead of 12%", "set": {"min_credit_ratio_single": 0.10},
              "neighbour": "credit_11"},
-            {"key": "credit_11", "label": "Minimum credit 11% instead of 10%", "set": {"min_credit_ratio_single": 0.11},
-             "neighbour": "credit_12"},
+            {"key": "credit_11", "label": "Minimum credit 11% instead of 12%", "set": {"min_credit_ratio_single": 0.11},
+             "neighbour": "credit_10"},
+            {"key": "credit_15", "label": "Minimum credit 15% instead of 12%", "set": {"min_credit_ratio_single": 0.15}},
             {"key": "step_050r", "label": "Stop shifts 0.5R for every 0.5R of profit", "set": {"step_trail_r": 0.5},
              "test_only": "the live spread follower doesn't support a stepped stop yet"},
             {"key": "tp_65", "label": "Take profit at 65% of the credit instead of 50%", "set": {"take_profit_pct": 65}},
             {"key": "stop_200", "label": "Stop at 2× the credit instead of 1.5×", "set": {"stop_multiple": 2.0}},
+            *_SPREAD_ENTRIES,
+            _skip("no_bear_call", "Bull puts only", {"setup": "bear_call"}),
+            _skip("no_bull_put", "Bear calls only", {"setup": "bull_put"}),
+            _skip("no_sensex", "Without SENSEX", {"symbol": "SENSEX"}),
         ],
         "knobs": {"take_profit_pct": (25, 80), "stop_multiple": (1.25, 3.0), "min_credit_ratio_single": (0.08, 0.25),
-                  "max_vix": (14.0, 30.0)}},
+                  "max_vix": (14.0, 30.0), **_SPREAD_KNOBS}},
     "mcx_1h": {
         "label": "MCX 1H futures", "kind": "mcx", "block": "instruments.mcx", "can_go_live": True,
+        "strategies": ["pullback", "pullback_wide", "breakout", "breakout_10", "range_reversal", "mcx_trend"],
+        "rules": _FUTURES_RULES + "Also mcx_trend (4H trend, 2H pullback, 1H trigger) and rsi14_fade / rsi2_fade (daily RSI "
+                 "extreme, 1H reversal, only with the 200-day average). The market regime is each commodity's own on 4H bars.",
+        "skip": {"setup": ["pullback", "pullback_wide", "breakout", "breakout_10", "range_reversal", "mcx_trend",
+                           "rsi14_fade", "rsi2_fade"],
+                 "direction": _BOTH, "symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI"], "regime": _REGIMES},
         "variants": [
             *_FUTURES_EXITS,
             {"key": "single_trade", "label": "One open trade per commodity (no add-ons, no second trade)",
              "set": {"add_after_breakeven": False, "second_trade.enabled": False}},
+            _skip("no_breakout", "No breakouts or breakdowns", {"setup": "breakout"}),
+            _skip("no_pullback", "No pullbacks", {"setup": "pullback"}),
+            _skip("no_mcx_trend", "No trend pullbacks (4H/2H/1H)", {"setup": "mcx_trend"}),
+            _skip("no_range", "No range reversals", {"setup": "range_reversal"}),
+            _skip("no_rsi", "No RSI fades", {"setup": "rsi14_fade"}, {"setup": "rsi2_fade"}),
+            *_SIDES,
+            *[_skip(f"no_{s.lower()}", f"Without {s}", {"symbol": s})
+              for s in (*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI")],
         ],
-        "knobs": {**_EXIT_KNOBS, "one_lot_max_risk_pct": (1.0, 3.5)}},
+        "knobs": {**_EXIT_KNOBS, "one_lot_max_risk_pct": (1.0, 3.5), **_TIMING_KNOBS}},
     "stock_futures_1h": {
         "label": "1H stock futures", "kind": "proxy", "segment": "stock_futures_proxy", "block": "instruments.stock_futures",
-        "exclude_setups": ["pullback_wide"], "can_go_live": True,
+        "can_go_live": True,
+        "strategies": ["pullback", "breakout", "breakout_10", "range_reversal"],
+        "rules": _FUTURES_RULES + "About 200 F&O stocks, the best 2 signals per hour by score. The regime is NIFTY's daily one.",
+        "skip": {"setup": ["pullback", "breakout", "breakout_10", "range_reversal"], "direction": _BOTH, "regime": _REGIMES},
         "variants": [
             *_FUTURES_EXITS,
             {"key": "stop_floor", "label": "No stop closer than 0.5 daily ATR", "set": {"min_stop_daily_atr": 0.5}},
+            _skip("no_breakout", "No breakouts or breakdowns", {"setup": "breakout"}),
+            _skip("no_breakout_10", "No 10-bar breakouts", {"setup": "breakout_10"}),
+            _skip("no_pullback", "No pullbacks", {"setup": "pullback"}),
+            _skip("no_range", "No range reversals", {"setup": "range_reversal"}),
+            *_SIDES,
+            _skip("no_sideways", "No trades while NIFTY is sideways", {"regime": "SIDEWAYS"}),
+            {"key": "volume_120", "label": "Breakout volume 1.2× instead of 1.5×",
+             "set": {"strategies.breakout.volume_multiplier": 1.2}},
         ],
-        "knobs": {**_EXIT_KNOBS, "min_stop_daily_atr": (0.25, 1.5)}},
-    "sweep_trend": {
-        "label": "Liquidity sweep (trend version)", "kind": "proxy", "segment": "sweep_proxy",
-        "block": "instruments.stock_futures", "base": {"liquidity_sweep.setups": ["sweep_trend"]},
-        "can_go_live": False, "why_not_live": "this strategy is retired; bringing it back is a separate decision",
-        "variants": [
-            *_FUTURES_EXITS,
-            {"key": "confirm", "label": "Enter only after the next 1H bar confirms", "set": {"liquidity_sweep.entry": "confirm"}},
-        ],
-        "knobs": {**_EXIT_KNOBS, "liquidity_sweep.volume_mult": (1.0, 3.0), "liquidity_sweep.target_r": (1.0, 4.0),
-                  "liquidity_sweep.min_depth_atr": (0.05, 0.3)}},
-    "pullback_wide": {
-        "label": "Wide pullback (stock futures)", "kind": "proxy", "segment": "stock_futures_proxy",
-        "block": "instruments.stock_futures", "only_setups": ["pullback_wide"],
-        "can_go_live": False, "why_not_live": "this setup is shadow on stock futures; making it live again is a separate decision",
-        "variants": [
-            *_FUTURES_EXITS,
-            {"key": "low_stop", "label": "Stop under the pullback's own low",
-             "set": {"strategies.pullback_wide.stop": "pullback_low"}},
-        ],
-        "knobs": {**_EXIT_KNOBS, "strategies.pullback_wide.touch_tolerance_atr": (0.1, 1.0)}},
+        "knobs": {**_EXIT_KNOBS, "min_stop_daily_atr": (0.25, 1.5), **_TIMING_KNOBS}},
 }
-INTEGER = {"structure_bars", "top_n", "max_hold_days"}
+INTEGER = {"structure_bars", "top_n", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
+           "trigger_lookback", "range_bars", "lookback", "reclaim_bars", "touch_bars"}
+_EXIT_WORDS = {"stop_atr", "target_r", "trail", "trail_atr", "breakeven_at_r", "step_atr", "step_move_atr", "step_trail_r",
+               "take_profit_pct", "stop_multiple", "max_hold_days", "stop", "min_stop_daily_atr"}
+
+
+def part(change: dict) -> str:
+    """"exit" when a change only touches stops, targets and holding time, else "entry"."""
+    return "exit" if all(k.startswith("exit.") or k.split(".")[-1] in _EXIT_WORDS for k in change) else "entry"
+
+
+def check_skip(key: str, blocks) -> list[dict]:
+    allowed = STRATEGIES[key].get("skip") or {}
+    if not allowed:
+        raise ValueError("nothing can be skipped in this strategy")
+    if not isinstance(blocks, list) or not 1 <= len(blocks) <= 3:
+        raise ValueError("skip needs a list of 1 to 3 rules")
+    out = []
+    for b in blocks:
+        if not isinstance(b, dict) or not b:
+            raise ValueError("a skip rule needs at least one of " + ", ".join(allowed))
+        for field, value in b.items():
+            if field not in allowed or value not in allowed[field]:
+                raise ValueError(f"can't skip {field} {value}"[:120])
+        if STRATEGIES[key]["kind"] == "trend" and len(b) > 1:
+            raise ValueError("a trend book can skip a market or a side, not a combination")
+        out.append(dict(b))
+    return out
 
 
 def check_change(key: str, change: dict, max_changes: int = 2) -> dict:
-    """An AI suggestion, cleaned: only the strategy's own settings, only numbers inside their limits."""
+    """An AI suggestion, cleaned: only the strategy's own settings, only values it may take."""
     spec = STRATEGIES[key]
     if not isinstance(change, dict) or not 1 <= len(change) <= max_changes:
         raise ValueError(f"1 to {max_changes} changes expected")
     out = {}
     for name, value in change.items():
+        if name == "skip":
+            out[name] = check_skip(key, value)
+            continue
         if name not in spec["knobs"]:
             raise ValueError(f"{name} is not a setting Auto-Tune may change")
-        lo, hi = spec["knobs"][name]
+        limits = spec["knobs"][name]
+        if isinstance(limits, list):
+            if not any(value == x and type(value) is type(x) for x in limits):
+                raise ValueError(f"{name} must be one of {limits}")
+            out[name] = value
+            continue
+        lo, hi = limits
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not lo <= value <= hi:
             raise ValueError(f"{name} must be a number between {lo} and {hi}")
-        out[name] = int(value) if name in INTEGER else float(value)
+        out[name] = int(value) if name.split(".")[-1] in INTEGER else float(value)
     if any(k.endswith("step_move_atr") for k in out) and not any(k.endswith("step_atr") for k in out):
         raise ValueError("step_move_atr needs step_atr")
     return out
+
+
+def research_set(change: dict, live: dict) -> dict:
+    """A trend book's change as its own settings: ``skip`` becomes fewer instruments or one side off."""
+    out = {k: v for k, v in change.items() if k != "skip"}
+    for b in change.get("skip") or ():
+        if "symbol" in b:
+            out["instruments"] = [s for s in out.get("instruments", live["instruments"]) if s != b["symbol"]]
+        if "direction" in b:
+            out[f"{b['direction']}_enabled"] = False
+    return out
+
+
+def _live_blocks(block: str, name: str) -> list[dict]:
+    from backend.decision.config import get_config
+    return list((get_config().instrument(block.split(".")[1]).model_extra or {}).get(name) or [])
 
 
 def step_is_test_only(key: str, change: dict) -> str | None:
@@ -167,6 +303,8 @@ def step_is_test_only(key: str, change: dict) -> str | None:
         return spec["why_not_live"]
     if "step_trail_r" in change:
         return "the live spread follower doesn't support a stepped stop yet"
+    if any(k.startswith("strategies.") for k in change):
+        return "this setting is shared with other futures books, which were not tested here"
     shared = set(change) & set(spec.get("shared") or ())
     if shared:
         return f"{', '.join(sorted(shared))} is shared with the iron condors; tune it under Option spreads"
@@ -193,6 +331,18 @@ def overrides(key: str, change: dict, live_rule: dict | None = None) -> dict:
     out = {}
     for name, value in change.items():
         if name.startswith("exit."):
+            continue
+        if name == "skip":
+            spreads = spec["kind"] == "spreads"
+            field = "blocked_strategies" if spreads else "blocked_setups"
+            out[f"{spec['block']}.{field}"] = _live_blocks(spec["block"], field) + [
+                {**({("strategy" if spreads else "setup"): b["setup"]} if "setup" in b else {}),
+                 **({"directions": [b["direction"]]} if "direction" in b else {}),
+                 **({"regimes": [b["regime"]]} if "regime" in b else {}),
+                 **({"symbols": [b["symbol"]]} if "symbol" in b else {})}
+                # the trend spreads never block the iron condors they share the settings with
+                for x in value for b in ([{**x, "setup": s} for s in spec["skip"]["setup"]]
+                                         if spec.get("trend_only") and "setup" not in x else [x])]
             continue
         out[name if name.startswith("strategies.") else f"{spec['block']}.{name}"] = value
     rule = exit_rule(change, live_rule or {})

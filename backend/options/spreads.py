@@ -88,9 +88,10 @@ def by_iv(strategy: str, iv_pct: float | None, vix: float | None, cfg: dict) -> 
 
 
 def blocked_strategy(symbol: str, regime: str | None, strategy: str | None, cfg: dict) -> str | None:
-    """Why ``strategy`` may not be opened on ``symbol`` in ``regime`` (``blocked_strategies``), or None."""
+    """Why ``strategy`` may not be opened on ``symbol`` in ``regime`` (``blocked_strategies``;
+    a field an entry leaves out matches everything), or None."""
     for b in cfg.get("blocked_strategies") or []:
-        if (strategy == b.get("strategy") and regime in (b.get("regimes") or [])
+        if (strategy and strategy == b.get("strategy", strategy) and ("regimes" not in b or regime in (b["regimes"] or []))
                 and (not b.get("symbols") or symbol in b["symbols"])):
             return f"{NAMES.get(strategy, strategy)} not traded on {symbol} in {regime}"
     return None

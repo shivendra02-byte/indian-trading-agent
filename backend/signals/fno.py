@@ -391,7 +391,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                               require_permission=bool((icfg.model_extra or {}).get("shortlist_requires_permission")),
                               book=seg, daily_atr=_last_atr(daily))
         # per-book setup blocks, e.g. no breakout longs in a SIDEWAYS NIFTY (experiment, 2 Dec 2026)
-        apply_blocked_setups(candidates, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
+        apply_blocked_setups(candidates, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
         drop_duplicate_levels(candidates)   # 4 Dec 2026: the same order found by two setups counts once
         nm_cfg = near_miss.settings(seg)
         if nm_cfg["enabled"]:   # 7 Dec 2026: re-check with the context checks as score penalties
@@ -403,7 +403,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                breakdown_shorts=breakdown_shorts(seg), selection_mode="scored",
                                require_permission=False, htf_mode="penalty", book=seg,
                                daily_atr=_last_atr(daily))
-            apply_blocked_setups(relaxed, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"])
+            apply_blocked_setups(relaxed, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
             drop_duplicate_levels(relaxed)
             candidates += near_miss.pick(candidates, relaxed, nm_cfg["min_score"])
         trend_cfg = mcx_trend.config_for(icfg.model_extra)
@@ -411,18 +411,24 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             # MCX: the commodity's own regime (as above). NSE: the stock / index's own daily regime.
             own = regime if seg == "mcx" else (current_regime(daily, high_vol_trend=True) if daily else
                                                  {"regime": "UNSTABLE"})
-            candidates += mcx_trend.candidates(
+            found = mcx_trend.candidates(
                 hourly, confirmations.get("2h") or tf_bars("2h"), htf_bars, own,
                 must_not_oppose.get("day"), directions=tuple(icfg.directions), oi=oi, cfg=trend_cfg,
                 min_primary_bars=icfg.min_primary_bars, setup_name=trend_cfg.get("setup_name", mcx_trend.SETUP))
+            if seg == "mcx":   # 17 Dec 2026: blocks reach every live MCX setup (shadow on NSE: left as it was)
+                apply_blocked_setups(found, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
+            candidates += found
         rev_cfg = reversal.config_for(icfg.model_extra)
         if rev_cfg:   # stretch → exhaustion → 1H structure break, daily-stage filtered (shadow, 25 Nov 2026)
             own = regime["regime"] if regime else None
             candidates += reversal.candidates(hourly, daily, rev_cfg, directions=tuple(icfg.directions), regime=own)
         rsi_cfg = rsi_extreme.config_for(icfg.model_extra)
         if rsi_cfg:   # daily RSI extreme → 1H reversal, faded both ways (shadow, 6 Dec 2026)
-            candidates += rsi_extreme.candidates(hourly, daily, rsi_cfg, directions=tuple(icfg.directions),
-                                                 regime=regime["regime"] if regime else None)
+            found = rsi_extreme.candidates(hourly, daily, rsi_cfg, directions=tuple(icfg.directions),
+                                           regime=regime["regime"] if regime else None)
+            if seg == "mcx":
+                apply_blocked_setups(found, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
+            candidates += found
         if seg == "mcx":   # 4H regime: the daily chart as background (block strongly against / half risk)
             mcx_engine.apply_daily_context(candidates, mcx_st, regime, daily)
         sweep_cfg = liquidity_sweep.config_for(icfg.model_extra)

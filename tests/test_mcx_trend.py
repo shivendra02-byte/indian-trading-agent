@@ -219,6 +219,27 @@ class LiveScanTests(DailyModel, IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["direction"], rows[0]["decision"]), ("short", "shortlisted"))
 
+    def test_a_block_reaches_the_trend_pullback_in_the_live_scan(self):
+        """17 Dec 2026: blocked_setups on MCX covered pullbacks and breakouts only."""
+        from datetime import datetime
+        import tempfile
+        import yaml
+        from backend.decision.config import available_rule_sets, use_config
+        from backend.tuned import apply
+        from backend.signals.fno import run_hourly_scan
+        from tests.test_fno_scan import FakeQuoteKite
+        store_silverm(self.db, hourly(falling_legs())[:408], "2026-10-26")
+        for block, left in (({"setup": "mcx_trend", "symbols": ["GOLDM"]}, ["SILVERM"]), ({"setup": "mcx_trend"}, [])):
+            raw = yaml.safe_load(available_rule_sets()["mcx_daily_regime"].read_text())
+            with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+                yaml.safe_dump(apply(raw, {"instruments.mcx.blocked_setups": [block]}), f)
+                f.flush()
+                with use_config(f.name):
+                    res = run_hourly_scan("mcx", now=datetime(2026, 10, 27, 16, 5), client=FakeQuoteKite(), force=True)
+            self.assertEqual(res.get("shortlisted"), left, res)
+            with self.db.get_db() as conn:
+                conn.execute("DELETE FROM trade_journal")
+
 
 class ReplayTests(DailyModel, IsolatedStateTestCase, unittest.TestCase):
     def test_replay_finds_the_trend_shorts_only_with_the_new_rules(self):

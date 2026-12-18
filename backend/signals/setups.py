@@ -109,18 +109,27 @@ def stage(name: str, decision: str, reason: str = "", **data) -> dict:
     return entry
 
 
-def apply_blocked_setups(candidates: list[dict], blocks: list[dict] | None, regime: str | None) -> int:
+def block_matches(b: dict, setup: str | None, base_setup: str | None, direction: str | None, regime: str | None,
+                  symbol: str | None) -> bool:
+    """A field the block leaves out matches everything (17 Dec 2026), e.g. {directions: [short]} = no shorts."""
+    return ((not b.get("setup") or b["setup"] in (setup, base_setup))
+            and (not b.get("directions") or direction in b["directions"])
+            and ("regimes" not in b or regime in b["regimes"])
+            and (not b.get("symbols") or symbol in b["symbols"]))
+
+
+def apply_blocked_setups(candidates: list[dict], blocks: list[dict] | None, regime: str | None,
+                         symbol: str | None = None) -> int:
     """Per-book setup blocks (``instruments.<x>.blocked_setups``, 2 Dec 2026): each entry
-    ``{setup, directions, regimes}``. A matching candidate becomes not valid (in strict and scored
+    ``{setup, directions, regimes, symbols}`` (all optional, ``block_matches``). A matching candidate becomes not valid (in strict and scored
     mode alike) but keeps ``trackable``, so it is still journaled and shadow-tracked. Returns how
     many valid candidates were blocked. Backtests of 2025-26 showed breakout longs in a SIDEWAYS
     NIFTY losing ~60R a year in stock futures in every rule set."""
     n = 0
     for c in candidates:
         for b in blocks or ():
-            if (b.get("setup") in (c.get("setup"), c.get("base_setup")) and c.get("direction") in b.get("directions", ("long", "short"))
-                    and regime in b.get("regimes", ())):
-                reason = f"{c['direction']} {c.get('setup') or b['setup']} blocked in {regime} (blocked_setups)"
+            if block_matches(b, c.get("setup"), c.get("base_setup"), c.get("direction"), regime, symbol):
+                reason = f"{c['direction']} {c['setup']} blocked in {regime} (blocked_setups)"
                 n += bool(c.get("valid"))
                 if c.get("valid") or not c.get("reject_reason"):
                     c["reject_reason"] = reason

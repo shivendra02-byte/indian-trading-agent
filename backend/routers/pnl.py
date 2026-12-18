@@ -15,6 +15,12 @@ def pnl_today(day: date | None = Query(None, description="defaults to today")):
     return today_summary(day)
 
 
+@router.get("/performance")
+def pnl_performance(days: int | None = Query(None, ge=1, le=3650, description="closed in the last N days; empty = all")):
+    from backend.system_performance import performance
+    return performance(days)
+
+
 @router.get("/live-feed")
 def live_feed_status():
     """State of the Kite WebSocket feed that drives the live open P&L."""

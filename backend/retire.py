@@ -23,11 +23,13 @@ from backend.db import get_db
 
 # setup switches inside a live instrument block → the setup they turn off
 SETUP_SWITCHES = {"nr7_enabled": "nr7", "orb_enabled": "orb"}
+FUTURES_BOOKS = ("stock_futures", "index_futures", "mcx")   # the books a variant setup (setups.VARIANT_SETUPS) can run in
 
 
 def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
     """(retired journal segments, retired (segment, setup) pairs) from the live config."""
     from backend.decision.config import get_config
+    from backend.signals.setups import VARIANT_SETUPS
     segments, setups = set(), set()
     for name, inst in get_config().instruments.items():
         if not getattr(inst, "enabled", True):
@@ -36,6 +38,13 @@ def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
         extra = inst.model_extra or {}
         for key, setup in SETUP_SWITCHES.items():
             if extra.get(key) is False:
+                setups.add((name, setup))
+    # a variant setup taken off a futures book (pullback_wide off stock futures, 18 Dec 2026)
+    for setup in VARIANT_SETUPS:
+        strat = get_config().strategies.get(setup)
+        books = (strat.model_extra or {}).get("books", ()) if strat else ()
+        for name in FUTURES_BOOKS:
+            if strat and name not in books and name not in segments:
                 setups.add((name, setup))
     return segments, setups
 

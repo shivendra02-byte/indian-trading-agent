@@ -42,6 +42,26 @@ def result(rows: list[dict], split: str) -> dict:
     return out
 
 
+def groups(rows: list[dict], split: str) -> dict[str, list[dict]]:
+    """Where the live rules won and lost: first trades by setup, side, market, regime, exit and year, before
+    and after the split. A field with one value, or more than 12 (about 200 stocks), says nothing and is left out."""
+    first = [r for r in rows if r["first"]]
+    out = {}
+    for field, name in (("setup", "Setup"), (("setup", "direction"), "Setup and side"), ("direction", "Side"),
+                        ("symbol", "Market"), ("regime", "Market regime"), ("exit", "How it ended"), ("year", "Year")):
+        by = defaultdict(list)
+        for r in first:
+            parts = [r["date"][:4] if f == "year" else r.get(f) for f in ([field] if isinstance(field, str) else field)]
+            if all(parts):
+                by[" ".join(str(p).replace("_", " ") for p in parts)].append(r)
+        if 1 < len(by) <= 12:
+            out[name] = [{"name": k, "train": stats([r for r in v if r["date"] < split]),
+                          "test": stats([r for r in v if r["date"] >= split])} for k, v in sorted(by.items())]
+    if len(out.get("Setup", ())) == 0 or len(out.get("Side", ())) == 0:
+        out.pop("Setup and side", None)          # the same table twice
+    return out
+
+
 def luck_r(rows: list[dict], split: str, tried: int) -> float | None:
     """The average R the best of ``tried`` versions could show after the split by luck alone if none had
     an edge: spread of one trade ÷ √trades × √(2 ln tried). A guide shown next to the result, not a check."""
