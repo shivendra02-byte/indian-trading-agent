@@ -166,3 +166,16 @@ class AlertsOn:
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+
+
+class RelativeStrengthOff:
+    """18 Dec 2026: 1H stock-futures pullbacks and breakouts need the stock to be among the strongest /
+    weakest vs NIFTY. Scan tests of other rules, whose fake stocks are not ranked that way, switch it off."""
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from backend.signals import rel_strength
+        real = rel_strength.settings
+        p = mock.patch.object(rel_strength, "settings", lambda extra: {**real(extra), "enabled": False})
+        p.start()
+        self.addCleanup(p.stop)

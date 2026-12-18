@@ -19,6 +19,10 @@ later by the backtester. Conservative conventions:
   the original stop in place until a later bar closes above breakeven.
 * ``step_trail`` (17 Dec 2026, Auto-Tune): every full ``step_atr`` ATR the best close has moved in our
   favour from the fill shifts the initial stop by ``step_move_atr`` ATR (same close-beyond rule).
+* Early exit (18 Dec 2026, ``early_exit_bars`` / ``early_exit_min_r`` on any mode): a trade whose best
+  move has not reached ``early_exit_min_r`` R by the close of its ``early_exit_bars``-th bar (the fill
+  bar counts as the first) closes at that close, reason ``early_exit``. Recorded with the same
+  exit without it (``no_early_exit``) so the two can be compared on the same trades.
 * Trailing shadow exit: after 1.5R in favour, the stop moves to breakeven, then
   trails 2 ATR behind the best close. Same target and time stop. Recorded next
   to the real exit for comparison, as is the plain fixed exit when the real
@@ -62,7 +66,8 @@ def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target
               trail_start_r: float = TRAIL_START_R, trail_atr: float = TRAIL_ATR,
               breakeven_at_r: float | None = None, breakeven_lock_r: float = 0.0,
               exit_ref_field: str | None = None, step_atr: float | None = None,
-              step_move_atr: float | None = None) -> dict:
+              step_move_atr: float | None = None, early_exit_bars: int | None = None,
+              early_exit_min_r: float = 0.5) -> dict:
     """``trailing``: trail ``trail_atr`` ATR behind the best close once the trade
     is ``trail_start_r`` in favour (floor: breakeven). ``breakeven_at_r``: move
     the stop to fill + ``breakeven_lock_r`` R once that far in favour."""
@@ -121,6 +126,8 @@ def _run_exit(bars: Sequence[dict], start: int, fill: float, stop: float, target
         ref = b.get(exit_ref_field) if exit_ref_field and b.get("eod", True) else None
         if ref is not None and not first and s * (b["close"] - ref) < 0:
             return _rf(_exit(b, b["close"], "ema_exit", fill, risk, s, best_fav, worst_adv, i))
+        if early_exit_bars and i - start + 1 == early_exit_bars and best_fav < early_exit_min_r * risk:
+            return _rf(_exit(b, b["close"], "early_exit", fill, risk, s, best_fav, worst_adv, i))
         if b["ts"][:10] >= time_stop_date and b.get("eod", True):
             return _rf(_exit(b, b["close"], "time_stop", fill, risk, s, best_fav, worst_adv, i))
     state = "initial" if trail == stop else "breakeven" if abs(trail - breakeven) < 1e-9 else "trailing"
@@ -136,19 +143,29 @@ def _exit(bar, price, reason, fill, risk, s, fav, adv, i) -> dict:
             "mae_r": round(adv / risk, 3), "exit_index": i}
 
 
-def _managed_kwargs(exit_rule: dict | None) -> dict | None:
-    """``_run_exit`` arguments for the real exit; None = fixed exit."""
+def _early_kwargs(rule: dict) -> dict:
+    """The early exit of a rule (18 Dec 2026); empty when it has none."""
+    bars = rule.get("early_exit_bars")
+    if not bars:
+        return {}
+    return {"early_exit_bars": int(bars), "early_exit_min_r": float(rule.get("early_exit_min_r") or 0.5)}
+
+
+def _managed_kwargs(exit_rule: dict | None, early: bool = True) -> dict | None:
+    """``_run_exit`` arguments for the real exit; None = fixed exit. ``early``: include the early exit."""
     rule = exit_rule or {}
     mode = rule.get("mode", "fixed")
     if mode not in EXIT_MODES:
         raise ValueError(f"exit mode must be one of {EXIT_MODES}")
+    extra = _early_kwargs(rule) if early else {}
     if mode == "fixed":
-        return None
+        return {"trailing": False, **extra} if extra else None
     if mode == "step_trail":
         step = float(rule.get("step_atr") or 0.5)
-        return {"trailing": False, "step_atr": step, "step_move_atr": float(rule.get("step_move_atr") or step)}
+        return {"trailing": False, "step_atr": step, "step_move_atr": float(rule.get("step_move_atr") or step),
+                **extra}
     kw = {"breakeven_at_r": float(rule.get("breakeven_at_r", 1.0)),
-          "breakeven_lock_r": float(rule.get("breakeven_lock_r", 0.0)), "trailing": False}
+          "breakeven_lock_r": float(rule.get("breakeven_lock_r", 0.0)), "trailing": False, **extra}
     if mode == "breakeven_trail":
         kw.update(trailing=True, trail_start_r=float(rule.get("trail_start_r", kw["breakeven_at_r"])),
                   trail_atr=float(rule.get("trail_atr", TRAIL_ATR)))
@@ -208,6 +225,11 @@ def simulate(*, direction: str, entry: float, stop: float, target: float, atr: f
                          fill_bar_done=True, exit_ref_field=exit_ref_field)
     out = {**base, **{k: v for k, v in real.items() if k != "exit_index"}}
     out["trail"] = {k: v for k, v in trail.items() if k in keep}
+    if _early_kwargs(exit_rule or {}):   # the same exit without the early exit, for comparison
+        plain = _managed_kwargs(exit_rule, early=False)
+        alt = (_run_exit(bars, fill_i, fill, stop, target, s, time_stop_date, atr, fill_bar_done=True,
+                         exit_ref_field=exit_ref_field, **plain) if plain is not None else fixed)
+        out["no_early_exit"] = {k: v for k, v in alt.items() if k in keep}
     if managed is not None:
         out["exit_mode"] = (exit_rule or {}).get("mode")
         out["fixed"] = {k: v for k, v in fixed.items() if k in keep}
