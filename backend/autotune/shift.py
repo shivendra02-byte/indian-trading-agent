@@ -22,9 +22,6 @@ NAMES = {
     "intraday.h1_trend_check": ("1H trend check", ""), "add_after_breakeven": ("Add-on after breakeven", ""),
     "second_trade.enabled": ("Second trade at half size", ""), "min_stop_daily_atr": ("Stop no closer than", " daily ATR"),
     "strategies.breakout.volume_multiplier": ("Breakout volume at least", "× normal"),
-    "liquidity_sweep.volume": ("Volume check on", ""), "liquidity_sweep.entry": ("Entry after", ""),
-    "strategies.pullback_wide.touch_tolerance_atr": ("Pullback comes within", " ATR of the 20 EMA"),
-    "strategies.pullback_wide.stop": ("Stop placed at", ""),
 }
 _WORDS = {"none": "no check", "reclaim": "the reclaim", "sweep": "the sweep bar", "confirm": "the next bar confirms",
           "swing": "the last swing", "pullback_low": "the pullback's low"}

@@ -250,7 +250,7 @@ def live_settings(key: str) -> dict:
     cfg = get_config().model_dump(mode="json")
     book = dict(cfg["instruments"][spec["block"].split(".")[1]])
     for k in ("near_miss", "v2", "v3", "research", "reversal", "trend_pullback" if spec["kind"] == "proxy" else "",
-              "rsi_extreme" if spec["kind"] == "proxy" else "", "" if key == "sweep_trend" else "liquidity_sweep"):
+              "rsi_extreme" if spec["kind"] == "proxy" else "", "liquidity_sweep"):
         book.pop(k, None)
     out = {"book": book}
     if spec.get("strategies"):

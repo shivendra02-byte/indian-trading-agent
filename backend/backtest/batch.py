@@ -40,7 +40,7 @@ RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say 
     ("cash_swing", "Cash swing (daily, cash, shadow)"),
     ("sector_leaders", "Sector leaders (trending sector index, top-3 stock, daily, cash, shadow)"),
     ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range / 10-bar breakout live; "
-                            "pullback wide and trend pullback shadow)"),
+                            "trend pullback shadow; pullback wide retired 18 Dec)"),
     ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY, same setups)"),
     ("fhm_proxy", "First-half-hour momentum (NIFTY / BANKNIFTY 10-min + MCX 1H, shadow)"),
     ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme + 200-day filter, 1H entry, shadow)"),

@@ -1,4 +1,4 @@
-"""What Auto-Tune tests: the nine strategies, their fixed one-change versions, and the settings the AI may
+"""What Auto-Tune tests: the seven strategies (nine until 18 Dec 2026: the liquidity sweep's trend version and the wide pullback were dropped), their fixed one-change versions, and the settings the AI may
 change (with limits). Everything is data; ``runner.py`` runs it.
 
 A change is ``{setting: value}``. Settings starting with ``exit.`` describe the trailing stop of a futures
@@ -160,15 +160,16 @@ STRATEGIES: dict[str, dict] = {
                   "min_credit_ratio": (0.10, 0.30), "max_vix": (14.0, 30.0), **_SPREAD_KNOBS,
                   "intraday.range_bars": (15, 60), "intraday.range_edge_pct": (10, 35)}},
     "trend_spreads": {
-        "label": "Bull put / bear call at 10% credit (live setting)", "kind": "spreads", "trend_only": True,
+        "label": "Bull put / bear call at 12% credit (live setting)", "kind": "spreads", "trend_only": True,
         "block": "instruments.option_spreads", "can_go_live": True, "rules": _SPREAD_RULES + "Only bull puts and bear calls count here.",
         "skip": {"setup": ["bull_put", "bear_call"], "symbol": ["NIFTY", "BANKNIFTY", "SENSEX"], "regime": _REGIMES},
         "shared": {"take_profit_pct", "stop_multiple", "short_delta", "max_vix"},   # also used by the iron condors
         "variants": [
-            {"key": "credit_12", "label": "Minimum credit 12% instead of 10%", "set": {"min_credit_ratio_single": 0.12},
+            {"key": "credit_10", "label": "Minimum credit 10% instead of 12%", "set": {"min_credit_ratio_single": 0.10},
              "neighbour": "credit_11"},
-            {"key": "credit_11", "label": "Minimum credit 11% instead of 10%", "set": {"min_credit_ratio_single": 0.11},
-             "neighbour": "credit_12"},
+            {"key": "credit_11", "label": "Minimum credit 11% instead of 12%", "set": {"min_credit_ratio_single": 0.11},
+             "neighbour": "credit_10"},
+            {"key": "credit_15", "label": "Minimum credit 15% instead of 12%", "set": {"min_credit_ratio_single": 0.15}},
             {"key": "step_050r", "label": "Stop shifts 0.5R for every 0.5R of profit", "set": {"step_trail_r": 0.5},
              "test_only": "the live spread follower doesn't support a stepped stop yet"},
             {"key": "tp_65", "label": "Take profit at 65% of the credit instead of 50%", "set": {"take_profit_pct": 65}},
@@ -204,7 +205,7 @@ STRATEGIES: dict[str, dict] = {
         "knobs": {**_EXIT_KNOBS, "one_lot_max_risk_pct": (1.0, 3.5), **_TIMING_KNOBS}},
     "stock_futures_1h": {
         "label": "1H stock futures", "kind": "proxy", "segment": "stock_futures_proxy", "block": "instruments.stock_futures",
-        "exclude_setups": ["pullback_wide"], "can_go_live": True,
+        "can_go_live": True,
         "strategies": ["pullback", "breakout", "breakout_10", "range_reversal"],
         "rules": _FUTURES_RULES + "About 200 F&O stocks, the best 2 signals per hour by score. The regime is NIFTY's daily one.",
         "skip": {"setup": ["pullback", "breakout", "breakout_10", "range_reversal"], "direction": _BOTH, "regime": _REGIMES},
@@ -221,43 +222,6 @@ STRATEGIES: dict[str, dict] = {
              "set": {"strategies.breakout.volume_multiplier": 1.2}},
         ],
         "knobs": {**_EXIT_KNOBS, "min_stop_daily_atr": (0.25, 1.5), **_TIMING_KNOBS}},
-    "sweep_trend": {
-        "label": "Liquidity sweep (trend version)", "kind": "proxy", "segment": "sweep_proxy",
-        "block": "instruments.stock_futures", "base": {"liquidity_sweep.setups": ["sweep_trend"]},
-        "can_go_live": False, "why_not_live": "this strategy is retired; bringing it back is a separate decision",
-        "rules": "1H bars of about 200 F&O stocks: price trades through an earlier swing or yesterday's high/low by min_depth_atr "
-                 "to max_depth_atr ATR, then closes back beyond it within reclaim_bars, in the direction of the daily trend, "
-                 "with volume_mult times normal volume on the sweep bar. Stop beyond the sweep's extreme, target target_r R.",
-        "skip": {"direction": _BOTH, "regime": _REGIMES},
-        "variants": [
-            *_FUTURES_EXITS, *_SIDES,
-            {"key": "no_volume", "label": "No volume check", "set": {"liquidity_sweep.volume": "none"}},
-            {"key": "confirm", "label": "Enter only after the next 1H bar confirms", "set": {"liquidity_sweep.entry": "confirm"}},
-        ],
-        "knobs": {**_EXIT_KNOBS, "liquidity_sweep.volume_mult": (1.0, 3.0), "liquidity_sweep.target_r": (1.0, 4.0),
-                  "liquidity_sweep.min_depth_atr": (0.05, 0.3),
-                  "liquidity_sweep.max_depth_atr": (0.3, 1.5), "liquidity_sweep.reclaim_bars": (1, 5),
-                  "liquidity_sweep.volume": ["none", "sweep", "reclaim"], "liquidity_sweep.entry": ["reclaim", "confirm"],
-                  "liquidity_sweep.prev_day_levels": [True, False]}},
-    "pullback_wide": {
-        "label": "Wide pullback (stock futures)", "kind": "proxy", "segment": "stock_futures_proxy",
-        "block": "instruments.stock_futures", "only_setups": ["pullback_wide"],
-        "can_go_live": False, "why_not_live": "this setup is shadow on stock futures; making it live again is a separate decision",
-        "strategies": ["pullback_wide"],
-        "rules": _FUTURES_RULES + "Only pullback_wide trades count here. The regime is NIFTY's daily one.",
-        "skip": {"direction": _BOTH, "regime": _REGIMES},
-        "variants": [
-            *_FUTURES_EXITS, *_SIDES,
-            _skip("no_moderate", "Strong NIFTY trends only", {"regime": "MODERATE_UP"}, {"regime": "MODERATE_DOWN"},
-                  {"regime": "HIGH_VOL"}),
-            {"key": "touch_025", "label": "Price must come within 0.25 ATR of the 20 EMA instead of 0.5",
-             "set": {"strategies.pullback_wide.touch_tolerance_atr": 0.25}},
-            {"key": "low_stop", "label": "Stop under the pullback's own low",
-             "set": {"strategies.pullback_wide.stop": "pullback_low"}},
-        ],
-        "knobs": {**_EXIT_KNOBS, "strategies.pullback_wide.touch_tolerance_atr": (0.1, 1.0),
-                  "strategies.pullback_wide.touch_bars": (1, 8), "strategies.pullback_wide.min_rr": (1.0, 3.0),
-                  "strategies.pullback_wide.stop": ["swing", "pullback_low"]}},
 }
 INTEGER = {"structure_bars", "top_n", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
            "trigger_lookback", "range_bars", "lookback", "reclaim_bars", "touch_bars"}

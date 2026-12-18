@@ -336,6 +336,16 @@ class WalkViewTests(unittest.TestCase):
                 self.assertTrue(any(r["rounds"][0]["changed"] for r in rows), (key, v["key"], rows))
 
 
+class DroppedStrategiesTests(unittest.TestCase):
+    def test_seven_strategies_and_credit_versions_around_12(self):
+        self.assertEqual(len(S.STRATEGIES), 7)
+        self.assertNotIn("sweep_trend", S.STRATEGIES)
+        self.assertNotIn("pullback_wide", S.STRATEGIES)
+        credit = {v["key"]: v["set"]["min_credit_ratio_single"] for v in S.STRATEGIES["trend_spreads"]["variants"]
+                  if "min_credit_ratio_single" in v["set"]}
+        self.assertEqual(credit, {"credit_10": 0.10, "credit_11": 0.11, "credit_15": 0.15})
+
+
 class SpecTests(unittest.TestCase):
     def test_every_fixed_change_is_a_valid_rule_set(self):
         import yaml
@@ -544,7 +554,6 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertLess(len(text), 4000)
 
     def test_retired_and_shared_settings_cannot_go_live(self):
-        self.assertIn("retired", S.step_is_test_only("sweep_trend", {"exit.step_atr": 0.5}))
         self.assertIn("iron condors", S.step_is_test_only("trend_spreads", {"stop_multiple": 2.0}))
         self.assertIsNone(S.step_is_test_only("trend_spreads", {"min_credit_ratio_single": 0.12}))
         self.assertIn("other futures books", S.step_is_test_only("mcx_1h", {"strategies.breakout.lookback": 30}))
@@ -770,7 +779,7 @@ class ApiTests(IsolatedStateTestCase, unittest.TestCase):
     def test_overview_and_token_is_never_sent_back(self):
         from backend.routers import autotune as r
         out = r.overview()
-        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (9, False, None))
+        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (7, False, None))
         self.assertEqual(r.github_token(r.TokenRequest(token="secret-value")), {"github_ready": True})
         self.assertNotIn("secret-value", json.dumps(r.overview()))
 

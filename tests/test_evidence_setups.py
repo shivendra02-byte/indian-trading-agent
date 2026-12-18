@@ -35,8 +35,10 @@ class VariantSetupTests(unittest.TestCase):
         from backend.signals.setups import active_setups, base_setup
         self.assertNotIn("pullback_wide", active_setups())            # cash swing / old backtests unchanged
         for book in ("stock_futures", "index_futures", "mcx"):
-            self.assertIn("pullback_wide", active_setups(book))
             self.assertIn("breakout_10", active_setups(book))
+        for book in ("index_futures", "mcx"):
+            self.assertIn("pullback_wide", active_setups(book))
+        self.assertNotIn("pullback_wide", active_setups("stock_futures"))   # retired there 18 Dec 2026
         self.assertNotIn("breakout_10", active_setups("cash_swing"))
         self.assertEqual((base_setup("pullback_wide"), base_setup("breakout_10"), base_setup("pullback")),
                          ("pullback", "breakout", "pullback"))
@@ -68,7 +70,7 @@ class VariantSetupTests(unittest.TestCase):
         from backend.marketdata.candles import resample_weekly
         from backend.signals.setups import drop_duplicate_levels, evaluate
         bars = trend_pullback_bars()
-        cands = evaluate(bars, resample_weekly(bars), "STRONG_UP", directions=("long",), book="stock_futures")
+        cands = evaluate(bars, resample_weekly(bars), "STRONG_UP", directions=("long",), book="index_futures")
         pb = next(c for c in cands if c["setup"] == "pullback")
         wide = next(c for c in cands if c["setup"] == "pullback_wide")
         self.assertTrue(pb["valid"], pb.get("reject_reason"))

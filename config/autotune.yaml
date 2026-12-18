@@ -39,5 +39,3 @@ strategies:
   trend_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
   mcx_1h: {start: "2026-08-25", split: "2026-11-01", train_months: 6, test_months: 4}
   stock_futures_1h: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}
-  sweep_trend: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}
-  pullback_wide: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}
