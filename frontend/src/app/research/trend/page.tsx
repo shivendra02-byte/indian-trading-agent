@@ -49,6 +49,11 @@ export default function ResearchTrendPage() {
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
+        strategy="ewma_micro"
+        description="The EWMA 20/250 rules on the MCX daily chart for gold and silver, long and short, traded in the smallest contracts (GOLDPETAL, SILVERMIC) instead of GOLDM / SILVERM: one mini lot risks 25–43% of ₹10 lakh at the 5 ATR stop, a micro lot a small fraction of that. Lots = 1% of capital ÷ one micro lot's risk (one lot up to 2% when even one is over 1%, else the trade is skipped). Signals and prices come from the mini contracts' continuous daily series; MCX costs and monthly rolls. R here = rupees ÷ 1% of capital. Research only, no alerts: run the backtest from 2018 with a 2023 split and compare it with the mini-lot line under the contract table."
+        gridKeys={["fast", "slow", "stop_atr"]}
+      />
+      <StrategyPanel
         strategy="trend_portfolio"
         description="One trend book over GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, COPPER, NIFTY and BANKNIFTY instead of separate books trading the same markets. Each Friday every market gets two votes: the EWMA 20/250 trend and the 10×10 time-series momentum. Both long = full-size long, one long and one flat = half size, the two disagreeing = no position (never long in one book and short in another). Stop 4 ATR (the trade's 1R), trailing behind each close; no target. Every market is sized to the same rupee risk (1% of capital; one lot may go up to 2% when even one lot is over 1%, else the market is skipped); open risk is capped at 6% in total and 2.5% per group (gold + silver, crude + gas, zinc + copper, NIFTY + BANKNIFTY). R here = rupees ÷ 1% of capital, so trades of different sizes add up. Research only, no alerts until the backtest's test half supports it — run it from 2018 with a 2023 split, and use the capital grid (e.g. 1000000, 2500000) to see what more capital would let it trade."
         gridKeys={["stop_atr", "max_lot_risk_pct", "capital", "max_open_risk_pct"]}

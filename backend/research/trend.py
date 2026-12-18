@@ -684,6 +684,9 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         if max((len(x) for x in parts), default=0) < need:
             continue
         ctx = _ctx(symbol)
+        micro = ((p.get("micro") or {}).get("contracts") or {}).get(symbol)
+        if micro:   # 18 Dec 2026: traded in the smallest MCX contract; MCX costs and rolls unchanged
+            ctx.update(pv=float(micro["value_per_point"]), contract=micro["name"])
         trail = p.get("trail") or {}
         if trail.get("timeframe") == "2h":
             try:
@@ -693,7 +696,53 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         for n, part in enumerate(parts, 1):      # each stretch starts afresh; no trade crosses a hole
             if len(part) >= need:
                 trades += sim(part, p, symbol, {**ctx, "data_gap": n < len(parts)}, start, end)
+    if p.get("micro"):
+        trades = [x for x in (micro_terms(t, p) for t in trades) if x is not None]
     return trades, states
+
+
+def micro_terms(t: dict, p: dict) -> dict | None:
+    """A trade of the micro-contract book (18 Dec 2026) in the book's own terms. Lots = 1% of capital
+    (1R) ÷ one micro lot's risk at the stop; when even one lot risks more, 1 lot is taken while it risks
+    at most ``max_lot_risk_pct`` of capital, otherwise the trade is skipped (None). ``pnl_r`` becomes book
+    R (rupees after costs ÷ 1R), so trades of different sizes add up; the trade's own R is kept in
+    ``extra.trade_r``. Prices are the mini contract's continuous series, a stand-in for the micro
+    contract's (same metal, same rupee price per unit)."""
+    m = p["micro"]
+    one_r = rcfg.one_r_rupees()
+    capital = float(rcfg.load().get("capital", 1_000_000))
+    extra = dict(t.get("extra") or {})
+    lot_risk = float(extra.get("lot_risk_rupees") or 0)
+    lots = int(t.get("lots") or 0)
+    if lots == 0:
+        if lot_risk <= 0 or lot_risk > float(m.get("max_lot_risk_pct", 2.0)) / 100 * capital:
+            return None
+        lots = 1
+    extra.pop("size_note", None)
+    contract = ((m.get("contracts") or {}).get(t["symbol"]) or {}).get("name")
+    rupees = t.get("pnl_rupees")
+    book_r = round(float(rupees) / one_r, 3) if rupees is not None else None
+    extra.update(contract=contract, trade_r=t.get("pnl_r"), risk_rupees=round(lot_risk * lots, 0),
+                 risk_pct_of_capital=round(lot_risk * lots / capital * 100, 2))
+    return {**t, "lots": lots, "pnl_r": book_r, "extra": extra}
+
+
+def micro_table(trades: list[dict], skipped: dict[str, int] | None = None) -> dict:
+    """Per instrument: the contract, lots and rupee risk per trade (micro-contract book)."""
+    from statistics import median
+    out = {}
+    for sym in sorted({t["symbol"] for t in trades} | set(skipped or {})):
+        mine = [t for t in trades if t["symbol"] == sym]
+        xs = [t.get("extra") or {} for t in mine]
+        out[sym] = {"contract": xs[0].get("contract") if xs else None, "trades": len(mine),
+                    "longs": sum(1 for t in mine if t["direction"] == "long"),
+                    "shorts": sum(1 for t in mine if t["direction"] == "short"),
+                    "median_lots": median(t["lots"] for t in mine) if mine else None,
+                    "median_risk_pct": round(median(x["risk_pct_of_capital"] for x in xs), 2) if xs else None,
+                    "largest_risk_pct": max((x["risk_pct_of_capital"] for x in xs), default=None),
+                    "one_lot_over_1r": sum(1 for x in xs if x["risk_pct_of_capital"] > float(rcfg.load().get("risk_pct", 1.0))),
+                    "skipped": (skipped or {}).get(sym, 0)}
+    return out
 
 
 def run_versions(key: str, bars_for: Callable[[str], list[dict]], symbols: list[str] | None) -> tuple[list[dict], dict]:
@@ -746,6 +795,17 @@ def backtest(key: str, params: dict, progress: Callable[[str], None] | None = No
     start, end = params.get("start_date"), params.get("end_date")
     trades, states = run_trades(key, base, start, end)
     extra = {"sizing": sizing_table(trades)}
+    if base.get("micro"):   # 18 Dec 2026: lots and risk per trade, and the same signals in mini lots
+        from backend.research.stats import stats
+        mini = {k: v for k, v in base.items() if k not in ("micro", "label")}
+        mini_trades, _ = run_trades("trend_ewma", mini, start, end)
+        kept = {(t["symbol"], t["entry_date"]) for t in trades}
+        skipped: dict[str, int] = {}
+        for t in mini_trades:
+            if (t["symbol"], t["entry_date"]) not in kept:
+                skipped[t["symbol"]] = skipped.get(t["symbol"], 0) + 1
+        extra["micro"] = micro_table(trades, skipped)
+        extra["mini_same_signals"] = stats(mini_trades)
     if model_of(key, base) == "trend_portfolio":
         from backend.research import trend_portfolio as tp
         extra.update(portfolio=states.get("_portfolio"), by_market=tp.by_market(trades),

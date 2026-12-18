@@ -122,6 +122,39 @@ strategies:
       enabled: true
       from: "2026-12-17"           # trades still open on this day, or opened later, count as live
 
+  # The EWMA 20/250 book on gold and silver in MCX micro contracts (asked 18 Dec 2026, long and short):
+  # same rules as trend_ewma on the daily chart, but sized in the smallest contract so a trade risks about
+  # 1% of capital. R here = rupees after costs ÷ 1% of capital. Research only: no alerts until you decide.
+  ewma_micro:
+    enabled: true
+    label: "Trend book — EWMA 20/250 on MCX daily, gold / silver micro contracts (long and short)"
+    model: trend_ewma
+    instruments: [GOLDM, SILVERM]
+    fast: 20
+    slow: 250
+    atr_period: 33
+    entry_buffer_atr: 1.0
+    stop_atr: 5.0
+    exit_rule: stop_and_signal_off
+    exit_check: intrabar
+    target_r: 3.0
+    long_enabled: true
+    short_enabled: true
+    warmup_bars: 300
+    max_gap_days: 10
+    # 18 Dec 2026: signals on the mini contracts' continuous daily series, traded in the smallest
+    # contract of the same metal so a trade can be sized near 1% of capital (one GOLDM / SILVERM lot
+    # risks 25-43% at the 5 ATR stop). value_per_point = ₹ per one-point move of the mini's quoted
+    # price for one micro lot (GOLDPETAL 1 g, quoted per g vs GOLDM per 10 g; SILVERMIC 1 kg, both
+    # quoted per kg). Check the exchange's current contract specs before trading.
+    micro:
+      contracts:
+        GOLDM: {name: GOLDPETAL, value_per_point: 0.1}
+        SILVERM: {name: SILVERMIC, value_per_point: 1.0}
+      max_lot_risk_pct: 2.0          # when one micro lot risks more than 1R: take 1 lot up to this % of capital, else skip
+    alerts:
+      enabled: false
+
   # Time-series momentum (Moskowitz et al.; Sepp & Lucic's best M = L = 10): the sign of each of
   # the last M blocks of L days of volatility-scaled returns, averaged; rebalanced weekly.
   tsmom:

@@ -23,20 +23,31 @@ LIMITS_FUTURES = [
 ]
 
 
-def _trend(key: str) -> dict:
+LIMITS_MICRO = [
+    "Signals and prices are the GOLDM / SILVERM continuous daily series, a stand-in for GOLDPETAL / SILVERMIC: "
+    "the same metal at the same rupee price per unit; the micro contracts trade thinner, so their spread is wider.",
+    "Lots = 1% of capital ÷ one micro lot's risk at the stop; when one lot risks more, 1 lot up to 2% of capital, "
+    "else the trade is skipped.",
+    "Fills at the next day's open; MCX costs and one roll a month from research.yaml (a model). Minimum brokerage "
+    "per order is not modelled and weighs more on small micro orders.",
+]
+
+
+def _trend(key: str, limits: list[str] | None = None) -> dict:
     from backend.research import trend
     return {
         "key": key, "page": "trend", "kind": "trades", "live_after": "both", "hourly": True,
         "live": lambda today=None, group=None: trend.live(key, today, group),
         "backtest": lambda params, progress=None: trend.backtest(key, params, progress),
         "status": lambda: trend.status(key),
-        "limitations": LIMITS_FUTURES,
+        "limitations": limits or LIMITS_FUTURES,
     }
 
 
 def _entries() -> dict[str, dict]:
     out = {"trend_ewma": _trend("trend_ewma"), "tsmom": _trend("tsmom"), "tsmom_metals": _trend("tsmom_metals"),
-           "donchian_squeeze": _trend("donchian_squeeze"), "trend_portfolio": _trend("trend_portfolio")}
+           "donchian_squeeze": _trend("donchian_squeeze"), "trend_portfolio": _trend("trend_portfolio"),
+           "ewma_micro": _trend("ewma_micro", LIMITS_MICRO)}
     try:
         from backend.research import intraday
         for key in intraday.HOURLY_KEYS:
