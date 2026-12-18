@@ -350,7 +350,10 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(rec["extra"]["pattern"]["kind"], "reversal")
 
 
-class HourlyScanReversalTests(unittest.TestCase):
+from tests._support import RelativeStrengthOff  # noqa: E402
+
+
+class HourlyScanReversalTests(RelativeStrengthOff, unittest.TestCase):
     """The hourly futures scan journals a reversal as a shadow setup next to the live ones."""
 
     def test_reversal_rows_are_shadow_tracked(self):

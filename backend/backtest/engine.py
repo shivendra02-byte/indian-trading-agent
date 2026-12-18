@@ -448,6 +448,11 @@ def _record(c: dict, symbol: str, signal_ts: str, decision: str, outcome: dict) 
             "exit_ts": outcome.get("exit_ts"), "trail_pnl_r": (outcome.get("trail") or {}).get("pnl_r"),
             "fixed_pnl_r": (outcome.get("fixed") or {}).get("pnl_r"),
             **({"alt": outcome["alt"]} if outcome.get("alt") else {}),
+            # 18 Dec 2026: why a trackable candidate was not valid, its relative-strength rank and the
+            # same trade without the early exit (shortlist report, early-exit comparison)
+            **({"reject_reason": c["reject_reason"]} if not c.get("valid") and c.get("reject_reason") else {}),
+            **({"rs_rank": c["rs_rank"]} if c.get("rs_rank") else {}),
+            **({"no_early_pnl_r": outcome["no_early_exit"].get("pnl_r")} if outcome.get("no_early_exit") else {}),
             **({"size_mult": c["size_mult"], "vol_own": (c.get("vol") or {}).get("own"),
                 "vol_market": (c.get("vol") or {}).get("market")} if c.get("vol") else {})}
 
@@ -509,12 +514,16 @@ EXIT_VARIANTS: ContextVar[dict] = ContextVar("exit_variants", default={})
 _ALT_KEYS = ("status", "exit_reason", "pnl_r", "mfe_r", "mae_r", "exit_ts")
 
 
-def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segment: str | None = None) -> dict:
-    """``segment``: the instrument / book whose exit rule applies (``DecisionConfig.exit_rule``)."""
-    out = _simulate_rule(c, path, fill_until, time_stop, exit_rule_for(segment))
+def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segment: str | None = None,
+              hourly: bool = True) -> dict:
+    """``segment``: the instrument / book whose exit rule applies (``DecisionConfig.exit_rule``).
+    ``hourly`` False: the bars are not 1H, so the 1H early exit is left out (18 Dec 2026)."""
+    from backend.decision.config import without_early_exit
+    keep = (lambda r: r) if hourly else without_early_exit
+    out = _simulate_rule(c, path, fill_until, time_stop, keep(exit_rule_for(segment)))
     if variants := EXIT_VARIANTS.get():
         out["alt"] = {name: {k: r.get(k) for k in _ALT_KEYS} for name, rule in variants.items()
-                      for r in [_simulate_rule(c, path, fill_until, time_stop, rule)]}
+                      for r in [_simulate_rule(c, path, fill_until, time_stop, keep(rule))]}
     return out
 
 
@@ -679,6 +688,11 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
         funnel.regimes[regime] += 1
         days[d.isoformat()] = (window, regime, bench, k - 1)
 
+    from backend.signals import rel_strength
+    rs_cfg = rel_strength.settings(extra) if is_stock else {"enabled": False}
+    rs_ranks = _rs_ranks_by_day(symbols, nifty, list(days), rs_cfg) if rs_cfg["enabled"] else {}
+    if rs_cfg["enabled"]:
+        funnel.add("relative_strength_days_ranked", len(rs_ranks))
     trades = []
     for n, stock in enumerate(symbols, 1):
         daily = get_candles(stock["spot_token"], "day", limit=5000)
@@ -738,6 +752,8 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
                              require_permission=bool((inst.model_extra or {}).get("shortlist_requires_permission")),
                              book=instrument, daily_atr=d_atr)
             apply_blocked_setups(cands, (inst.model_extra or {}).get("blocked_setups"), regime, stock["symbol"])
+            if rs_cfg["enabled"]:   # 18 Dec 2026: longs in the strongest stocks vs NIFTY, shorts in the weakest
+                rel_strength.apply(cands, (rs_ranks.get(day) or {}).get(stock["symbol"]), rs_cfg)
             drop_duplicate_levels(cands)
             if trend_cfg and own_trend:
                 trend_rows = mcx_trend.candidates(
@@ -788,6 +804,29 @@ def run_hourly_proxy(start: date, end: date, symbols: list[dict], nifty: list[di
         progress(f"{n}/{len(symbols)} instruments")
     mark_shortlist(trades, inst.shortlist_per_scan)
     return trades
+
+
+def _rs_ranks_by_day(symbols: list[dict], nifty: list[dict], days: list[str], cfg: dict) -> dict[str, dict]:
+    """Relative-strength ranks of every stock for each day, on daily bars before that day
+    (point in time, like the live scan before the close)."""
+    from backend.signals import rel_strength
+    look = int(cfg["lookback_days"])
+    n_dates = [b["ts"][:10] for b in nifty]
+    series = {}
+    for stock in symbols:
+        daily = get_candles(stock["spot_token"], "day", limit=5000)
+        if daily:
+            series[stock["symbol"]] = (daily, [b["ts"][:10] for b in daily])
+    out = {}
+    for day in days:
+        k = bisect.bisect_left(n_dates, day)
+        bench = nifty[max(0, k - look - 40):k]
+        by_symbol = {}
+        for sym, (daily, idx) in series.items():
+            j = bisect.bisect_left(idx, day)
+            by_symbol[sym] = daily[max(0, j - look - 5):j]
+        out[day] = rel_strength.ranks_for_day(by_symbol, bench, cfg)
+    return out
 
 
 def run_futures_proxy(start, end, symbols, nifty, progress=lambda m: None, daily_only=False, funnel=None) -> list[dict]:
@@ -1447,7 +1486,8 @@ def run_orb(start: date, end: date, symbols: list[dict], nifty: list[dict],
                     if path:
                         fill_until = min(signal_end + timedelta(minutes=oc["entry_valid_bars"] * oc["bar_minutes"]),
                                          datetime.combine(d, cutoff))
-                        outcome = _simulate(c, path, fill_until.isoformat(timespec="seconds"), d, "stock_futures")
+                        outcome = _simulate(c, path, fill_until.isoformat(timespec="seconds"), d, "stock_futures",
+                                            hourly=False)   # 10-minute bars
                         c["regime"] = regime_today
                         rec = _record(c, stock["symbol"], sig["ts"], _decision(c, min_score), outcome)
                         rec.update(data="10minute", untested=None, stop_type=c["stop_type"],
@@ -1960,6 +2000,9 @@ def block(rows: list[dict]) -> dict:
         st["trailing_avg_r"] = round(sum(trail) / len(trail), 3) if trail else None
         fixed = [r["fixed_pnl_r"] for r in rows if r.get("fixed_pnl_r") is not None]
         st["fixed_avg_r"] = round(sum(fixed) / len(fixed), 3) if fixed else None
+        plain = [r["no_early_pnl_r"] for r in rows if r.get("no_early_pnl_r") is not None]
+        if plain:   # 18 Dec 2026: the same trades without the early exit
+            st["no_early_exit_avg_r"] = round(sum(plain) / len(plain), 3)
         if any(r.get("size_mult") is not None for r in rows):   # volatility sizing (9 Dec 2026)
             sized = [dict(r, pnl_r=r["pnl_r"] * float(r["size_mult"] if r.get("size_mult") is not None else 1))
                      for r in rows if r.get("pnl_r") is not None]
@@ -2040,9 +2083,93 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"orb15_days": orb15_summary(trades, split_date)} if segment == "orb15_proxy" else {}),
         **({"volume_reclaim": volume_reclaim_summary(trades, split_date)} if segment == "volume_reclaim" else {}),
         **({"premium": premium_summary(closed)} if segment == "nifty_options_proxy" else {}),
-        **({"after_costs": after_costs(closed, segment, split_date)}
+        **({"after_costs": after_costs(closed, segment, split_date),
+            "selection_gap": selection_gap(closed, segment, split_date)}
            if segment in ("stock_futures_proxy", "index_futures_proxy") else {}),
+        **({"early_exit": early_exit_summary(closed, split_date)}
+           if any(t.get("no_early_pnl_r") is not None for t in closed) else {}),
+        **({"relative_strength": relative_strength_summary(closed, split_date)}
+           if any(t.get("rs_rank") for t in closed) else {}),
     }
+
+
+GAP_TOP_REASONS = 4
+
+
+def selection_gap(closed: list[dict], segment: str, split_date: str | None) -> dict:
+    """Why the trades the system picks differ from every signal (18 Dec 2026). Per setup and
+    direction, every closed trackable trade after the batch's round-trip cost, by how far it got:
+    shortlisted / valid but not shortlisted (lost the ranking, symbol busy) / valid but below the
+    score minimum / not valid, by the first reason (the four commonest per setup, the rest together).
+    Before and after the split, so a gap seen on early trades can be checked on later ones."""
+    from backend.backtest.batch import COST_KIND, cost_r
+    from backend.research.config import cost_bps
+    bps = cost_bps(COST_KIND[segment])
+
+    def stage(t: dict) -> str:
+        if t.get("shortlisted"):
+            return "1 shortlisted"
+        if t["decision"] == "passed":
+            return "2 valid, not shortlisted"
+        if t["decision"] == "below_score":
+            return "3 valid, below the score minimum"
+        first = (t.get("reject_reason") or "reason not recorded").split("; ")[0]
+        return f"4 not valid: {_reason_key(first)[:70]}"
+
+    rows: dict[str, dict[str, list[dict]]] = {}
+    for t in closed:
+        if t.get("pnl_r") is None or t.get("shadow_setup"):
+            continue
+        net = {**t, "pnl_r": t["pnl_r"] - (cost_r(t.get("entry"), t.get("stop"), bps) or 0.0),
+               "trail_pnl_r": None, "fixed_pnl_r": None, "no_early_pnl_r": None}
+        rows.setdefault(f"{t['setup']} {t['direction']}", {}).setdefault(stage(t), []).append(net)
+    out = {}
+    for setup, stages in sorted(rows.items()):
+        invalid = sorted((k for k in stages if k.startswith("4 ")), key=lambda k: -len(stages[k]))
+        for k in invalid[GAP_TOP_REASONS:]:
+            stages.setdefault("4 not valid: other reasons", []).extend(stages.pop(k))
+        for name in sorted(stages):
+            mine = stages[name]
+            entry = {"all": block(mine)}
+            if split_date:
+                entry["before"] = block([t for t in mine if t["signal_ts"][:10] < split_date])
+                entry["after"] = block([t for t in mine if t["signal_ts"][:10] >= split_date])
+            out[f"{setup} | {name[2:]}"] = entry
+    return {"bps_per_side": bps, "rows": out}
+
+
+def early_exit_summary(closed: list[dict], split_date: str | None) -> dict:
+    """The same trades with and without the early exit (18 Dec 2026), before costs."""
+    def pair(rows: list[dict]) -> dict:
+        rows = [t for t in rows if t.get("no_early_pnl_r") is not None and t.get("pnl_r") is not None]
+        n = len(rows)
+        return {"n": n, "with_avg_r": round(sum(t["pnl_r"] for t in rows) / n, 3) if n else None,
+                "without_avg_r": round(sum(t["no_early_pnl_r"] for t in rows) / n, 3) if n else None,
+                "closed_early": sum(1 for t in rows if t.get("exit_reason") == "early_exit")}
+    groups = {"shortlisted": [t for t in closed if t.get("shortlisted")], "all trackable": closed}
+    out = {}
+    for name, rows in groups.items():
+        out[name] = {"all": pair(rows)}
+        if split_date:
+            out[name]["before"] = pair([t for t in rows if t["signal_ts"][:10] < split_date])
+            out[name]["after"] = pair([t for t in rows if t["signal_ts"][:10] >= split_date])
+    return out
+
+
+def relative_strength_summary(closed: list[dict], split_date: str | None) -> dict:
+    """Trades the relative-strength filter kept vs removed (18 Dec 2026), before costs, by direction."""
+    def removed(t: dict) -> bool:
+        return "relative strength:" in (t.get("reject_reason") or "")
+    out = {}
+    for d in ("long", "short"):
+        mine = [t for t in closed if t.get("rs_rank") is not None and t["direction"] == d and not t.get("shadow_setup")]
+        for label, rows in (("kept", [t for t in mine if not removed(t)]), ("removed", [t for t in mine if removed(t)])):
+            entry = {"all": block(rows)}
+            if split_date:
+                entry["before"] = block([t for t in rows if t["signal_ts"][:10] < split_date])
+                entry["after"] = block([t for t in rows if t["signal_ts"][:10] >= split_date])
+            out[f"{d} | {label} by the filter"] = entry
+    return out
 
 
 def after_costs(closed: list[dict], segment: str, split_date: str | None) -> dict:

@@ -92,6 +92,9 @@ type Reclaim = {
   checks: { check: string; result: string; ok: boolean }[];
   passed: boolean | null;
 };
+type PeriodStats = { all: Stats; before?: Stats; after?: Stats };
+type EarlyPair = { n: number; with_avg_r: number | null; without_avg_r: number | null; closed_early: number };
+type EarlyPeriods = { all: EarlyPair; before?: EarlyPair; after?: EarlyPair };
 type Summary = {
   candidates: number;
   trades: number;
@@ -99,6 +102,9 @@ type Summary = {
   symbols: number;
   groups: Record<string, Stats>;
   after_costs?: { bps_per_side: number; groups: Record<string, Stats> };
+  selection_gap?: { bps_per_side: number; rows: Record<string, PeriodStats> };
+  early_exit?: Record<string, EarlyPeriods>;
+  relative_strength?: Record<string, PeriodStats>;
   by_setup: Record<string, Stats>;
   by_regime: Record<string, Stats>;
   by_exit: Record<string, Stats>;
@@ -238,6 +244,49 @@ function StatCells({ s }: { s: Stats | undefined | null }) {
       <td className="px-2 py-1 text-right">{s.sortino_annual ?? "—"}</td>
       <td className="px-2 py-1 text-right">{s.calmar ?? "—"}</td>
     </>
+  );
+}
+
+/** One row per group, or "before / after the split" rows when the run has a split date. */
+function periodRows(rows: Record<string, PeriodStats>): [string, Stats | undefined][] {
+  return Object.entries(rows).flatMap(([label, p]): [string, Stats | undefined][] =>
+    p.after ? [[`${label} · before the split`, p.before], [`${label} · after the split`, p.after]] : [[label, p.all]],
+  );
+}
+
+function fmtR(v: number | null | undefined): string {
+  return v === null || v === undefined ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(3)}R`;
+}
+
+function EarlyExitTable({ rows }: { rows: Record<string, EarlyPeriods> }) {
+  const lines = Object.entries(rows).flatMap(([group, p]): [string, EarlyPair][] =>
+    p.after && p.before ? [[`${group} · before the split`, p.before], [`${group} · after the split`, p.after]] : [[group, p.all]],
+  );
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead className="text-muted-foreground">
+          <tr>
+            <th className="px-2 py-1 text-left font-medium">Trades</th>
+            <th className="px-2 py-1 text-right font-medium">Count</th>
+            <th className="px-2 py-1 text-right font-medium">Closed early</th>
+            <th className="px-2 py-1 text-right font-medium">Avg with</th>
+            <th className="px-2 py-1 text-right font-medium">Avg without</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map(([label, x]) => (
+            <tr key={label} className="border-t">
+              <td className="px-2 py-1">{label}</td>
+              <td className="px-2 py-1 text-right">{x.n}</td>
+              <td className="px-2 py-1 text-right">{x.closed_early}</td>
+              <td className="px-2 py-1 text-right">{fmtR(x.with_avg_r)}</td>
+              <td className="px-2 py-1 text-right">{fmtR(x.without_avg_r)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -468,6 +517,30 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             <p className="mt-1 text-xs text-muted-foreground">
               The other tables are before costs. Compare rule sets on &quot;After the split&quot; here.
             </p>
+          </div>
+        )}
+        {s.selection_gap && Object.keys(s.selection_gap.rows).length > 0 && (
+          <div>
+            <p className="mb-1 text-xs font-medium">
+              Picked vs every signal, after costs ({s.selection_gap.bps_per_side} bps a side)
+            </p>
+            <StatsTable rows={periodRows(s.selection_gap.rows)} />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Every closed trackable trade by how far it got. If trades that were not picked, or failed a check,
+              do better than the picked ones after the split too, that check or the ranking is the problem.
+            </p>
+          </div>
+        )}
+        {s.relative_strength && (
+          <div>
+            <p className="mb-1 text-xs font-medium">Relative-strength filter: trades it kept and removed (before costs)</p>
+            <StatsTable rows={periodRows(s.relative_strength)} />
+          </div>
+        )}
+        {s.early_exit && (
+          <div>
+            <p className="mb-1 text-xs font-medium">Early exit: the same trades with and without it (before costs)</p>
+            <EarlyExitTable rows={s.early_exit} />
           </div>
         )}
         {s.trend_days && (
