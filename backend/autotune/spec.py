@@ -34,6 +34,7 @@ _EXIT_KNOBS = {"exit.step_atr": (0.25, 2.0), "exit.step_move_atr": (0.25, 2.0), 
                "exit.breakeven_at_r": (0.5, 2.0)}
 _FUTURES_EXITS = [*_steps("exit."),
                   {"key": "trail_200", "label": "Trail 2 ATR instead of 1.5", "set": {"exit.trail_atr": 2.0}},
+                  {"key": "trail_050", "label": "Trail 0.5 ATR instead of 1.5", "set": {"exit.trail_atr": 0.5}},
                   {"key": "breakeven_075", "label": "Stop to breakeven at 0.75R instead of 1R",
                    "set": {"exit.breakeven_at_r": 0.75}}]
 
@@ -89,6 +90,8 @@ STRATEGIES: dict[str, dict] = {
             {"key": "blend", "label": "Blended lookbacks 5 / 10 / 20", "set": {"lookback_blend": [5, 10, 20]}},
             {"key": "stop_3", "label": "Stop 3 ATR instead of 5", "set": {"stop_atr": 3.0}, "neighbour": "stop_4"},
             {"key": "stop_4", "label": "Stop 4 ATR instead of 5", "set": {"stop_atr": 4.0}, "neighbour": "stop_3"},
+            {"key": "trail_050", "label": "From +1R: stop to breakeven, then trail 0.5 daily ATR (2H trail kept)",
+             "set": {"trail_atr": 0.5}},
         ],
         "knobs": {"stop_atr": (2.0, 7.0), "target_r": (1.5, 8.0), "entry_threshold": (0.0, 0.6), "block_days": (5, 20), "blocks": (5, 20),
                   "breakeven_at_r": (0.5, 2.0), "short_size_mult": (0.0, 1.0), "step_atr": (0.25, 2.0),
@@ -111,6 +114,7 @@ STRATEGIES: dict[str, dict] = {
             {"key": "no_target", "label": "No target, the trail alone (the original rule)", "set": {"target_r": None},
              "neighbour": "target_4r"},
             {"key": "stop_4", "label": "Stop 4 ATR instead of 5", "set": {"stop_atr": 4.0}},
+            {"key": "trail_050", "label": "From +1R: stop to breakeven, then trail 0.5 ATR", "set": {"trail_atr": 0.5}},
             {"key": "buffer_150", "label": "Entry buffer 1.5 ATR instead of 1", "set": {"entry_buffer_atr": 1.5}},
         ],
         "knobs": {"stop_atr": (2.0, 7.0), "target_r": (1.5, 8.0), "entry_buffer_atr": (0.0, 4.0), "fast": (5, 60), "slow": (100, 300),
@@ -123,6 +127,7 @@ STRATEGIES: dict[str, dict] = {
         "variants": [
             *_steps(""),
             {"key": "trail_250", "label": "Trail 2.5 ATR instead of 3", "set": {"trail_atr": 2.5}},
+            {"key": "trail_050", "label": "Trail 0.5 ATR instead of 3", "set": {"trail_atr": 0.5}},
             {"key": "stop_250", "label": "First stop 2.5 ATR instead of 2", "set": {"stop_atr": 2.5}},
             {"key": "touch_050", "label": "Looser pullback: within 0.5 ATR of the 20 EMA", "set": {"pullback_touch_atr": 0.5}},
             {"key": "structure_3", "label": "Enter above the last 3 bars instead of 5", "set": {"structure_bars": 3}},

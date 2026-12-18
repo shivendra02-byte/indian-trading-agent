@@ -154,8 +154,14 @@ def intrabar_exit(t: dict, bar: dict, stop: float) -> tuple[float, str] | None:
 def _next_stop(t: dict, close: float, k: float, atr_now: float, stop: float, p: dict) -> float:
     """Where the stop would move after this close: ``k`` ATR behind it (the paper's trail), or with
     ``step_atr`` (17 Dec 2026, Auto-Tune) the initial stop shifted ``step_move_atr`` entry-ATR for every
-    full ``step_atr`` entry-ATR the best close has moved in our favour."""
+    full ``step_atr`` entry-ATR the best close has moved in our favour. With ``trail_atr`` (18 Dec 2026,
+    backtest only) the stop moves to breakeven once the trade has been ``trail_start_r`` (1R) in favour on a
+    close, then trails ``trail_atr`` ATR behind the close — like the futures books' breakeven-then-trail."""
     sign = 1 if t["direction"] == "long" else -1
+    tight = p.get("trail_atr")
+    if tight and t["mfe_r"] >= float(p.get("trail_start_r", 1.0)):
+        level = close - sign * float(tight) * atr_now
+        return max(level, t["entry_price"]) if sign > 0 else min(level, t["entry_price"])
     step = p.get("step_atr")
     if not step:
         return close - sign * k * atr_now
@@ -592,8 +598,8 @@ SIMULATORS = {"trend_ewma": (simulate_ewma, ewma_state), "tsmom": (simulate_tsmo
 GRID_KEYS = {"trend_portfolio": ("stop_atr", "max_lot_risk_pct", "max_open_risk_pct", "partial_mult", "capital",
                                  "target_r"),
              "donchian_squeeze": ("squeeze_pct", "channel_days", "stop_atr", "target_r", "range_mult", "trail_days"),
-             "trend_ewma": ("fast", "slow", "entry_buffer_atr", "stop_atr"),
-             "tsmom": ("blocks", "block_days", "entry_threshold", "stop_atr", "target_r", "breakeven_at_r",
+             "trend_ewma": ("fast", "slow", "entry_buffer_atr", "stop_atr", "trail_atr"),
+             "tsmom": ("blocks", "block_days", "entry_threshold", "stop_atr", "trail_atr", "target_r", "breakeven_at_r",
                        "short_size_mult")}
 
 # "Improvement tests" (asked 11 Dec 2026): each row = the strategy's own settings with one change,
@@ -610,6 +616,7 @@ IMPROVEMENT_TESTS: dict[str, dict] = {
     "Size by signal strength": {"strength_sizing": {"full_at": 0.4, "partial_mult": 0.5}},
     "Stop 3 ATR": {"stop_atr": 3.0},
     "Stop 2.5 ATR": {"stop_atr": 2.5},
+    "Trail 0.5 ATR from +1R": {"trail_atr": 0.5},
 }
 
 

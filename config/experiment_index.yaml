@@ -55,6 +55,9 @@ testing:
   regime_min_slope:
     segments: [stock_futures_proxy, index_futures_proxy]
     note: "Trend needs EMA50 to move ≥ 0.1 ATR"
+  trail_0_5_atr:
+    segments: [stock_futures_proxy, index_futures_proxy, cash_swing, winner_dip, sector_leaders]
+    note: "Trailing stop 0.5 ATR in every book (live: futures 1.5, cash 2, momentum 3); MCX via the replay"
   vol_states:
     segments: [stock_futures_proxy, index_futures_proxy, winner_dip, cash_swing, sector_leaders]
     note: "Volatility states size trades down (compare sized R)"
