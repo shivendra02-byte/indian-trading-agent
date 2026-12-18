@@ -29,7 +29,7 @@ class IndexTests(unittest.TestCase):
         testing = experiment_index()["testing"]
         for seg in ("stock_futures_proxy", "winner_dip", "cash_swing"):
             n = sum(1 for v in testing.values() if seg in v["segments"])
-            self.assertLessEqual(n, 12, seg)
+            self.assertLessEqual(n, 13, seg)   # 18 Dec 2026: 13 with the 0.5 ATR trail test
 
 
 class ApiTests(IsolatedStateTestCase, unittest.TestCase):

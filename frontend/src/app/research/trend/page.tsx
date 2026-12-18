@@ -45,13 +45,13 @@ export default function ResearchTrendPage() {
       <StrategyPanel
         strategy="trend_ewma"
         description="LIVE PAPER BOOK since 17 Dec 2026: its trades count in Today's P&L and the weekly review's live total, in rupees at 1% risk (not one lot). Rules only, no AI review, no real orders. Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
-        gridKeys={["fast", "slow", "entry_buffer_atr"]}
+        gridKeys={["fast", "slow", "entry_buffer_atr", "trail_atr"]}
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
         strategy="ewma_micro"
         description="The EWMA 20/250 rules on the MCX daily chart for gold and silver, long and short, traded in the smallest contracts (GOLDPETAL, SILVERMIC) instead of GOLDM / SILVERM: one mini lot risks 25–43% of ₹10 lakh at the 5 ATR stop, a micro lot a small fraction of that. Lots = 1% of capital ÷ one micro lot's risk (one lot up to 2% when even one is over 1%, else the trade is skipped). Signals and prices come from the mini contracts' continuous daily series; MCX costs and monthly rolls. R here = rupees ÷ 1% of capital. Research only, no alerts: run the backtest from 2018 with a 2023 split and compare it with the mini-lot line under the contract table."
-        gridKeys={["fast", "slow", "stop_atr"]}
+        gridKeys={["fast", "slow", "stop_atr", "trail_atr"]}
       />
       <StrategyPanel
         strategy="trend_portfolio"
@@ -62,7 +62,7 @@ export default function ResearchTrendPage() {
       <StrategyPanel
         strategy="tsmom_metals"
         description="The same 10×10 time-series momentum rules on GOLDM and SILVERM only, with Telegram alerts: the weekly decision (enter, flip or exit at the next open), each fill, each stop move and each exit. One lot of either risks far more than 1% of capital at the 5 ATR stop; every alert gives the rupee risk of one lot so you can decide the size. Backtest: tick Improvement tests to compare target 2R / 4R / none, breakeven at 1R, long only, half-size shorts, blended 5/10/20 lookbacks, size by signal strength and 3 / 2.5 ATR stops; in the grid, target_r 0 = no target and short_size_mult 0 = long only."
-        gridKeys={["target_r", "stop_atr", "breakeven_at_r", "short_size_mult"]}
+        gridKeys={["target_r", "stop_atr", "breakeven_at_r", "short_size_mult", "trail_atr"]}
         improvementTests
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
