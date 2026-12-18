@@ -303,7 +303,8 @@ def run_scan(now: datetime | None = None, force: bool = False,
                               confirmations=confirmations, min_primary_bars=cfg["min_bars"],
                               stock_regime=current_regime(bars)["regime"],
                               selection_mode=cfg["selection_mode"], max_target_atr=cfg["max_target_atr"],
-                              require_permission=cfg["require_permission"])
+                              require_permission=cfg["require_permission"],
+                              htf_label=inst.scored_htf or "week")
         drop_duplicate_levels(candidates)   # 4 Dec 2026: one card per trade (pullback = breakout levels)
         levels[symbol] = scan_funnel.best(candidates, lambda st: False)
         for c in candidates:

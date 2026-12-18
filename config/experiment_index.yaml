@@ -92,6 +92,7 @@ archived:
   - fib_pullback                     # 23 Nov idea, not pursued
   - fixed_2r                         # early experiment
   - futures_before_rs_early          # baseline of the 1H stock-futures strength filter + 4-bar early exit (18 Dec)
+  - mcx_before_expansion             # baseline of the MCX expansion breakout (18 Dec; MCX replay)
   - futures_strict                   # baseline of scored futures (2 Dec)
   - futures_trimmed                  # 4 Dec; groups picked on the whole period
   - mcx_4h                           # decided 7 Dec (4H + daily context went live)
