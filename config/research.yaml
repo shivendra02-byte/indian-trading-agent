@@ -18,9 +18,6 @@ cost_bps:                          # one side (entry or exit), % of traded value
   stock_futures: 4.0
   cash: 12.0                       # delivery: STT 0.1% both sides + charges + slippage
   roll: 4.0                        # futures roll (close + open), per roll, on the position value
-  etf: 8.0                         # 18 Dec 2026, gold / silver ETF delivery: no STT on these non-equity funds;
-                                   # exchange + SEBI + GST + stamp (buy) + DP charge on a ~₹1L order + ~5 bps
-                                   # spread / slippage. A model: check against your contract notes.
 
 postmortem:
   enabled: true                    # Saturday from 08:30, after the main post-mortem; one AI call
@@ -125,15 +122,12 @@ strategies:
       enabled: true
       from: "2026-12-17"           # trades still open on this day, or opened later, count as live
 
-  # The EWMA 20/250 book on gold and silver, traded through ETFs (asked 18 Dec 2026): one GOLDM / SILVERM lot
-  # risks 25–43% of ₹10 lakh at the 5 ATR stop, so the futures book can't be sized at 1%. An ETF can be
-  # bought in any amount: signals from the MCX continuous daily series (same rules as trend_ewma, long only:
-  # ETFs can't be shorted), each trade sized so its stop risks 1% of capital, at most max_position_pct of
-  # capital in one fund. Costs: etf bps per side, no rolls, the fund's yearly fee while held. R here =
-  # rupees ÷ 1% of capital. Research only: no alerts until you decide on the backtest.
-  ewma_etf:
+  # The EWMA 20/250 book on gold and silver in MCX micro contracts (asked 18 Dec 2026, long and short):
+  # same rules as trend_ewma on the daily chart, but sized in the smallest contract so a trade risks about
+  # 1% of capital. R here = rupees after costs ÷ 1% of capital. Research only: no alerts until you decide.
+  ewma_micro:
     enabled: true
-    label: "Trend book — EWMA 20/250 through gold / silver ETFs (long only)"
+    label: "Trend book — EWMA 20/250 on MCX daily, gold / silver micro contracts (long and short)"
     model: trend_ewma
     instruments: [GOLDM, SILVERM]
     fast: 20
@@ -145,14 +139,19 @@ strategies:
     exit_check: intrabar
     target_r: 3.0
     long_enabled: true
-    short_enabled: false
+    short_enabled: true
     warmup_bars: 300
     max_gap_days: 10
-    etf:
-      funds: {GOLDM: GOLDBEES, SILVERM: SILVERBEES}
-      cost_kind: etf
-      expense_pct_year: 0.8          # yearly fee while held (check the funds' current expense ratios)
-      max_position_pct: 25           # at most this % of capital in one fund; above it the trade is sized down
+    # 18 Dec 2026: signals on the mini contracts' continuous daily series, traded in the smallest
+    # contract of the same metal so a trade can be sized near 1% of capital (one GOLDM / SILVERM lot
+    # risks 25-43% at the 5 ATR stop). value_per_point = ₹ per one-point move of the mini's quoted
+    # price for one micro lot (GOLDPETAL 1 g, quoted per g vs GOLDM per 10 g; SILVERMIC 1 kg, both
+    # quoted per kg). Check the exchange's current contract specs before trading.
+    micro:
+      contracts:
+        GOLDM: {name: GOLDPETAL, value_per_point: 0.1}
+        SILVERM: {name: SILVERMIC, value_per_point: 1.0}
+      max_lot_risk_pct: 2.0          # when one micro lot risks more than 1R: take 1 lot up to this % of capital, else skip
     alerts:
       enabled: false
 

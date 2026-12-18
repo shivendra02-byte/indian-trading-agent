@@ -23,12 +23,13 @@ LIMITS_FUTURES = [
 ]
 
 
-LIMITS_ETF = [
-    "Signals and prices are the MCX continuous futures series, a stand-in for the ETF's price: the fund follows "
-    "the same metal in rupees, less its yearly fee (modelled) and a small tracking difference (not modelled).",
-    "SILVERBEES only exists since 2022 and GOLDBEES trades thinner than the futures; check spreads before sizing up.",
-    "Long only: an ETF can't be shorted, so falls are sat out, not traded.",
-    "Fills at the next day's open; costs from research.yaml cost_bps.etf (a model).",
+LIMITS_MICRO = [
+    "Signals and prices are the GOLDM / SILVERM continuous daily series, a stand-in for GOLDPETAL / SILVERMIC: "
+    "the same metal at the same rupee price per unit; the micro contracts trade thinner, so their spread is wider.",
+    "Lots = 1% of capital ÷ one micro lot's risk at the stop; when one lot risks more, 1 lot up to 2% of capital, "
+    "else the trade is skipped.",
+    "Fills at the next day's open; MCX costs and one roll a month from research.yaml (a model). Minimum brokerage "
+    "per order is not modelled and weighs more on small micro orders.",
 ]
 
 
@@ -46,7 +47,7 @@ def _trend(key: str, limits: list[str] | None = None) -> dict:
 def _entries() -> dict[str, dict]:
     out = {"trend_ewma": _trend("trend_ewma"), "tsmom": _trend("tsmom"), "tsmom_metals": _trend("tsmom_metals"),
            "donchian_squeeze": _trend("donchian_squeeze"), "trend_portfolio": _trend("trend_portfolio"),
-           "ewma_etf": _trend("ewma_etf", LIMITS_ETF)}
+           "ewma_micro": _trend("ewma_micro", LIMITS_MICRO)}
     try:
         from backend.research import intraday
         for key in intraday.HOURLY_KEYS:

@@ -49,8 +49,8 @@ export default function ResearchTrendPage() {
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
-        strategy="ewma_etf"
-        description="The EWMA 20/250 rules on gold and silver, traded through ETFs (GOLDBEES, SILVERBEES) instead of futures, long only: an ETF can be bought in any amount, so each trade is sized for its stop to risk 1% of capital — which one GOLDM or SILVERM lot can't do at ₹10 lakh. Signals and prices come from the MCX continuous daily series, a stand-in for the funds' prices; ETF costs, no rolls, the funds' yearly fee while held, and at most 25% of capital in one fund. R here = rupees ÷ 1% of capital. Research only, no alerts: run the backtest from 2018 with a 2023 split and compare it with the futures line under the ETF table."
+        strategy="ewma_micro"
+        description="The EWMA 20/250 rules on the MCX daily chart for gold and silver, long and short, traded in the smallest contracts (GOLDPETAL, SILVERMIC) instead of GOLDM / SILVERM: one mini lot risks 25–43% of ₹10 lakh at the 5 ATR stop, a micro lot a small fraction of that. Lots = 1% of capital ÷ one micro lot's risk (one lot up to 2% when even one is over 1%, else the trade is skipped). Signals and prices come from the mini contracts' continuous daily series; MCX costs and monthly rolls. R here = rupees ÷ 1% of capital. Research only, no alerts: run the backtest from 2018 with a 2023 split and compare it with the mini-lot line under the contract table."
         gridKeys={["fast", "slow", "stop_atr"]}
       />
       <StrategyPanel
