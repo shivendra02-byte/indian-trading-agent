@@ -27,6 +27,7 @@ export function setupName(setup: string | null | undefined, direction?: string |
   if (setup === "nr7") return "NR7 breakout";
   if (setup === "rsi14_fade") return "RSI 14 fade";
   if (setup === "rsi2_fade") return "RSI 2 fade";
+  if (setup === "expansion_breakout") return "expansion breakout";
   if (setup === "sweep_trend") return "liquidity sweep (trend)";
   if (setup === "sweep_range") return "liquidity sweep (range)";
   if (setup === "trend_day_index") return "trend day, index";

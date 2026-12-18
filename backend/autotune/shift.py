@@ -22,6 +22,12 @@ NAMES = {
     "intraday.h1_trend_check": ("1H trend check", ""), "add_after_breakeven": ("Add-on after breakeven", ""),
     "second_trade.enabled": ("Second trade at half size", ""), "min_stop_daily_atr": ("Stop no closer than", " daily ATR"),
     "strategies.breakout.volume_multiplier": ("Breakout volume at least", "× normal"),
+    "exit.early_exit_bars": ("Early exit after", " bars"), "exit.early_exit_min_r": ("Early exit unless at least", "R"),
+    "expansion_breakout.volume_mult": ("Expansion breakout volume at least", "× the same hour"),
+    "relative_strength_filter.enabled": ("Relative-strength filter", ""),
+    "relative_strength_filter.top_n": ("Longs only in the strongest", ""),
+    "relative_strength_filter.bottom_n": ("Shorts only in the weakest", ""),
+    "relative_strength_filter.lookback_days": ("Strength measured over", " days"),
 }
 _WORDS = {"none": "no check", "reclaim": "the reclaim", "sweep": "the sweep bar", "confirm": "the next bar confirms",
           "swing": "the last swing", "pullback_low": "the pullback's low"}
@@ -57,7 +63,7 @@ def _skip_text(blocks) -> str:
 def show(name: str, value) -> str:
     if name == "skip":
         return _skip_text(value) if value else "nothing extra"
-    if value is None:
+    if value is None or (name.endswith("early_exit_bars") and not value):
         return "none" if name == "target_r" else "off"
     if isinstance(value, bool):
         return "yes" if value else "no"

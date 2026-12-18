@@ -28,8 +28,9 @@ from backend.journal.tracker import track_open_records
 from backend.marketdata.candles import bars_for_timeframe, get_candles, resample_hours
 from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.instruments import active_future, ban_status, fno_universe, spot_instrument
+from backend.signals import rel_strength
 from backend.marketdata.store import MCX_UNDERLYINGS, SCANNED_INDICES
-from backend.signals import events, liquidity_sweep, mcx_engine, mcx_trend, reversal, rsi_extreme
+from backend.signals import events, expansion, liquidity_sweep, mcx_engine, mcx_trend, reversal, rsi_extreme
 from backend.signals.cash_swing import (
     _finish_run, _save, _start_run, data_quality, ensure_scan_tables, expected_last_daily_bar,
 )
@@ -221,6 +222,19 @@ def _instruments(group: str, today: date) -> list[dict]:
     return out
 
 
+def stock_rs_ranks(instruments: list[dict], nifty_daily: list[dict], cfg: dict) -> dict[str, dict]:
+    """Relative-strength ranks of every stock-futures instrument of this scan (18 Dec 2026), on the
+    stored spot daily bars (completed sessions only: today's daily bar is stored after the close)."""
+    today = _now().date().isoformat()
+    daily = {}
+    for i in instruments:
+        if i["segment"] == "stock_futures" and i.get("spot"):
+            bars = get_candles(i["spot"]["instrument_token"], "day", limit=int(cfg["lookback_days"]) + 40)
+            daily[i["symbol"]] = [b for b in bars if b["ts"][:10] < today]
+    bench = [b for b in nifty_daily if b["ts"][:10] < today]
+    return rel_strength.ranks_for_day(daily, bench, cfg)
+
+
 def _min_daily_bars() -> int:
     from backend.marketdata.jobs import _min_daily_bars as need
     return need()
@@ -298,6 +312,8 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         except Exception as exc:
             repaired = {"status": "error", "reason": type(exc).__name__}
 
+    rs_cfg = rel_strength.settings(_inst("stock_futures").model_extra) if exchange == NSE else {"enabled": False}
+    rs_ranks = stock_rs_ranks(instruments, nifty_daily, rs_cfg) if rs_cfg["enabled"] else {}
     rows: list[dict] = []
     levels: dict[tuple[str, str], int] = {}   # 10 Dec 2026: how far each instrument got (scan funnel)
     for inst in instruments:
@@ -389,9 +405,11 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                               # per-book strict / scored (2 Dec 2026: NSE futures scored, MCX strict)
                               selection_mode=(icfg.model_extra or {}).get("selection_mode"),
                               require_permission=bool((icfg.model_extra or {}).get("shortlist_requires_permission")),
-                              book=seg, daily_atr=_last_atr(daily))
+                              book=seg, daily_atr=_last_atr(daily), htf_label=icfg.scored_htf or "4h")
         # per-book setup blocks, e.g. no breakout longs in a SIDEWAYS NIFTY (experiment, 2 Dec 2026)
         apply_blocked_setups(candidates, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
+        if seg == "stock_futures":   # 18 Dec 2026: longs in the strongest stocks vs NIFTY, shorts in the weakest
+            rel_strength.apply(candidates, rs_ranks.get(sym), rs_cfg)
         drop_duplicate_levels(candidates)   # 4 Dec 2026: the same order found by two setups counts once
         nm_cfg = near_miss.settings(seg)
         if nm_cfg["enabled"]:   # 7 Dec 2026: re-check with the context checks as score penalties
@@ -402,8 +420,10 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                stock_regime=current_regime(daily)["regime"] if daily else None,
                                breakdown_shorts=breakdown_shorts(seg), selection_mode="scored",
                                require_permission=False, htf_mode="penalty", book=seg,
-                               daily_atr=_last_atr(daily))
+                               daily_atr=_last_atr(daily), htf_label=icfg.scored_htf or "4h")
             apply_blocked_setups(relaxed, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
+            if seg == "stock_futures":
+                rel_strength.apply(relaxed, rs_ranks.get(sym), rs_cfg)
             drop_duplicate_levels(relaxed)
             candidates += near_miss.pick(candidates, relaxed, nm_cfg["min_score"])
         trend_cfg = mcx_trend.config_for(icfg.model_extra)
@@ -428,6 +448,12 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                            regime=regime["regime"] if regime else None)
             if seg == "mcx":
                 apply_blocked_setups(found, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
+            candidates += found
+        exp_cfg = expansion.config_for(icfg.model_extra) if seg == "mcx" else None
+        if exp_cfg:   # coil → breakout with volume, only in an UNSTABLE 4H regime (live, 18 Dec 2026)
+            found = expansion.candidates(hourly, exp_cfg, directions=tuple(icfg.directions),
+                                         own_regime=regime["regime"] if regime else None)
+            apply_blocked_setups(found, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
             candidates += found
         if seg == "mcx":   # 4H regime: the daily chart as background (block strongly against / half risk)
             mcx_engine.apply_daily_context(candidates, mcx_st, regime, daily)
@@ -633,6 +659,7 @@ def _journal_row(r: dict, day: date, bar_start: datetime, fill_until: datetime, 
                                          "rs_vs_nifty_pct", "risk_mult", "confirmations", "context", "pattern", "daily_stage",
                                          "daily_context", "context_risk_mult", "regime_timeframe",
                                          "vol", "vol_size_mult", "size_mult",
-                                         "near_miss", "penalties", "score_before_penalties", "second_trade")},
+                                         "near_miss", "penalties", "score_before_penalties", "second_trade",
+                                         "rs_rank")},
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }

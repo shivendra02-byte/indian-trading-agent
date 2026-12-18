@@ -185,10 +185,14 @@ STRATEGIES: dict[str, dict] = {
         "label": "MCX 1H futures", "kind": "mcx", "block": "instruments.mcx", "can_go_live": True,
         "strategies": ["pullback", "pullback_wide", "breakout", "breakout_10", "range_reversal", "mcx_trend"],
         "rules": _FUTURES_RULES + "Also mcx_trend (4H trend, 2H pullback, 1H trigger) and rsi14_fade / rsi2_fade (daily RSI "
-                 "extreme, 1H reversal, only with the 200-day average). The market regime is each commodity's own on 4H bars.",
+                 "extreme, 1H reversal, only with the 200-day average). The market regime is each commodity's own on 4H bars. "
+                 "Since 18 Dec 2026, expansion_breakout: only in an UNSTABLE 4H regime, a 4-bar 1H coil at most 2 ATR "
+                 "wide, then a close beyond the 10-bar high/low on 1.5x the same hour's volume, in the outer quarter of "
+                 "the bar, at most 1 ATR beyond the coil; stop beyond the coil, target 2R.",
         "skip": {"setup": ["pullback", "pullback_wide", "breakout", "breakout_10", "range_reversal", "mcx_trend",
-                           "rsi14_fade", "rsi2_fade"],
-                 "direction": _BOTH, "symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI"], "regime": _REGIMES},
+                           "rsi14_fade", "rsi2_fade", "expansion_breakout"],
+                 "direction": _BOTH, "symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI"],
+                 "regime": [*_REGIMES, "UNSTABLE"]},
         "variants": [
             *_FUTURES_EXITS,
             {"key": "single_trade", "label": "One open trade per commodity (no add-ons, no second trade)",
@@ -198,16 +202,24 @@ STRATEGIES: dict[str, dict] = {
             _skip("no_mcx_trend", "No trend pullbacks (4H/2H/1H)", {"setup": "mcx_trend"}),
             _skip("no_range", "No range reversals", {"setup": "range_reversal"}),
             _skip("no_rsi", "No RSI fades", {"setup": "rsi14_fade"}, {"setup": "rsi2_fade"}),
+            _skip("no_expansion", "No expansion breakouts (live since 18 Dec)", {"setup": "expansion_breakout"}),
+            {"key": "expansion_vol_12", "label": "Expansion breakout volume 1.2× instead of 1.5×",
+             "set": {"expansion_breakout.volume_mult": 1.2}},
             *_SIDES,
             *[_skip(f"no_{s.lower()}", f"Without {s}", {"symbol": s})
               for s in (*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI")],
         ],
-        "knobs": {**_EXIT_KNOBS, "one_lot_max_risk_pct": (1.0, 3.5), **_TIMING_KNOBS}},
+        "knobs": {**_EXIT_KNOBS, "one_lot_max_risk_pct": (1.0, 3.5), **_TIMING_KNOBS,
+                  "expansion_breakout.volume_mult": (1.0, 2.5), "expansion_breakout.box_max_atr": (1.0, 3.0),
+                  "expansion_breakout.box_bars": [3, 4, 5, 6], "expansion_breakout.max_extension_atr": (0.5, 2.0)}},
     "stock_futures_1h": {
         "label": "1H stock futures", "kind": "proxy", "segment": "stock_futures_proxy", "block": "instruments.stock_futures",
         "can_go_live": True,
         "strategies": ["pullback", "breakout", "breakout_10", "range_reversal"],
-        "rules": _FUTURES_RULES + "About 200 F&O stocks, the best 2 signals per hour by score. The regime is NIFTY's daily one.",
+        "rules": _FUTURES_RULES + "About 200 F&O stocks, the best 2 signals per hour by score. The regime is NIFTY's daily one. "
+                 "Since 18 Dec 2026: pullback and breakout longs only in the 20 stocks beating NIFTY most over 63 days, "
+                 "shorts only in the 20 trailing it most (relative_strength_filter), and a trade that is not +0.5R in "
+                 "favour by the close of its 4th 1H bar is closed there (exit.early_exit_bars, 0 = off).",
         "skip": {"setup": ["pullback", "breakout", "breakout_10", "range_reversal"], "direction": _BOTH, "regime": _REGIMES},
         "variants": [
             *_FUTURES_EXITS,
@@ -220,12 +232,30 @@ STRATEGIES: dict[str, dict] = {
             _skip("no_sideways", "No trades while NIFTY is sideways", {"regime": "SIDEWAYS"}),
             {"key": "volume_120", "label": "Breakout volume 1.2× instead of 1.5×",
              "set": {"strategies.breakout.volume_multiplier": 1.2}},
+            # 18 Dec 2026: the early exit and the relative-strength filter went live; these test them
+            {"key": "no_early_exit", "label": "Without the 4-bar early exit", "set": {"exit.early_exit_bars": 0}},
+            {"key": "early_3", "label": "Early exit after 3 bars instead of 4", "neighbour": "early_6",
+             "set": {"exit.early_exit_bars": 3}},
+            {"key": "early_6", "label": "Early exit after 6 bars instead of 4", "neighbour": "early_3",
+             "set": {"exit.early_exit_bars": 6}},
+            {"key": "early_030", "label": "Early exit unless +0.3R (instead of +0.5R)",
+             "set": {"exit.early_exit_min_r": 0.3}},
+            {"key": "no_rs", "label": "Without the relative-strength filter",
+             "set": {"relative_strength_filter.enabled": False}},
+            {"key": "rs_top_40", "label": "Strongest / weakest 40 instead of 20",
+             "set": {"relative_strength_filter.top_n": 40, "relative_strength_filter.bottom_n": 40}},
+            {"key": "rs_126", "label": "Strength over 126 days instead of 63",
+             "set": {"relative_strength_filter.lookback_days": 126}},
         ],
-        "knobs": {**_EXIT_KNOBS, "min_stop_daily_atr": (0.25, 1.5), **_TIMING_KNOBS}},
+        "knobs": {**_EXIT_KNOBS, "min_stop_daily_atr": (0.25, 1.5), **_TIMING_KNOBS,
+                  "exit.early_exit_bars": [0, 2, 3, 4, 5, 6, 8], "exit.early_exit_min_r": (0.2, 1.0),
+                  "relative_strength_filter.enabled": [True, False],
+                  "relative_strength_filter.top_n": (10, 60), "relative_strength_filter.bottom_n": (10, 60),
+                  "relative_strength_filter.lookback_days": [21, 42, 63, 126]}},
 }
-INTEGER = {"structure_bars", "top_n", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
+INTEGER = {"structure_bars", "top_n", "bottom_n", "box_bars", "lookback_days", "early_exit_bars", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
            "trigger_lookback", "range_bars", "lookback", "reclaim_bars", "touch_bars"}
-_EXIT_WORDS = {"stop_atr", "target_r", "trail", "trail_atr", "breakeven_at_r", "step_atr", "step_move_atr", "step_trail_r",
+_EXIT_WORDS = {"early_exit_bars", "early_exit_min_r", "stop_atr", "target_r", "trail", "trail_atr", "breakeven_at_r", "step_atr", "step_move_atr", "step_trail_r",
                "take_profit_pct", "stop_multiple", "max_hold_days", "stop", "min_stop_daily_atr"}
 
 
@@ -316,13 +346,25 @@ def exit_rule(change: dict, live_rule: dict) -> dict | None:
     part = {k[5:]: v for k, v in change.items() if k.startswith("exit.")}
     if not part:
         return None
+    # 18 Dec 2026: the early exit is kept from the live rule unless the change sets it (bars 0 = off)
+    early = {k: v for k, v in {**live_rule, **part}.items() if k.startswith("early_exit_") and v is not None}
+    if not early.get("early_exit_bars"):
+        early = {}
+    elif "early_exit_min_r" not in early:
+        early["early_exit_min_r"] = 0.5
+    part = {k: v for k, v in part.items() if not k.startswith("early_exit_")}
     if part.get("step_atr"):
         return {"mode": "step_trail", "step_atr": part["step_atr"],
-                "step_move_atr": part.get("step_move_atr") or part["step_atr"]}
-    rule = {k: v for k, v in {**live_rule, **part, "mode": "breakeven_trail"}.items() if not k.startswith("step_")}
+                "step_move_atr": part.get("step_move_atr") or part["step_atr"], **early}
+    rule = {k: v for k, v in {**live_rule, **part, "mode": live_rule.get("mode") or "breakeven_trail"}.items()
+            if not k.startswith(("step_", "early_exit_"))}
+    if rule["mode"] == "step_trail":   # a live stepped stop with only the early exit changed
+        rule = {**{k: v for k, v in live_rule.items() if k.startswith("step_") or k == "mode"}, **part}
+    elif rule["mode"] != "breakeven_trail" and part:
+        rule["mode"] = "breakeven_trail"
     if rule.get("trail_start_r", 1.0) < rule.get("breakeven_at_r", 1.0):
         rule["trail_start_r"] = rule["breakeven_at_r"]
-    return rule
+    return {**rule, **early}
 
 
 def overrides(key: str, change: dict, live_rule: dict | None = None) -> dict:

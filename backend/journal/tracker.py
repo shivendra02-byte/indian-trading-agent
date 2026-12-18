@@ -127,6 +127,16 @@ def _size(rec: dict, fill: float, risk: float) -> tuple[int, float]:
     return max(0, lots), per_lot
 
 
+def _rule_for(rec: dict) -> dict:
+    """The record's exit rule; the 1H early exit is left out for trades followed on other bars (18 Dec 2026)."""
+    from backend.decision.config import without_early_exit
+    extra = rec.get("extra") or {}
+    rule = extra.get("exit_rule") or exit_rule_for(rec["segment"])
+    if rec["segment"] not in CASH_SEGMENTS and extra.get("bar_interval", "60minute") != "60minute":
+        rule = without_early_exit(rule)
+    return rule
+
+
 def track_record(rec: dict) -> dict:
     if rec["segment"] in CASH_SEGMENTS:
         bars, problem = cash_swing_bars(rec["instrument_token"], rec["entry_date"], rec["time_stop_date"])
@@ -139,7 +149,7 @@ def track_record(rec: dict) -> dict:
                       time_stop_date=rec["time_stop_date"],
                       trail_start_r=get_config().global_.trailing_shadow.start_r,
                       trail_atr=get_config().global_.trailing_shadow.trail_atr,
-                      exit_rule=(rec.get("extra") or {}).get("exit_rule") or exit_rule_for(rec["segment"]))
+                      exit_rule=_rule_for(rec))
     status = result["status"]
     if status == "pending":
         return {}
@@ -150,6 +160,9 @@ def track_record(rec: dict) -> dict:
     if result.get("fixed"):   # managed exit: keep the plain fixed exit for comparison
         fields["extra"] = {**(rec.get("extra") or {}), "exit_mode": result["exit_mode"],
                            "fixed_exit": result["fixed"]}
+    if result.get("no_early_exit"):   # 18 Dec 2026: the same exit without the early exit
+        fields["extra"] = {**(fields.get("extra") or rec.get("extra") or {}),
+                           "no_early_exit": result["no_early_exit"]}
     if status == "open" or problem:
         fields["track_status"] = "open"
         if problem:
@@ -212,6 +225,12 @@ def track_open_records() -> dict:
             continue
         if fields.get("track_status") == "closed":
             counts["closed"] += 1
+            if fields.get("exit_reason") == "early_exit":   # 18 Dec 2026: you close it yourself
+                try:
+                    from backend.journal.panel import early_exit_alert
+                    early_exit_alert(rec, fields)
+                except Exception as exc:   # a message must never stop the tracker
+                    log.warning("early exit alert failed for %s: %s", rec.get("symbol"), exc)
         elif fields.get("track_status") == "no_fill":
             counts["no_fill"] += 1
         elif rec["track_status"] == "pending":

@@ -64,7 +64,7 @@ SETUP_NAMES = {"pullback_wide": "pullback (wide)", "breakout_10": "10-bar breako
                "fhm": "first-half-hour momentum", "high52": "52-week-high breakout", "winner_dip": "dip in a winner", "lowvol_mom": "low-vol momentum", "sector_leaders": "sector leaders (shadow)", "mcx_trend": "trend pullback", "trend_pullback": "trend pullback (shadow)", "range_reversal": "range reversal", "mean_reversion": "mean reversion",
                "fib_pullback": "fib pullback", "choch_flip": "CHoCH flip", "reversal": "reversal (shadow)",
                "vcp": "VCP (shadow)", "rsi14_fade": "RSI 14 fade", "rsi2_fade": "RSI 2 fade",
-               "sweep_trend": "liquidity sweep, trend (shadow)", "sweep_range": "liquidity sweep, range (shadow)",
+               "expansion_breakout": "expansion breakout", "sweep_trend": "liquidity sweep, trend (shadow)", "sweep_range": "liquidity sweep, range (shadow)",
                "trendline_bounce": "Trendline bounce (chart, shadow)", "trendline_break": "Trendline break (chart, shadow)",
                "triangle_breakout": "Triangle breakout (chart, shadow)"}
 
@@ -195,6 +195,19 @@ def htf_trend(htf_bars: Sequence[dict]) -> float | None:
     if c < e_slow:
         return -0.5
     return 0.0
+
+
+TF_NAMES = {"day": "daily", "week": "weekly"}
+
+
+def tf_name(tf: str) -> str:
+    """'4h' → '4H', 'day' → 'daily' (reasons shown on the scan pages)."""
+    return TF_NAMES.get(tf, tf.upper())
+
+
+def trend_word(t: float | None) -> str:
+    """``htf_trend()`` value → words for a reject reason (18 Dec 2026)."""
+    return {1.0: "up", 0.5: "leaning up", 0.0: "flat", -0.5: "leaning down", -1.0: "down"}.get(t, "unknown")
 
 
 def _close_position(bar: dict, s: int) -> float:
@@ -694,8 +707,11 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
              breakdown_shorts: dict | None = None, selection_mode: str | None = None,
              max_target_atr: float | None = None, require_permission: bool = False,
              htf_mode: str | None = None, book: str | None = None,
-             daily_atr: float | None = None) -> list[dict]:
+             daily_atr: float | None = None, htf_label: str | None = None) -> list[dict]:
     """Check every setup for each direction.
+
+    ``htf_label`` (18 Dec 2026): the name of ``htf_bars``' timeframe (e.g. "4h", "week"). Reasons
+    that a higher timeframe is against the trade then say which one and which way it points.
 
     ``daily_atr`` (10 Dec 2026): the instrument's daily ATR(14); with the book's
     ``min_stop_daily_atr`` (experiment, off live) no stop is placed closer than that many daily ATR.
@@ -795,7 +811,8 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
                                 "" if permitted else f"{setup} {direction} not allowed in {setup_regime}"))
             if kind in ("pullback", "breakout", "fib_pullback") and htf * s <= 0:
                 if not scored_mode and (htf_mode or sel.htf_mode) == "hard":
-                    cand["reject_reason"] = "higher-timeframe trend does not agree"
+                    cand["reject_reason"] = "higher-timeframe trend does not agree" + (
+                        f" ({tf_name(htf_label)} {trend_word(htf)})" if htf_label else "")
                     stages.append(stage("setup", "fail", cand["reject_reason"]))
                     continue
                 penalties["htf_against"] = sel.htf_against_penalty if htf * s < 0 else sel.htf_against_penalty / 2
@@ -806,7 +823,9 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
                 against.remove(tf)
             if against:
                 if not scored_mode:
-                    cand["reject_reason"] = f"{', '.join(against)} trend against the trade"
+                    trends = {**confirm_trends, **context_trends}
+                    cand["reject_reason"] = f"{', '.join(against)} trend against the trade (" + ", ".join(
+                        f"{tf_name(tf)} {trend_word(trends[tf])}" for tf in against) + ")"
                     stages.append(stage("setup", "fail", cand["reject_reason"]))
                     continue
                 for tf in against:

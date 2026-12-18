@@ -147,6 +147,10 @@ class ExitCfg(_Strict):
     # step_trail (17 Dec 2026): the stop shifts step_move_atr ATR for every step_atr ATR in our favour
     step_atr: float | None = Field(default=None, gt=0, le=5)
     step_move_atr: float | None = Field(default=None, gt=0, le=5)
+    # early exit (18 Dec 2026): close at the close of bar N (the fill bar is bar 1) unless the trade has
+    # been early_exit_min_r R in favour by then. Any mode; None = off.
+    early_exit_bars: int | None = Field(default=None, ge=1, le=50)
+    early_exit_min_r: float | None = Field(default=None, gt=0, le=3)
     breakeven_at_r: float = Field(default=1.0, gt=0, le=5)
     breakeven_lock_r: float = Field(default=0.0, ge=0, lt=1)
     trail_start_r: float = Field(default=1.0, gt=0, le=5)
@@ -165,6 +169,8 @@ class ExitCfg(_Strict):
             raise ValueError("trail_start_r must be at or above breakeven_at_r")
         if self.mode == "step_trail" and self.step_atr is None:
             raise ValueError("step_trail needs step_atr")
+        if self.early_exit_min_r is not None and self.early_exit_bars is None:
+            raise ValueError("early_exit_min_r needs early_exit_bars")
         return self
 
 
@@ -708,6 +714,12 @@ def exit_rule_for(segment: str | None) -> dict:
         if inst.exit_management:
             return inst.exit_management.model_dump()
     return cfg.exit_rule(segment)
+
+
+def without_early_exit(rule: dict | None) -> dict | None:
+    """``rule`` without the early exit (18 Dec 2026). The early exit counts 1H bars; trades followed on other
+    bars (ORB's 10-minute bars) in the same book keep the rest of the rule."""
+    return {k: v for k, v in rule.items() if not k.startswith("early_exit_")} if rule else rule
 
 
 LIVE_ONLY_BOOKS = ("cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders")

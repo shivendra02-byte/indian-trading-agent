@@ -30,10 +30,10 @@ class TrailExperimentTests(unittest.TestCase):
 
     def test_live_futures_trail_is_1_5_atr(self):
         """30 Nov 2026: NSE + MCX futures — stop to breakeven at 1R, then 1.5 ATR behind the best close."""
-        for b in FUTURES:
-            self.assertEqual(exit_rule_for(b), {"mode": "breakeven_trail", "breakeven_at_r": 1.0,
-                                                "breakeven_lock_r": 0.0, "trail_start_r": 1.0,
-                                                "trail_atr": 1.5}, b)
+        for b in FUTURES:   # 18 Dec 2026: stock futures also close early after 4 bars (tests/test_rs_and_early_exit.py)
+            rule = {k: v for k, v in exit_rule_for(b).items() if not k.startswith("early_exit_")}
+            self.assertEqual(rule, {"mode": "breakeven_trail", "breakeven_at_r": 1.0,
+                                    "breakeven_lock_r": 0.0, "trail_start_r": 1.0, "trail_atr": 1.5}, b)
         self.assertEqual(get_config().global_.my_trades.trail_atr, 2.0)   # your own trades unchanged
 
 

@@ -46,7 +46,7 @@ from backend.marketdata.candles import get_candles, resample_hours
 from backend.marketdata.instruments import active_future
 from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.store import MCX_UNDERLYINGS
-from backend.signals import events, liquidity_sweep, mcx_engine, mcx_trend, rsi_extreme, volatility
+from backend.signals import events, expansion, liquidity_sweep, mcx_engine, mcx_trend, rsi_extreme, volatility
 from backend.signals.fno import (
     breakdown_shorts, exchange_days_after, hourly_quality, last_session_before, mcx_value_per_point, oi_signal,
     risk_per_trade,
@@ -108,7 +108,7 @@ def candidates_at(rule_set: str, name: str, hourly: list[dict], h2: list[dict], 
     cands = evaluate(hourly, h4, regime["regime"], directions=tuple(inst.directions), is_stock=False, oi=oi,
                      confirmations={"2h": h2}, context=context, min_primary_bars=inst.min_primary_bars,
                      stock_regime=current_regime(daily)["regime"], breakdown_shorts=breakdown_shorts("mcx"),
-                     book="mcx")
+                     book="mcx", htf_label="4h")
     blocks = extra.get("blocked_setups")   # 17 Dec 2026: as the live scan
     apply_blocked_setups(cands, blocks, regime["regime"], name)
     drop_duplicate_levels(cands)   # 16 Dec 2026: as the live scan — the same order from two setups is one trade
@@ -117,6 +117,11 @@ def candidates_at(rule_set: str, name: str, hourly: list[dict], h2: list[dict], 
         rows = mcx_trend.candidates(hourly, h2, h4, regime, htf_trend(daily) if "day" in context else None,
                                     directions=tuple(inst.directions), oi=oi, cfg=trend_cfg,
                                     min_primary_bars=inst.min_primary_bars)
+        apply_blocked_setups(rows, blocks, regime["regime"], name)
+        cands += rows
+    exp_cfg = expansion.config_for(extra)
+    if exp_cfg:   # expansion breakout in an UNSTABLE 4H regime (live, 18 Dec 2026), as the live scan
+        rows = expansion.candidates(hourly, exp_cfg, directions=tuple(inst.directions), own_regime=regime["regime"])
         apply_blocked_setups(rows, blocks, regime["regime"], name)
         cands += rows
     mcx_engine.apply_daily_context(cands, st, regime, daily)

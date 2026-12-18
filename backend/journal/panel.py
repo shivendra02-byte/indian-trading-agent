@@ -56,6 +56,7 @@ SETUP_LABEL = {"mcx_trend": "trend pullback (4H trend, 2H pullback, 1H trigger)"
                "nr7": "NR7 breakout (daily narrowest range, 1H close beyond it)",
                "rsi14_fade": "RSI 14 fade (daily RSI 30/70 extreme, 1H reversal)",
                "rsi2_fade": "RSI 2 fade (daily RSI 10/90 extreme, 1H reversal)",
+               "expansion_breakout": "expansion breakout in an unstable market (1H coil, close beyond it on volume)",
                "sweep_trend": "liquidity sweep with the trend (level swept, 1H close back, volume)",
                "sweep_range": "liquidity sweep in a range (level swept, 1H close back, volume)",
                "trendline_bounce": "trendline bounce (daily chart pattern)",
@@ -278,7 +279,7 @@ def _trade_plan(rec: dict) -> dict:
     return {**{k: rec.get(k) for k in keep}, "setup_label": _setup_label(rec),
             "extra": {k: extra.get(k) for k in ("tradingsymbol", "expiry", "lots", "vol_ratio", "htf_trend",
                                                 "rs_vs_nifty_pct", "oi_change_pct", "spread_pct", "context",
-                                                "next_level", "stop_atr", "event_note", "size_note")
+                                                "next_level", "stop_atr", "event_note", "size_note", "rs_rank")
                       if extra.get(k) is not None},
             "stages": [{k: s.get(k) for k in ("stage", "decision", "reason")} for s in (rec.get("stages") or [])]}
 
@@ -405,6 +406,9 @@ def _exit_line(rec: dict) -> str:
         how = f"stop to breakeven at {rule['breakeven_at_r']:g}R"
     else:
         how = "fixed stop"
+    if rule.get("early_exit_bars"):   # 18 Dec 2026
+        how += (f"; close at the end of bar {rule['early_exit_bars']} if it hasn't been "
+                f"{rule.get('early_exit_min_r') or 0.5:g}R in your favour (you get a message)")
     safety = "before expiry" if rec["segment"] in ("stock_futures", "index_futures", "mcx") \
         else f"safety exit after {inst.max_hold_trading_days} trading days"
     return f"Exit: target, stop or trailing stop ({how}); no time stop · latest exit {last} ({safety})"
@@ -508,6 +512,32 @@ def stop_move_alert(rec: dict, stop_now: dict, risk: float) -> dict:
         out["alerted_level"] = stop_now["level"]
     return out
 
+
+
+def build_early_exit(rec: dict, fields: dict) -> str:
+    e = html.escape
+    extra = rec.get("extra") or {}
+    rule = extra.get("exit_rule") or {}
+    name = extra.get("tradingsymbol") or rec["symbol"]
+    arrow = "↑ long" if rec["direction"] == "long" else "↓ short"
+    return "\n".join([
+        "<b>Close this trade: no follow-through</b>",
+        f"<b>{e(name)}</b> {arrow} · {e(SEGMENT_LABEL.get(rec['segment'], rec['segment']))} · {e(_setup_label(rec))}",
+        f"Not {rule.get('early_exit_min_r') or 0.5:g}R in favour after {rule.get('early_exit_bars')} bars: "
+        f"the rules close it at {fields['exit_price']:g} ({fields['pnl_r']:+.2f}R, best {fields.get('mfe_r') or 0:+.2f}R).",
+        "Paper trading only: close your Kite position if you took this trade.",
+    ])
+
+
+def early_exit_alert(rec: dict, fields: dict) -> str | None:
+    """One Telegram message when a trade you were told about (or marked Taken) closes on the early
+    exit (18 Dec 2026): you have to close it yourself, unlike a stop or target already in Kite.
+    None when nothing was due or it already went out."""
+    if fields.get("exit_reason") != "early_exit":
+        return None
+    if not (was_alerted(rec) or rec.get("user_action") == "taken"):
+        return None
+    return send_once(date.today(), f"early_exit:{rec['id']}", build_early_exit(rec, fields))
 
 # --- the panel ---------------------------------------------------------------------------
 
