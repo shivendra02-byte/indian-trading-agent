@@ -105,9 +105,10 @@ def update_mark(mark_id: int, fields: dict[str, Any]) -> None:
     if not fields:
         return
     sets = ", ".join(f"{k} = ?" for k in fields)
+    vals = [json.dumps(v) if k == "ai_read" and v is not None else v for k, v in fields.items()]
     with get_db() as conn:
         conn.execute(f"UPDATE chart_marks SET {sets}, updated_at = datetime('now', 'localtime') WHERE id = ?",
-                     (*fields.values(), mark_id))
+                     (*vals, mark_id))
 
 
 def get_mark(mark_id: int) -> dict | None:

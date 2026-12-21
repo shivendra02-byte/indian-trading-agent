@@ -93,6 +93,18 @@ def edit(mark_id: int, data: MarkEdit):
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.post("/marks/{mark_id}/reread")
+def reread(mark_id: int):
+    try:
+        return _public(marks.reread(mark_id))
+    except KeyError as exc:
+        raise HTTPException(404, "mark not found") from exc
+    except marks.ReadLimit as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.delete("/marks/{mark_id}")
 def delete(mark_id: int):
     if not store.delete_mark(mark_id):
