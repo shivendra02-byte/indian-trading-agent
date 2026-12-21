@@ -190,6 +190,21 @@ class MarkFlowTests(Base):
         self.assertEqual(m["status"], "error")
         self.assertTrue(store.delete_mark(m["id"]))
 
+    def test_error_keeps_the_message_and_can_be_read_again(self):
+        def bad(data, mime):
+            raise RuntimeError("invalid x-api-key sk-ant-abcdefghijklmnop")
+        m = M.upload(PNG, "dip", call=bad)
+        self.assertEqual(m["status"], "error")
+        self.assertIn("RuntimeError: invalid x-api-key", m["error"])
+        self.assertNotIn("ijklmnop", m["error"])
+        m2 = M.reread(m["id"], call=self.reply)
+        self.assertEqual(m2["status"], "needs_check")
+        self.assertIsNone(m2["error"])
+        self.assertEqual(m2["symbol"], m["symbol"] or m2["symbol"])
+        self.assertEqual(m2["tag"], "dip")
+        self.assertIsInstance(m2["ai_read"], dict)
+        self.assertTrue(store.delete_mark(m["id"]))
+
 
 class StudyTests(Base):
     def test_study_finds_lookalikes_and_keeps_marks_out(self):

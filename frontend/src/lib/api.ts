@@ -802,6 +802,7 @@ export const addChartMark = (fields: ChartMarkFields) =>
   fetchAPI(`/api/chart-learning/marks`, { method: "POST", body: JSON.stringify(fields) });
 export const editChartMark = (id: number, fields: ChartMarkFields & { confirm?: boolean }) =>
   fetchAPI(`/api/chart-learning/marks/${id}`, { method: "PUT", body: JSON.stringify(fields) });
+export const rereadChartMark = (id: number) => fetchAPI(`/api/chart-learning/marks/${id}/reread`, { method: "POST" });
 export const deleteChartMark = (id: number) => fetchAPI(`/api/chart-learning/marks/${id}`, { method: "DELETE" });
 export const getChartMarkImage = (id: number) => fetchAPI(`/api/chart-learning/marks/${id}/image`);
 export const startChartStudy = (params: { direction: string; timeframe: string; market: string; tag?: string | null }) =>

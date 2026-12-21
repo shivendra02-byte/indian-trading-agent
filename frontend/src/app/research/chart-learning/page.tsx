@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { Check, Image as ImageIcon, Loader2, Play, Plus, Trash2, Upload } from "lucide-react";
+import { Check, Image as ImageIcon, Loader2, Play, Plus, RotateCcw, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import {
-  addChartMark, deleteChartMark, editChartMark, getChartLearningStatus, getChartMarkImage, getChartMarks,
+  addChartMark, deleteChartMark, rereadChartMark, editChartMark, getChartLearningStatus, getChartMarkImage, getChartMarks,
   getChartStudies, getChartStudy, startChartStudy, uploadChartScreenshot, type ChartMarkFields,
 } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -104,6 +104,15 @@ function MarkRow({ mark, onChange }: { mark: Mark; onChange: () => void }) {
   const remove = async () => {
     try { await deleteChartMark(mark.id); onChange(); } catch (e) { toast.error(errorMessage(e, "Could not delete")); }
   };
+  const readAgain = async () => {
+    setBusy(true);
+    try {
+      const m = (await rereadChartMark(mark.id)) as Mark;
+      if (m.status === "error") toast.error(m.error ?? "Still could not read it");
+      else toast.success("Read again: check the details");
+      onChange();
+    } catch (e) { toast.error(errorMessage(e, "Could not read it again")); } finally { setBusy(false); }
+  };
   const showImage = async () => {
     try { setImg(((await getChartMarkImage(mark.id)) as { data_url: string }).data_url); }
     catch (e) { toast.error(errorMessage(e, "No image")); }
@@ -148,6 +157,18 @@ function MarkRow({ mark, onChange }: { mark: Mark; onChange: () => void }) {
           <Button size="icon" variant="ghost" className="h-7 w-7" title="Delete" onClick={remove}><Trash2 className="h-3.5 w-3.5" /></Button>
         </td>
       </tr>
+      {mark.status === "error" ? (
+        <tr><td colSpan={11} className="pb-2">
+          <div className="flex flex-wrap items-center gap-2 rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+            <span className="min-w-0 flex-1 break-words">{mark.error ?? "The AI could not read this chart."}</span>
+            {mark.image_file ? (
+              <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={readAgain}>
+                {busy ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <RotateCcw className="h-3 w-3 mr-1" />}Read again
+              </Button>
+            ) : null}
+          </div>
+        </td></tr>
+      ) : null}
       {img ? (
         <tr><td colSpan={11} className="pb-2">
           <Image src={img} alt={`Chart for mark ${mark.id}`} width={1200} height={700} unoptimized
