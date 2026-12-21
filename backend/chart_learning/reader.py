@@ -17,7 +17,7 @@ a box, a label such as "buy"/"sell"/"entry"/"SL", or a long/short position tool)
 Read it and reply with ONLY one JSON object, no other text:
 {"symbol": "<the instrument name as written on the chart, e.g. GOLDM1!, NSE:TITAN, NIFTY 50>",
  "exchange": "NSE" | "MCX" | "BSE" | null,
- "timeframe": "1h" | "4h" | "day" | "<other, as written>",
+ "timeframe": "1h" | "4h" | "day" | "week" | "<other, as written>",
  "direction": "long" | "short",
  "entry_date": "YYYY-MM-DD",
  "entry_time": "HH:MM" | null,
@@ -67,7 +67,8 @@ def parse(text: str) -> dict:
     raw = json.loads(m.group(0))
     tf = str(raw.get("timeframe") or "").lower().replace(" ", "")
     tf = {"60": "1h", "60m": "1h", "1hr": "1h", "1hour": "1h", "h1": "1h", "240": "4h", "4hr": "4h", "h4": "4h",
-          "d": "day", "1d": "day", "daily": "day", "1day": "day"}.get(tf, tf)
+          "d": "day", "1d": "day", "daily": "day", "1day": "day",
+          "w": "week", "1w": "week", "1wk": "week", "weekly": "week", "1week": "week"}.get(tf, tf)
     date_ = str(raw.get("entry_date") or "")[:10]
     time_ = raw.get("entry_time")
     time_ = str(time_)[:5] if time_ and re.match(r"^\d{1,2}:\d{2}", str(time_)) else None

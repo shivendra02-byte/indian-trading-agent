@@ -44,10 +44,27 @@ def market_of(symbol: str) -> str:
 
 
 def study_market(market: str, timeframe: str) -> str:
-    """``mcx`` / ``nse_futures`` (NSE on 1H or 4H) / ``cash`` (NSE daily): picks the universe and costs."""
+    """``mcx`` / ``nse_futures`` (NSE on 1H or 4H) / ``cash`` (NSE daily or weekly): picks the universe and costs."""
     if market == "mcx":
         return "mcx"
-    return "cash" if timeframe == "day" else "nse_futures"
+    return "cash" if timeframe in ("day", "week") else "nse_futures"
+
+
+def resample_monthly(rows: list[dict]) -> list[dict]:
+    """Daily bars grouped by calendar month (ts = the 1st), the higher timeframe of weekly charts."""
+    months: dict[str, dict] = {}
+    for r in rows:
+        key = r["ts"][:7]
+        m = months.get(key)
+        if m is None:
+            months[key] = {"ts": f"{key}-01T00:00:00", "open": r["open"], "high": r["high"], "low": r["low"],
+                           "close": r["close"], "volume": r.get("volume") or 0}
+        else:
+            m["high"] = max(m["high"], r["high"])
+            m["low"] = min(m["low"], r["low"])
+            m["close"] = r["close"]
+            m["volume"] += r.get("volume") or 0
+    return [months[k] for k in sorted(months)]
 
 
 def _exchange(symbol: str) -> str:
@@ -74,8 +91,8 @@ def raw_series(symbol: str) -> tuple[list[dict], list[dict]]:
 
 
 def series(symbol: str, timeframe: str, raw: tuple[list[dict], list[dict]] | None = None) -> dict:
-    """``bars`` on the timeframe, ``htf`` (1H → 4H, 4H → day, day → week) and ``daily`` (context for
-    intraday timeframes, None for day)."""
+    """``bars`` on the timeframe, ``htf`` (1H → 4H, 4H → day, day → week, week → month) and ``daily``
+    (context for intraday timeframes, None for day and week)."""
     from backend.marketdata.candles import resample_hours, resample_weekly
     hourly, daily = raw or raw_series(symbol)
     if timeframe == "1h":
@@ -84,6 +101,8 @@ def series(symbol: str, timeframe: str, raw: tuple[list[dict], list[dict]] | Non
     if timeframe == "4h":
         return {"bars": resample_hours(hourly, _exchange(symbol), 4), "htf": daily, "daily": daily,
                 "htf_is_daily": True}
+    if timeframe == "week":
+        return {"bars": resample_weekly(daily), "htf": resample_monthly(daily), "daily": None, "htf_is_daily": False}
     return {"bars": daily, "htf": resample_weekly(daily), "daily": None, "htf_is_daily": False}
 
 
@@ -93,11 +112,16 @@ def snap(bars: list[dict], timeframe: str, entry_date: str, entry_time: str | No
     the one whose range holds the price first; without a time: the day's bar whose range holds the price
     (nearest close otherwise). ``ok`` False when nothing fits; ``flag`` when the price is far off."""
     cfg = settings()["snap"]
-    day = [i for i, b in enumerate(bars) if b["ts"][:10] == entry_date]
+    if timeframe == "week":     # weekly bars are dated Monday: the week holding the entry date
+        day = [i for i, b in enumerate(bars) if b["ts"][:10] <= entry_date][-1:]
+        if day and (datetime.fromisoformat(entry_date) - datetime.fromisoformat(bars[day[0]]["ts"][:10])).days > 6:
+            day = []
+    else:
+        day = [i for i, b in enumerate(bars) if b["ts"][:10] == entry_date]
     if not day:
         return {"ok": False, "note": f"no stored {timeframe} bar on {entry_date}"}
     cands = day
-    if timeframe != "day" and entry_time:
+    if timeframe not in ("day", "week") and entry_time:
         try:
             target = datetime.fromisoformat(f"{entry_date}T{entry_time[:5]}")
         except ValueError:
@@ -118,7 +142,7 @@ def snap(bars: list[dict], timeframe: str, entry_date: str, entry_time: str | No
         inside = [i for i in cands if gap(i) == 0.0]
         pick = inside[0] if inside else min(cands, key=lambda i: (gap(i), abs(bars[i]["close"] - entry_price)))
     else:
-        pick = cands[0] if timeframe != "day" and entry_time else cands[-1]
+        pick = cands[0] if timeframe not in ("day", "week") and entry_time else cands[-1]
     bar = bars[pick]
     note = f"matched the {timeframe} bar {bar['ts'][:16]}"
     flag = False

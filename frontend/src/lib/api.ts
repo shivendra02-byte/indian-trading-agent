@@ -789,7 +789,7 @@ export const saveAutoTuneToken = (token: string) =>
 
 // Chart learning (21 Dec 2026): screenshots with your trade marks → a rule → its lookalikes
 export type ChartMarkFields = {
-  symbol?: string | null; timeframe?: "1h" | "4h" | "day" | null; direction?: "long" | "short" | null;
+  symbol?: string | null; timeframe?: "1h" | "4h" | "day" | "week" | null; direction?: "long" | "short" | null;
   entry_date?: string | null; entry_time?: string | null; entry_price?: number | null; stop_price?: number | null;
   tag?: string | null;
 };

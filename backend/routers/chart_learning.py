@@ -12,7 +12,7 @@ from backend.chart_learning.settings import load as settings
 
 router = APIRouter(prefix="/api/chart-learning", tags=["chart-learning"])
 
-Timeframe = Literal["1h", "4h", "day"]
+Timeframe = Literal["1h", "4h", "day", "week"]
 Direction = Literal["long", "short"]
 
 

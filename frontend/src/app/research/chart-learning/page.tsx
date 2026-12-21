@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/utils";
 
-type Timeframe = "1h" | "4h" | "day";
+type Timeframe = "1h" | "4h" | "day" | "week";
 type Mark = {
   id: number; created_at: string; status: "needs_check" | "confirmed" | "error";
   image_file: string | null; symbol: string | null; market: string | null; timeframe: Timeframe | null;
@@ -121,7 +121,7 @@ function MarkRow({ mark, onChange }: { mark: Mark; onChange: () => void }) {
         <td className="py-1 pr-1"><Input className={`${cls} w-24`} value={f.symbol ?? ""} onChange={(e) => set("symbol", e.target.value)} /></td>
         <td className="py-1 pr-1">
           <select className={`${cls} rounded border bg-background`} value={f.timeframe ?? ""} onChange={(e) => set("timeframe", e.target.value)}>
-            <option value="">?</option><option value="1h">1H</option><option value="4h">4H</option><option value="day">Day</option>
+            <option value="">?</option><option value="1h">1H</option><option value="4h">4H</option><option value="day">Day</option><option value="week">Week</option>
           </select>
         </td>
         <td className="py-1 pr-1">
@@ -361,7 +361,7 @@ export default function ChartLearningPage() {
               <option value="mcx">MCX</option><option value="nse">NSE</option>
             </select>
             <select className="h-8 rounded border bg-background px-1" value={form.timeframe} onChange={(e) => setForm({ ...form, timeframe: e.target.value })}>
-              <option value="1h">1H</option><option value="4h">4H</option><option value="day">Day</option>
+              <option value="1h">1H</option><option value="4h">4H</option><option value="day">Day</option><option value="week">Week</option>
             </select>
             <select className="h-8 rounded border bg-background px-1" value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value })}>
               <option value="long">Long</option><option value="short">Short</option>

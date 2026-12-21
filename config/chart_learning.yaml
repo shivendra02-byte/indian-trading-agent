@@ -11,10 +11,12 @@ snap:
   max_price_gap_pct: 3.0         # a price this far from every bar's range is flagged (TradingView vs Kite series)
 
 # Bars each timeframe is studied on. MCX: back-adjusted 1H history over contract rolls; NSE: spot bars.
+# Weekly: Monday-anchored bars from the daily history (MCX ~10 years; NSE stocks ~3 years = ~150 weeks).
 timeframes:
   1h: {interval: 60minute, hold_bars: 30, cooldown_bars: 10, min_history_bars: 260}
   4h: {interval: 4h, hold_bars: 15, cooldown_bars: 4, min_history_bars: 120}
   day: {interval: day, hold_bars: 20, cooldown_bars: 5, min_history_bars: 260}
+  week: {interval: week, hold_bars: 12, cooldown_bars: 3, min_history_bars: 100}   # weekly bars built from the daily history
 
 outcome:                         # one model for your charts and every lookalike
   default_stop_atr: 1.5          # used when your charts give no stop (else the median of your stops, in ATR)

@@ -238,3 +238,42 @@ class ApiTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeeklyTests(Base):
+    def test_reader_snap_and_market(self):
+        self.assertEqual(reader.parse('{"timeframe": "1W", "direction": "long"}')["timeframe"], "week")
+        self.assertEqual(reader.parse('{"timeframe": "weekly"}')["timeframe"], "week")
+        self.assertEqual(B.study_market("nse", "week"), "cash")
+        weeks = B.series("AAA", "week")
+        self.assertTrue(all(datetime.fromisoformat(b["ts"]).weekday() == 0 for b in weeks["bars"]))
+        self.assertTrue(all(b["ts"][8:10] == "01" for b in weeks["htf"]))
+        wed = weeks["bars"][30]["ts"][:10]
+        wed = (date.fromisoformat(wed) + timedelta(days=2)).isoformat()
+        hit = B.snap(weeks["bars"], "week", wed, "10:00", None)
+        self.assertEqual(hit["index"], 30)
+        self.assertFalse(B.snap(weeks["bars"], "week", "2019-01-02", None, None)["ok"])
+
+    def test_monthly_bars(self):
+        rows = [{"ts": "2026-01-05T00:00:00", "open": 1, "high": 5, "low": 1, "close": 2, "volume": 10},
+                {"ts": "2026-01-20T00:00:00", "open": 2, "high": 7, "low": 0.5, "close": 6, "volume": 5},
+                {"ts": "2026-02-02T00:00:00", "open": 6, "high": 6, "low": 4, "close": 5, "volume": 1}]
+        m = B.resample_monthly(rows)
+        self.assertEqual([(b["ts"][:10], b["high"], b["low"], b["close"], b["volume"]) for b in m],
+                         [("2026-01-01", 7, 0.5, 6, 15), ("2026-02-01", 6, 4, 5, 1)])
+
+    def test_weekly_study(self):
+        self.series = {k: daily(1500, s) for k, s in (("AAA", 1), ("BBB", 2), ("CCC", 3))}
+        weeks = B.series("AAA", "week")["bars"]
+        raw = F.compute(weeks, B.resample_monthly(self.series["AAA"]), None)
+        picks = [i for i in range(70, len(weeks) - 15) if (f := F.at(raw, i, "long")) and f["range_pos"] > 0.85][:30]
+        self.assertGreaterEqual(len(picks), 5)
+        for i in picks:
+            m = M.add_manual({"symbol": "AAA", "timeframe": "week", "direction": "long",
+                              "entry_date": weeks[i]["ts"][:10]})
+            M.edit(m["id"], {}, confirm=True)
+        with mock.patch.object(L, "universe", return_value=["AAA", "BBB", "CCC"]):
+            out = L.run_study({"direction": "long", "timeframe": "week", "market": "nse"})
+        self.assertEqual(out["marks_used"], len(picks))
+        self.assertEqual(out["outcome_model"]["hold_bars"], 12)
+        self.assertEqual(out["params"]["study_market"], "cash")

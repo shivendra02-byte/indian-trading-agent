@@ -13,7 +13,7 @@ _lock = threading.Lock()
 _cache: dict = {"path": None, "mtime": None, "data": None}
 _override: dict | None = None
 
-TIMEFRAMES = ("1h", "4h", "day")
+TIMEFRAMES = ("1h", "4h", "day", "week")
 
 
 def _path() -> Path:
