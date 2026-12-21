@@ -91,6 +91,10 @@ def build_sync_plan(today: date | None = None) -> list[dict]:
         from backend.signals.nifty_options import open_option_contracts, settings as opt_settings
         if opt_settings()["enabled"]:
             add(f"{opt_settings()['underlying']} 5m", spot_instrument(opt_settings()["underlying"]), "5minute", NSE, 20)
+            # 21 Dec 2026: the index future's 5-minute bars + volume (VWAP and volume of the pullback books)
+            if (opt_settings().get("pullback") or {}).get("enabled"):
+                add(f"{opt_settings()['underlying']} FUT 5m", active_future(opt_settings()["underlying"], today=today),
+                    "5minute", NSE, 30, oi=True)
             for o in open_option_contracts():
                 add(f"{o['tradingsymbol']} 5m", o, "5minute", NSE, 3)
     except Exception:  # never let it break the main sync plan

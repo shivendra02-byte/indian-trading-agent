@@ -59,6 +59,8 @@ LABELS = dict(JOBS)
 # Retired books (removed from the batch on 14 Dec 2026, "remove from rule backtest all the retired
 # strategy"): VCP, cash reversal, NR7, NIFTY option buying (4–7 Dec), 52-week high (8 Dec), ORB (14 Dec).
 # Their backtest code is kept (engine.RETIRED_SEGMENTS); they are no longer offered or run here.
+# NIFTY option buying is back as shadow (21 Dec 2026) on the Rule Backtest page only: its eight 5-minute
+# books priced on recorded premiums are too slow and too new for the "every setup" run.
 RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy"}
 # Left out of the "every setup" run because it takes too long (16 Dec 2026, every F&O stock on 1H bars);
 # the books are unchanged and still backtest on their own (Rule Backtest page, or ``only``).

@@ -145,7 +145,7 @@ global:
     - fhm                          # 9 Dec 2026: first-half-hour momentum back to shadow (time-stop exits ~-0.1R, edge unproven)
     - cup_handle
     - wolfe
-    - nifty_options                # NIFTY option buying: RETIRED 7 Dec 2026 (instruments.nifty_options.enabled: false)
+    - nifty_options                # NIFTY option buying: retired 7 Dec 2026, back as shadow 21 Dec 2026 (v2 pullback books on real premiums)
     - trend_pullback               # NSE futures 4H → 2H → 1H trend pullback (25 Nov 2026), shadow until compared
     - trendline_bounce             # chart-pattern trades (7 Dec 2026): shadow until the study and the live record agree
     - trendline_break
@@ -519,11 +519,11 @@ instruments:
     min_primary_bars: 60
   stock_options:
     enabled: false                 # excluded from the initial version
-  nifty_options:                   # NIFTY option buying on 5-minute bars (asked 23 Nov 2026) — RETIRED 7 Dec 2026
-    enabled: false                 # buyers pay the volatility premium the spread book collects (SEBI: ~91% of individual F&O traders lost money in FY25)
+  nifty_options:                   # NIFTY option buying on 5-minute bars (asked 23 Nov 2026; retired 7 Dec 2026) — back as SHADOW 21 Dec 2026
+    enabled: true                  # shadow only (global.shadow_strategies): journal-tracked, no AI review, no Telegram. Retired because buyers pay the volatility premium the spread book collects; revived only to test v2 on real premiums after costs
     primary_tf: 5minute
     directions: [long, short]      # long = buy the ATM call, short = buy the ATM put
-    setups: [opt_vwap_ema, opt_orb, opt_supertrend]   # all tracked side by side; the backtest/shadow record picks
+    setups: [opt_vwap_ema, opt_supertrend]   # 21 Dec 2026: the old books, kept as comparison (opt_orb dropped: ORB retired 14 Dec)
     first_signal: "09:30"          # signal bar end
     last_signal: "14:30"
     exit_time: "15:15"             # everything out with the bar ending at/after this time
@@ -553,6 +553,50 @@ instruments:
       after: "15:45"               # once a day after the close (needs today's Kite login; runs while paused)
       retry_minutes: 30
       catchup_days: 5              # missed days are recorded while their contracts are still listed
+      futures: true                # 21 Dec 2026: also the active NIFTY future's 5-minute bars (VWAP + volume for the pullback books)
+    pullback:                      # v2 (asked 21 Dec 2026): VWAP / EMA20 pullback continuation, priced on the real option (backend/signals/opt_pullback.py, options/option_buy.py) — SHADOW
+      enabled: true
+      variants: [a, b, c, d]       # a VWAP pullback | b EMA20 pullback | c VWAP + futures volume, no 15m regime | d VWAP + volume + 15m regime
+      time_stop_books: true        # each variant also as opt_pb_<x>_ts with the time stop below: 8 books
+      first_signal: "09:30"        # signal bar end
+      last_signal: "14:15"
+      ema_fast_15m: 20             # regime: completed 15m bars, EMA20 beyond EMA50 ...
+      ema_slow_15m: 50
+      ema_rising_bars: 3           # ... EMA20 rising (falling) over 3 bars
+      chop_crosses: 4              # no trade when the 5m close crossed VWAP 4+ times in the last 12 bars ...
+      chop_window: 12
+      min_ema_gap_atr: 0.15        # ... or |EMA20 - EMA50| < 0.15 x 15m ATR14
+      pivot_left: 2                # swing points: 2 bars each side, confirmed before the pullback starts
+      pivot_right: 2
+      pullback_bars: 6             # the pullback is looked for in the 6 bars before the signal bar
+      touch_atr: 0.25              # a low within 0.25 x ATR14(5m) of VWAP / EMA20 counts as a touch
+      ema_5m: 20
+      vol_mult: 1.2                # futures volume >= 1.2 x the median of the same 5-minute slot ...
+      vol_days: 20                 # ... over the last 20 sessions
+      vol_min_days: 10             # fewer stored sessions → no volume signal (books c, d)
+      stop_buffer_atr: 0.1         # index stop beyond the pullback extreme + 0.1 ATR
+      min_stop_atr: 0.4
+      max_stop_atr: 1.5
+      target_r: 2.0                # index target (index R only; the option has its own exits)
+      min_days_to_expiry: 2        # nearest weekly with 2+ trading days left, else the next one
+      strike_offset: 0             # 0 = ATM, 1 = one strike in the money
+      max_premium_loss_pct: 35     # hard premium stop; 1R = min(premium loss at the index stop, this)
+      risk_pct: 0.5                # of capital per trade (shadow sizing); 0 lots → skipped
+      partial_at_r: 1.0            # book half at +1R premium, only with 2+ lots
+      partial_fraction: 0.5
+      partial_min_lots: 2
+      breakeven_at_r: 1.0          # premium stop to breakeven + costs at +1R ...
+      trail_atr: 1.5               # ... then the index stop trails 1.5 x ATR14(5m) behind the best close
+      final_target_r: 2.0          # exit the rest at +2R premium
+      keep_trailing: false         # true: no +2R exit, trail instead
+      ema_exit: true               # after +1R, a 5m close back through EMA20 exits
+      time_stop_bars: 6            # _ts books: out if +0.5R isn't reached within 6 bars (30 min)
+      time_stop_min_r: 0.5
+      exit_time: "15:15"           # options never held overnight
+      max_trades_day: 2            # per book
+      max_losses_in_row: 2
+      daily_stop_r: 2.0
+      slippage_points: null        # null = the research cost model's NIFTY slippage (0.5 a side)
     time_stop: false
     exit_management:               # breakeven at 1R, then 2 ATR behind the best close; out at 15:15
       mode: breakeven_trail

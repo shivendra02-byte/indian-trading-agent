@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/utils";
 import { BatchBacktestCard } from "@/components/backtest/BatchBacktestCard";
+import { OptionBuyingV2, type OptionBuyingV2Summary } from "@/components/backtest/OptionBuyingV2";
 
 const PERIOD_KEY = "rule-backtests.period";
 
@@ -117,6 +118,7 @@ type Summary = {
   trend_days?: Record<string, TrendDays>;
   orb15_days?: Record<string, TrendDays>;
   volume_reclaim?: Reclaim;
+  option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
   limitations: string[];
@@ -153,6 +155,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   trend_day_proxy: "Trend-day futures (NIFTY/BANKNIFTY + 3 stocks, 10-min, out by 15:15) — backtest only",
   orb15_proxy: "Opening range 30 min, 15-min entry: first breakout vs retest — backtest only",
   volume_reclaim: "High-volume candle reclaim (daily, cash) vs normal volume — backtest only",
+  nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums + old books — shadow",
 };
 
 // Rule sets that only ever tested a retired strategy.
@@ -558,6 +561,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
           />
         )}
         {s.volume_reclaim && <ReclaimTable v={s.volume_reclaim} />}
+        {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
         {s.by_score_band && Object.keys(s.by_score_band).length > 0 && (
           <div>

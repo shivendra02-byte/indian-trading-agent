@@ -258,7 +258,9 @@ def nifty_options_latest():
     for r in recs:
         r["premium"] = option_premium_move(r) if r.get("fill_ts") else None
     cfg = settings()
+    from backend.signals.nifty_options import live_books
     return {"latest_run": latest_run(segment=SCAN_SEGMENT), "records": recs, "today": date.today().isoformat(),
+            "books": live_books(),
             "settings": {k: cfg[k] for k in ("enabled", "setups", "first_signal", "last_signal", "exit_time",
                                                "target_r", "expiry_day_cutoff", "max_signals_per_setup_day")},
             "shadow": "nifty_options" in __import__("backend.decision.config", fromlist=["get_config"])

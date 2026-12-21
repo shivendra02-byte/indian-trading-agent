@@ -138,6 +138,9 @@ def _rule_for(rec: dict) -> dict:
 
 
 def track_record(rec: dict) -> dict:
+    if (rec.get("extra") or {}).get("premium_book"):   # NIFTY option buying v2: priced on the option (21 Dec 2026)
+        from backend.signals.nifty_options import track_premium
+        return track_premium(rec)
     if rec["segment"] in CASH_SEGMENTS:
         bars, problem = cash_swing_bars(rec["instrument_token"], rec["entry_date"], rec["time_stop_date"])
     else:

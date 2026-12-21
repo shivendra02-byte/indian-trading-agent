@@ -32,6 +32,9 @@ type PremiumStatus = {
   expiry_rows: number;
   bars: number;
   recent: Day[];
+  futures_days?: number;
+  futures_from?: string | null;
+  futures_to?: string | null;
 };
 
 type RunResult = { status: string; reason?: string; still_due?: string[] };
@@ -87,6 +90,10 @@ export function PremiumRecordingCard() {
           </span>
           <span>
             <strong>{(data?.bars ?? 0).toLocaleString("en-IN")}</strong> option bars
+          </span>
+          <span title="The NIFTY future's 5-minute bars with volume, for the option-buying VWAP and volume checks (from 21 Dec 2026)">
+            <strong>{data?.futures_days ?? 0}</strong> days of futures bars
+            {data?.futures_from ? ` (${data.futures_from} – ${data.futures_to})` : ""}
           </span>
           <Button size="sm" variant="outline" disabled={busy} onClick={record}>
             {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Record now

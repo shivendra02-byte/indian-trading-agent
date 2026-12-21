@@ -44,9 +44,8 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("winner_dip", "lowvol_mom", "stock_futures_proxy", "index_futures_proxy", "rsi_fade_proxy",
             "cash_swing", "sector_leaders", "fhm_proxy", "sweep_proxy", "trend_day_proxy",
-            "orb15_proxy", "volume_reclaim")
-RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nifty_options_proxy",
-                    "nr7_proxy")
+            "orb15_proxy", "volume_reclaim", "nifty_options_proxy")   # NIFTY option buying back as shadow, 21 Dec 2026
+RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nr7_proxy")
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -207,6 +206,10 @@ LIMITATIONS = {
         "Results are in R on the NIFTY index (5-minute bars): the option's premium can't be replayed, because "
         "expired options' intraday history can't be downloaded. Premium decay, IV changes and the bid-ask "
         "spread are not modelled, so option buying will do worse than these R figures.",
+        "v2 pullback books (opt_pb_*): judge them on the 'Option buying v2' table — premium R after costs on "
+        "the recorded option (from 4 Dec 2026 only). Books C and D need the NIFTY futures' 5-minute volume, "
+        "stored from 21 Dec 2026 (plus the current contract's recent bars). Their index R uses the old "
+        "index exit model, not the v2 exits.",
         "The index has no volume: the 'VWAP' is a time-weighted session average.",
         "Weekly expiry day taken as Thursday before 1 Sep 2025 and Tuesday from then on.",
         "5-minute history covers about 24 months.",
@@ -1572,6 +1575,13 @@ def run_nifty_options(start: date, end: date, symbols: list[dict], nifty: list[d
     for t in trades:
         t["shortlisted"] = True     # every signal is a trade (one ATM option each)
     _add_premium_results(trades, oc, funnel)
+    if oc["pullback"]["enabled"]:   # 21 Dec 2026: v2 pullback books, priced on recorded premiums
+        from backend.backtest import option_pullback
+        trades += option_pullback.run(
+            bars, start, end, oc,
+            simulate_index=lambda c, path, fill_until, d: _simulate(c, path, fill_until, d, "nifty_options",
+                                                                     hourly=False),
+            market_blocked=lambda d: _market_blocked(d, d, blocked_cache), funnel=funnel, progress=progress)
     return trades
 
 
@@ -1696,7 +1706,9 @@ def apply_position_books(trades: list[dict], per_scan: int, scan_key: str = "ts"
 
 def _nifty_option_setups() -> list[str]:
     from backend.signals import nifty_options
-    return list(nifty_options.settings()["setups"])
+    from backend.signals.opt_pullback import books
+    cfg = nifty_options.settings()
+    return list(cfg["setups"]) + (books(cfg["pullback"]) if cfg["pullback"]["enabled"] else [])
 
 
 def _nr7_settings() -> dict:
@@ -2082,7 +2094,8 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"trend_days": trend_day_summary(trades, split_date)} if segment == "trend_day_proxy" else {}),
         **({"orb15_days": orb15_summary(trades, split_date)} if segment == "orb15_proxy" else {}),
         **({"volume_reclaim": volume_reclaim_summary(trades, split_date)} if segment == "volume_reclaim" else {}),
-        **({"premium": premium_summary(closed)} if segment == "nifty_options_proxy" else {}),
+        **({"premium": premium_summary([t for t in closed if not t.get("premium_book")]),
+            "option_buying_v2": _v2_summary(closed_all, split_date)} if segment == "nifty_options_proxy" else {}),
         **({"after_costs": after_costs(closed, segment, split_date),
             "selection_gap": selection_gap(closed, segment, split_date)}
            if segment in ("stock_futures_proxy", "index_futures_proxy") else {}),
@@ -2227,6 +2240,11 @@ def run_volume_reclaim(*args, **kw) -> list[dict]:
     """High-volume candle reclaim, daily cash bars (17 Dec 2026): ``backend/backtest/volume_reclaim.py``."""
     from backend.backtest.volume_reclaim import run
     return run(*args, **kw)
+
+
+def _v2_summary(closed: list[dict], split_date: str | None) -> dict:
+    from backend.backtest.option_pullback import summary
+    return summary(closed, split_date)
 
 
 def premium_summary(closed: list[dict]) -> dict:
