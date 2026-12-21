@@ -5,7 +5,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
 
-from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
+from tests._support import IsolatedStateTestCase
 
 DEC, JAN = 1001, 1002
 NOW = datetime(2026, 12, 17, 12, 5)
