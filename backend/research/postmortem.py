@@ -160,7 +160,8 @@ def ai_review(summary: dict, llm_call: Callable[[str], tuple[str, str]] | None =
     except Exception as exc:
         log.warning("research post-mortem AI review failed: %s", exc)
         return {"status": f"error: {type(exc).__name__}"}
-    return {"status": "ok", "model": model, "review": text}
+    from backend.journal.postmortem import review_result
+    return review_result(text, model)
 
 
 def run(week_start: date | None = None, with_ai: bool = True,

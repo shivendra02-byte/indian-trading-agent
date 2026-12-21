@@ -618,10 +618,44 @@ def _ideas_summary(start: date, end: date) -> dict:
 
 # --- AI review ---------------------------------------------------------------------------
 
+EXIT_KEYS = ("enabled", "time_stop", "hold_trading_days", "max_hold_trading_days")
+SPREAD_EXIT_KEYS = ("take_profit_pct", "stop_multiple", "hold_entry_day")
+
+
+def exit_by_book() -> dict:
+    """The exit each book really uses (21 Dec 2026): ``global.exit_management`` is only the fallback
+    (``fixed``), and every live book overrides it, so the reviews read it as "every trade has a fixed
+    exit" when they saw the global block alone."""
+    from backend.decision.config import exit_rule_for
+    cfg = get_config()
+    out = {}
+    for name, inst in sorted(cfg.instruments.items()):
+        try:
+            rule = exit_rule_for(name)
+        except Exception:               # an odd block never stops the review
+            continue
+        extra = {**(getattr(inst, "model_extra", None) or {})}
+        exit_ = {k: v for k, v in rule.items() if v not in (None, 0, 0.0) or k == "mode"}
+        if exit_.get("mode") == "fixed":           # breakeven / trail settings are unused there
+            exit_ = {"mode": "fixed"}
+        row = {"exit": exit_, "own_exit": bool(getattr(inst, "exit_management", None))}
+        if name == "option_spreads":                # spreads exit on their own credit rules
+            row["exit"] = {"mode": "spread rules", **{k: extra[k] for k in SPREAD_EXIT_KEYS if k in extra}}
+        for key in EXIT_KEYS:
+            val = getattr(inst, key, extra.get(key))
+            if val is not None:
+                row[key] = val
+        out[name] = row
+    return out
+
+
 def _config_excerpt() -> dict:
     data = get_config().model_dump(by_alias=True)
     g = data.get("global") or data.get("global_") or {}
-    return {"global": {k: g.get(k) for k in ("scoring", "selection", "exit_management", "permissions", "limits")},
+    return {"exit_by_book": exit_by_book(),     # first, so the size cap never cuts it
+            "exit_note": "global.exit_management is only the fallback for a book without its own exit; "
+                         "judge each book by exit_by_book",
+            "global": {k: g.get(k) for k in ("scoring", "selection", "exit_management", "permissions", "limits")},
             "strategies": data.get("strategies")}
 
 
@@ -700,22 +734,56 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         f"{review_memory.block(_memory_for(summary, 'live'))}\n"
         f"WEEK SUMMARY (JSON):\n{json.dumps(ordered, default=str)[:30000]}\n\n"
         f"BEST AND WORST TRADES (JSON):\n{json.dumps(sample, default=str)[:8000]}\n\n"
+        "Exits: CONFIG EXCERPT.exit_by_book is the exit each book really uses (breakeven, trailing stop, "
+        "time stop, spread take profit / stop). global.exit_management is only the fallback for a book "
+        "without its own exit; never say a book has a fixed exit unless exit_by_book says so.\n"
         f"CONFIG EXCERPT (JSON):\n{json.dumps(_config_excerpt(), default=str)[:8000]}\n"
     )
 
 
-def _default_llm_call(prompt: str) -> tuple[str, str]:
+REVIEW_MAX_TOKENS = 8000           # 21 Dec 2026: the weekly reviews ended mid-sentence at the default limit
+CUT_OFF_NOTE = "*(This review was cut off at the AI's output limit.)*"
+
+
+def was_cut_off(reply) -> bool:
+    """True when the model stopped at its output limit (Anthropic ``stop_reason: max_tokens``,
+    OpenAI ``finish_reason: length``, Google ``MAX_TOKENS``)."""
+    meta = getattr(reply, "response_metadata", None) or {}
+    reason = str(meta.get("stop_reason") or meta.get("finish_reason") or "").lower()
+    return reason in ("max_tokens", "length")
+
+
+def _text_of(reply) -> str:
+    content = reply.content if hasattr(reply, "content") else str(reply)
+    if isinstance(content, list):   # some providers return content blocks
+        content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
+    return content.strip()
+
+
+def _default_llm_call(prompt: str, max_tokens: int = REVIEW_MAX_TOKENS) -> tuple[str, str]:
+    """One review call. Cut off at the output limit → asked once more with twice the limit; still
+    cut off → the text ends with ``CUT_OFF_NOTE`` so the page and the file say so."""
     from backend.settings_manager import get_llm_config
     from tradingagents.llm_clients import create_llm_client
 
     cfg = get_llm_config()
     model = cfg["deep_think_llm"]
-    llm = create_llm_client(provider=cfg["llm_provider"], model=model).get_llm()
-    reply = llm.invoke(prompt)
-    content = reply.content if hasattr(reply, "content") else str(reply)
-    if isinstance(content, list):   # some providers return content blocks
-        content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
-    return content.strip(), model
+    reply = None
+    for limit in (max_tokens, max_tokens * 2):
+        llm = create_llm_client(provider=cfg["llm_provider"], model=model, max_tokens=limit).get_llm()
+        reply = llm.invoke(prompt)
+        if not was_cut_off(reply):
+            return _text_of(reply), model
+        log.warning("weekly review cut off at %s output tokens", limit)
+    return f"{_text_of(reply)}\n\n{CUT_OFF_NOTE}", model
+
+
+def review_result(text: str, model: str) -> dict:
+    """The stored AI result; ``cut_off`` when the text ends with ``CUT_OFF_NOTE``."""
+    out = {"status": "ok", "model": model, "review": text}
+    if text.rstrip().endswith(CUT_OFF_NOTE):
+        out["cut_off"] = True
+    return out
 
 
 def ai_review(summary: dict, trades: list[dict], llm_call: Callable[[str], tuple[str, str]] | None = None) -> dict:
@@ -730,7 +798,7 @@ def ai_review(summary: dict, trades: list[dict], llm_call: Callable[[str], tuple
     except Exception as exc:
         log.warning("post-mortem AI review failed: %s", exc)
         return {"status": f"error: {type(exc).__name__}"}
-    return {"status": "ok", "model": model, "review": text}
+    return review_result(text, model)
 
 
 # --- entry point -------------------------------------------------------------------------
