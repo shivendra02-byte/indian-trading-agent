@@ -48,6 +48,25 @@ class PremiumRecorderTests(IsolatedStateTestCase, unittest.TestCase):
         # NIFTY 5-minute bars: 23,950 → 24,098 during the day
         save_candles(256265, "5minute", bars_5m(DAY, 23950.0))
 
+    def test_record_day_also_stores_the_index_future(self):
+        # 21 Dec 2026: the active NIFTY future's 5-minute bars (VWAP + volume for the v2 books)
+        from backend.options.premium_recorder import (futures_bars, futures_recorded_days, record_day, settings,
+                                                      status)
+        with self.db.get_db() as conn:
+            conn.execute("INSERT INTO instruments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (9001, "NFO", "NFO-FUT", "NIFTY26DECFUT", "NIFTY", "FUT", "2026-12-29", 0, 65, 0.05,
+                          "2026-12-03"))
+        cfg = {**settings(), "strikes_each_side": 1, "expiries": 1, "symbols": ["NIFTY"]}
+        kite = FakeKite()
+        out = record_day(kite, DAY, cfg, now=datetime(2026, 12, 3, 16, 0), sleep=lambda s: None)
+        self.assertEqual(out["futures"][0]["status"], "ok")
+        self.assertEqual(kite.calls[0][0], 9001)
+        self.assertIn(DAY.isoformat(), futures_recorded_days("NIFTY"))
+        self.assertEqual(len(futures_bars("NIFTY", DAY.isoformat())), 75)
+        self.assertEqual(status()["futures_days"], 1)
+        again = record_day(kite, DAY, cfg, now=datetime(2026, 12, 3, 16, 5), sleep=lambda s: None)
+        self.assertNotIn("futures", again)
+
     def test_strike_band(self):
         from backend.options.premium_recorder import strike_band
         self.assertEqual(strike_band(23960, 24040, 50, 2), [23850.0, 23900.0, 23950.0, 24000.0, 24050.0, 24100.0, 24150.0])
@@ -133,7 +152,8 @@ class PremiumSummaryTests(unittest.TestCase):
 
     def test_nifty_options_batch_headline_is_not_empty(self):
         from backend.backtest.engine import _nifty_option_setups
-        self.assertEqual(len(_nifty_option_setups()), 3)
+        # 21 Dec 2026: the two old books + the eight v2 pullback books (opt_orb dropped)
+        self.assertEqual(len(_nifty_option_setups()), 10)
 
 
 if __name__ == "__main__":

@@ -400,6 +400,7 @@ export const spreadResearchCsvUrl = (id: number, which: "baseline" | "all_strate
 
 // NIFTY option buying (5-minute, shadow)
 export const getOptionPremiums = () => fetchAPI(`/api/options/premiums`);
+export const getNiftyOptionsScan = () => fetchAPI(`/api/scans/nifty-options`);
 export const runOptionPremiums = () => fetchAPI(`/api/options/premiums/run`, { method: "POST" });
 
 // Kite + Equity Portfolio Analysis

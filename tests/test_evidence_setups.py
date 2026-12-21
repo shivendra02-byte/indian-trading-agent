@@ -109,7 +109,9 @@ class LiveConfigTests(unittest.TestCase):
         g = get_config().global_
         for name in ("orb", "rsi14_fade", "rsi2_fade"):
             self.assertNotIn(name, g.shadow_strategies)
-        self.assertFalse(get_config().instrument("nifty_options").enabled)
+        # NIFTY option buying: retired 7 Dec 2026, back as shadow (v2 pullback books) on 21 Dec 2026
+        self.assertTrue(get_config().instrument("nifty_options").enabled)
+        self.assertIn("nifty_options", g.shadow_strategies)
         self.assertFalse(get_config().instrument("high52").enabled)       # retired 8 Dec 2026
         self.assertTrue(get_config().instrument("fhm").enabled)
         self.assertEqual(dict(g.ai_panel.reviews_per_day), {"futures": 6, "mcx": 3, "cash": 2, "option_spreads": 2})

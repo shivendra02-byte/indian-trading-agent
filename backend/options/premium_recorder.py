@@ -26,6 +26,7 @@ from backend.db import get_db
 log = logging.getLogger(__name__)
 
 DEFAULTS = {"enabled": False, "symbols": ["NIFTY"], "strikes_each_side": 6, "expiries": 2, "after": "15:45",
+            "futures": True,   # 21 Dec 2026: also the active index future's 5-minute bars (VWAP + volume)
             "retry_minutes": 30, "catchup_days": 5,
             "strike_steps": {"NIFTY": 50, "BANKNIFTY": 100, "SENSEX": 100}}
 SESSION_START, SESSION_END = time(9, 15), time(15, 30)
@@ -51,6 +52,11 @@ def ensure_tables() -> None:
             option_type TEXT, tradingsymbol TEXT, lot_size INTEGER)""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_opc_lookup ON option_premium_contracts "
                      "(symbol, option_type, strike, expiry)")
+        # 21 Dec 2026: the index future's 5-minute bars of each day (VWAP + volume for option buying v2)
+        conn.execute("""CREATE TABLE IF NOT EXISTS option_premium_futures (
+            day TEXT NOT NULL, symbol TEXT NOT NULL, instrument_token INTEGER, tradingsymbol TEXT,
+            expiry TEXT, status TEXT, bars INTEGER, detail TEXT,
+            recorded_at TEXT DEFAULT (datetime('now', 'localtime')), PRIMARY KEY (day, symbol))""")
 
 
 # --- pure helpers ------------------------------------------------------------------------
@@ -128,7 +134,17 @@ def due_days(now: datetime, cfg: dict | None = None) -> list[date]:
         p = previous_trading_day(p)
         days.append(p)
     done = {s: recorded_days(s) for s in cfg["symbols"]}
-    return sorted(x for x in days if any(x.isoformat() not in done[s] for s in cfg["symbols"]))
+    fut = {s: futures_recorded_days(s) for s in cfg["symbols"]} if cfg.get("futures", True) else {}
+    return sorted(x for x in days if any(x.isoformat() not in done[s] for s in cfg["symbols"])
+                  or any(x.isoformat() not in fut[s] for s in fut))
+
+
+def futures_recorded_days(symbol: str) -> set[str]:
+    """Days whose index-future bars are stored ('no_data' counts as done, 'error' is retried)."""
+    ensure_tables()
+    with get_db() as conn:
+        return {r[0] for r in conn.execute("SELECT day FROM option_premium_futures WHERE symbol = ? "
+                                           "AND status IN ('ok', 'no_data')", (symbol,))}
 
 
 # --- recording ---------------------------------------------------------------------------------
@@ -150,8 +166,12 @@ def record_day(client, day: date, cfg: dict | None = None, now: datetime | None 
     ensure_tables()
     now = now or datetime.now()
     sleep = sleep or _time.sleep
-    out = []
+    out, fut_out = [], []
     for symbol in cfg["symbols"]:
+        if cfg.get("futures", True) and day.isoformat() not in futures_recorded_days(symbol):
+            fut_out.append(record_futures_day(client, symbol, day, now))
+            if fut_out[-1]["status"] != "no_data" or fut_out[-1]["futures"]:
+                sleep(REQUEST_GAP_SECONDS)
         if day.isoformat() in recorded_days(symbol):
             out.append({"symbol": symbol, "status": "already recorded"})
             continue
@@ -184,7 +204,59 @@ def record_day(client, day: date, cfg: dict | None = None, now: datetime | None 
                               plan["strikes"][1], "; ".join(errors[:5]) or None))
             out.append({"symbol": symbol, "expiry": exp["expiry"], "status": status, "contracts": got,
                          "bars": bars, "errors": len(errors)})
-    return {"day": day.isoformat(), "results": out}
+    return {"day": day.isoformat(), "results": out, **({"futures": fut_out} if fut_out else {})}
+
+
+def record_futures_day(client, symbol: str, day: date, now: datetime) -> dict:
+    """Store the day's 5-minute bars (volume, OI) of the index's active future (21 Dec 2026).
+    Expired futures' intraday history can't be downloaded later either, so this is the only
+    way to get the session VWAP and same-slot volume for the option-buying backtest."""
+    from backend.marketdata.candles import completed, save_candles
+    from backend.marketdata.instruments import active_future
+    from tradingagents.utils.market_calendar import NSE
+    fut = active_future(symbol, segment="NFO-FUT", today=day)
+    if not fut:
+        status, n, detail = "no_data", 0, "no active future in the instrument master"
+    else:
+        try:
+            rows = client.historical_data(int(fut["instrument_token"]), datetime.combine(day, SESSION_START),
+                                          datetime.combine(day, SESSION_END), "5minute", oi=True)
+            n = save_candles(int(fut["instrument_token"]), "5minute", completed(rows or [], "5minute", NSE, now))
+            status, detail = ("ok" if n else "no_data"), None
+        except Exception as exc:
+            from backend.brokers.kite import _is_auth_error
+            if _is_auth_error(exc):
+                raise
+            status, n, detail = "error", 0, type(exc).__name__
+    with get_db() as conn:
+        conn.execute("INSERT OR REPLACE INTO option_premium_futures (day, symbol, instrument_token, tradingsymbol, "
+                     "expiry, status, bars, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (day.isoformat(), symbol, int(fut["instrument_token"]) if fut else None,
+                      fut.get("tradingsymbol") if fut else None, fut.get("expiry") if fut else None,
+                      status, n, detail))
+    return {"symbol": symbol, "futures": fut.get("tradingsymbol") if fut else None, "status": status, "bars": n}
+
+
+def futures_bars(symbol: str, day: str) -> list[dict]:
+    """The recorded index future's 5-minute bars of ``day`` ([] when not recorded)."""
+    from backend.marketdata.candles import get_candles
+    ensure_tables()
+    with get_db() as conn:
+        row = conn.execute("SELECT instrument_token FROM option_premium_futures WHERE day = ? AND symbol = ? "
+                           "AND status = 'ok'", (day, symbol)).fetchone()
+    if not row:
+        return []
+    return [b for b in get_candles(int(row[0]), "5minute", since=datetime.fromisoformat(f"{day}T00:00:00"),
+                                   limit=None) if b["ts"][:10] == day]
+
+
+def futures_day_tokens(symbol: str) -> dict[str, int]:
+    """{day: futures token} of every recorded day."""
+    ensure_tables()
+    with get_db() as conn:
+        return {r[0]: int(r[1]) for r in conn.execute(
+            "SELECT day, instrument_token FROM option_premium_futures WHERE symbol = ? AND status = 'ok'",
+            (symbol,))}
 
 
 def run(now: datetime | None = None, client=None, force: bool = False) -> dict:
@@ -224,9 +296,12 @@ def status() -> dict:
             "FROM option_premium_days ORDER BY day DESC, symbol, expiry LIMIT 60")]
         total = conn.execute("SELECT COUNT(DISTINCT day), COUNT(*), COALESCE(SUM(bars), 0) FROM option_premium_days "
                              "WHERE status = 'ok'").fetchone()
+        fut = conn.execute("SELECT COUNT(*), MIN(day), MAX(day) FROM option_premium_futures "
+                           "WHERE status = 'ok'").fetchone()
     return {"enabled": cfg["enabled"], "symbols": cfg["symbols"], "strikes_each_side": cfg["strikes_each_side"],
             "expiries": cfg["expiries"], "after": cfg["after"], "days_recorded": total[0],
-            "expiry_rows": total[1], "bars": total[2], "recent": rows}
+            "expiry_rows": total[1], "bars": total[2], "recent": rows,
+            "futures_days": fut[0], "futures_from": fut[1], "futures_to": fut[2]}
 
 
 def has_recordings() -> bool:
@@ -235,15 +310,29 @@ def has_recordings() -> bool:
         return conn.execute("SELECT 1 FROM option_premium_contracts LIMIT 1").fetchone() is not None
 
 
-def find_contract(symbol: str, option_type: str, strike: float, day: date) -> dict | None:
+def find_contract(symbol: str, option_type: str, strike: float, day: date,
+                  expiry: str | None = None) -> dict | None:
     """The recorded contract of the nearest expiry on/after ``day`` (from the recorder's own table,
-    so expired contracts are still found)."""
+    so expired contracts are still found); ``expiry`` picks that expiry exactly."""
     ensure_tables()
     with get_db() as conn:
-        row = conn.execute("SELECT * FROM option_premium_contracts WHERE symbol = ? AND option_type = ? "
-                           "AND strike = ? AND expiry >= ? ORDER BY expiry LIMIT 1",
-                           (symbol, option_type, float(strike), day.isoformat())).fetchone()
+        if expiry:
+            row = conn.execute("SELECT * FROM option_premium_contracts WHERE symbol = ? AND option_type = ? "
+                               "AND strike = ? AND expiry = ?",
+                               (symbol, option_type, float(strike), expiry)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM option_premium_contracts WHERE symbol = ? AND option_type = ? "
+                               "AND strike = ? AND expiry >= ? ORDER BY expiry LIMIT 1",
+                               (symbol, option_type, float(strike), day.isoformat())).fetchone()
     return dict(row) if row else None
+
+
+def recorded_expiries(symbol: str, day: date) -> list[str]:
+    """Expiries on/after ``day`` with recorded contracts (nearest first)."""
+    ensure_tables()
+    with get_db() as conn:
+        return [r[0] for r in conn.execute("SELECT DISTINCT expiry FROM option_premium_contracts WHERE symbol = ? "
+                                           "AND expiry >= ? ORDER BY expiry", (symbol, day.isoformat()))]
 
 
 def premium_result(symbol: str, direction: str, entry: float, stop: float, fill_ts: str, exit_ts: str,

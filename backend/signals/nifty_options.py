@@ -60,8 +60,20 @@ def settings() -> dict:
     try:
         inst = cfg.instrument(SEGMENT)
     except KeyError:
-        return base
-    return {**base, **(inst.model_extra or {}), "enabled": inst.enabled}
+        return {**base, "pullback": pullback_settings({})}
+    out = {**base, **(inst.model_extra or {}), "enabled": inst.enabled}
+    out["pullback"] = pullback_settings(out)
+    return out
+
+
+def pullback_settings(cfg: dict) -> dict:
+    """``instruments.nifty_options.pullback`` over the v2 defaults (21 Dec 2026); off when the
+    block is missing (older rule sets)."""
+    from backend.signals.opt_pullback import DEFAULTS
+    block = cfg.get("pullback")
+    if not block:
+        return {**DEFAULTS, "enabled": False}
+    return {**DEFAULTS, **block}
 
 
 def _hm(s: str) -> time:
@@ -363,6 +375,10 @@ def run_scan(now: datetime | None = None, force: bool = False) -> dict:
                 "rule_version": get_config().rule_version,
             })
             taken[c["setup"]] = taken.get(c["setup"], 0) + 1
+    if cfg["pullback"]["enabled"]:
+        pb_rows, pb_records = pullback_scan(bars, today, end, spot, cfg, nifty_regime)
+        rows += pb_rows
+        records += pb_records
     _save(run_id, today.isoformat(), [{k: v for k, v in r.items() if k != "option"} for r in rows],
           segment=SCAN_SEGMENT)
     journal_add(records)
@@ -374,3 +390,175 @@ def run_scan(now: datetime | None = None, force: bool = False) -> dict:
         "options": [r["extra"]["tradingsymbol"] for r in records], "ai_panel": panel,
         "rule_version": get_config().rule_version,
     })
+
+
+# --- v2: pullback books on real premiums (21 Dec 2026) ----------------------------------------
+
+def futures_context(underlying: str, today: date, days: int = 30) -> tuple[dict | None, dict, dict]:
+    """(active future, today's futures 5-minute bars by start time, {earlier day: {slot: volume}})."""
+    from backend.marketdata.candles import get_candles
+    from backend.marketdata.instruments import active_future
+    fut = active_future(underlying, today=today)
+    if not fut:
+        return None, {}, {}
+    since = datetime.combine(today - timedelta(days=days + 15), time(0, 0))
+    rows = get_candles(fut["instrument_token"], "5minute", since=since, limit=None)
+    today_bars = {b["ts"]: b for b in rows if b["ts"][:10] == today.isoformat()}
+    history: dict[str, dict[str, float]] = {}
+    for b in rows:
+        if b["ts"][:10] < today.isoformat() and (b.get("volume") or 0) > 0:
+            history.setdefault(b["ts"][:10], {})[b["ts"][11:16]] = b["volume"]
+    return fut, today_bars, history
+
+
+def pick_option(underlying: str, spot: float, direction: str, today: date, pb: dict, step: int) -> dict | None:
+    """The v2 contract: ATM (or ``strike_offset`` in the money) of the nearest expiry with at
+    least ``min_days_to_expiry`` trading days left, from today's instrument master."""
+    from backend.marketdata.instruments import option_contracts, option_expiries
+    from backend.options.option_buy import pick_expiry, strike_for
+    expiry = pick_expiry(option_expiries(underlying, today), today, int(pb["min_days_to_expiry"]))
+    if not expiry:
+        return None
+    strike = strike_for(spot, direction, step, int(pb.get("strike_offset") or 0))
+    kind = "CE" if direction == "long" else "PE"
+    return next((c for c in option_contracts(underlying, expiry)
+                 if float(c["strike"]) == strike and c["instrument_type"] == kind), None)
+
+
+def book_today(setup: str, today: date) -> list[dict]:
+    """The book's journal trades of the day for the day limits (``option_buy.day_block``)."""
+    from backend.journal.store import list_records
+    rows = list_records("segment = ? AND setup = ? AND signal_date = ?", (SEGMENT, setup, today.isoformat()),
+                        limit=50)
+    rows.sort(key=lambda r: r["signal_ts"])
+    return [{"status": r.get("track_status") or "pending", "r": r.get("pnl_r")} for r in rows]
+
+
+def pullback_scan(bars: list[dict], today: date, end: datetime, spot: dict, cfg: dict,
+                  nifty_regime: str | None) -> tuple[list[dict], list[dict]]:
+    """Scan rows and journal records of the v2 pullback books on the latest bar (shadow)."""
+    from backend.options.option_buy import day_block, trading_days_left
+    from backend.signals import opt_pullback as op
+    pb = cfg["pullback"]
+    if end.time() < op.hm(pb["first_signal"]) or end.time() > op.hm(pb["last_signal"]):
+        return [], []
+    fut, fut_today, fut_history = futures_context(cfg["underlying"], today, int(pb["vol_days"]) + 10)
+    rows, records = [], []
+    for c in op.candidates(bars, fut_today, fut_history, pb):
+        row = {"symbol": cfg["underlying"], "segment": SEGMENT, "token": spot["instrument_token"], **c}
+        if c.get("trackable"):
+            why = day_block(book_today(c["setup"], today), pb)
+            opt = None if why else pick_option(cfg["underlying"], c["entry"], c["direction"], today, pb,
+                                               int(cfg["strike_step"]))
+            if why:
+                row.update(trackable=False, valid=False, reject_reason=why)
+            elif not opt:
+                row.update(trackable=False, valid=False,
+                           reject_reason=f"no option with {pb['min_days_to_expiry']}+ trading days in the master")
+            else:
+                row["option"] = opt
+        rows.append(row)
+        if not row.get("trackable"):
+            continue
+        opt = row["option"]
+        variant, timed = op.book_spec(c["setup"])
+        records.append({
+            "segment": SEGMENT, "symbol": cfg["underlying"], "instrument_token": spot["instrument_token"],
+            "exchange": "NFO", "signal_date": today.isoformat(), "signal_ts": c["signal_ts"],
+            "setup": c["setup"], "direction": c["direction"], "regime": nifty_regime, "score": c["score"],
+            "factors": c["factors"], "soft_checks": None, "decision": "shortlisted", "reject_reason": None,
+            "entry": c["entry"], "stop": c["stop"], "target": c["target"], "rr": c["rr"], "atr": c["atr"],
+            "entry_date": today.isoformat(), "fill_until": (end + BAR).isoformat(timespec="seconds"),
+            "time_stop_date": today.isoformat(),
+            "extra": {"bar_interval": "5minute", "bar_minutes": 5, "exit_time": pb["exit_time"],
+                      "premium_book": True, "setup_variant": variant, "time_stop": timed,
+                      "vwap_source": c.get("vwap_source"), "vol_ratio": c.get("vol_ratio"),
+                      "tradingsymbol": opt["tradingsymbol"], "option_token": opt["instrument_token"],
+                      "strike": opt["strike"], "option_type": opt["instrument_type"], "expiry": opt["expiry"],
+                      "dte": trading_days_left(today, date.fromisoformat(opt["expiry"])),
+                      "lot_size": int(opt.get("lot_size") or cfg["lot_size"]),
+                      "futures_token": fut["instrument_token"] if fut else None},
+            "stages": [*c["stages"], stage("ai_panel", "not_sent", "shadow strategy"),
+                       stage("final_approval", "not_applicable")],
+            "rule_version": get_config().rule_version,
+        })
+    return rows, records
+
+
+def track_premium(rec: dict, today: date | None = None) -> dict:
+    """Journal fields of a v2 record from the stored index and option 5-minute bars:
+    ``pnl_r`` = net premium R, ₹ after costs; the full result in ``extra.premium``."""
+    from backend.marketdata.candles import get_candles
+    from backend.options import option_buy
+    from backend.options.spread_research import settings as research_settings
+    extra = rec.get("extra") or {}
+    day = rec["signal_date"]
+    today = today or date.today()
+    pb = settings()["pullback"]
+    since = datetime.fromisoformat(f"{day}T00:00:00") - timedelta(days=7)
+    idx = [b for b in get_candles(rec["instrument_token"], "5minute", since=since, limit=None) if b["ts"][:10] <= day]
+    if not idx:
+        return {}
+    idx = [b for b in option_buy.with_ema(idx, int(pb["ema_5m"])) if b["ts"][:10] == day]
+    signal_end = (datetime.fromisoformat(rec["signal_ts"]) + BAR).isoformat(timespec="seconds")
+    after = [b for b in idx if b["ts"] >= signal_end]
+    opt = [b for b in get_candles(int(extra["option_token"]), "5minute",
+                                  since=datetime.fromisoformat(f"{day}T00:00:00"), limit=None) if b["ts"][:10] == day]
+    fut = {}
+    if extra.get("futures_token"):
+        fut = {b["ts"]: b for b in get_candles(int(extra["futures_token"]), "5minute",
+                                               since=datetime.fromisoformat(f"{day}T00:00:00"), limit=None)
+               if b["ts"][:10] == day}
+    idx_by_ts = {b["ts"]: b for b in idx}
+
+    def delta_fn(premium: float, at: datetime) -> tuple[float, float | None]:
+        ts = at.isoformat(timespec="seconds")
+        fwd = (fut.get(ts) or {}).get("open") or (idx_by_ts.get(ts) or {}).get("open")
+        return option_buy.entry_delta(premium, fwd, float(extra["strike"]), extra["option_type"], extra["expiry"], at)
+
+    res = option_buy.simulate(
+        direction=rec["direction"], entry=rec["entry"], stop=rec["stop"], atr=float(rec.get("atr") or 0),
+        index_bars=after, option_bars=opt, fill_after=signal_end, cfg=pb, delta_fn=delta_fn,
+        lot_size=int(extra.get("lot_size") or 65), capital=get_config().global_.capital,
+        time_stop=bool(extra.get("time_stop")), costs=research_settings()["costs"], symbol=rec["symbol"],
+        strike=float(extra["strike"]), kind=extra["option_type"], final=day < today.isoformat())
+    status = res["status"]
+    if status == "pending":
+        return {}
+    keep = {k: v for k, v in res.items() if k not in ("status", "partial")}
+    new_extra = {**extra, "premium": keep}
+    if status in ("no_fill", "skipped"):
+        return {"track_status": "no_fill", "no_fill_reason": res.get("reason"), "extra": new_extra}
+    fill_bar = idx_by_ts.get(res["fill_ts"]) or {}
+    fields = {"fill_ts": res["fill_ts"], "fill_price": fill_bar.get("open"), "mfe_r": res["mfe_r"],
+              "mae_r": res["mae_r"], "extra": new_extra}
+    if status == "open":
+        return {**fields, "track_status": "open"}
+    exit_bar = idx_by_ts.get(res["exit_ts"]) or {}
+    return {**fields, "track_status": "closed", "exit_ts": res["exit_ts"], "exit_price": exit_bar.get("close"),
+            "exit_reason": res["exit_reason"], "pnl_r": res["premium_r_net"],
+            "qty": res["lots"] * res["lot_size"], "charges": res["charges"], "pnl_rupees": res["pnl_rupees"]}
+
+
+def live_books() -> dict:
+    """The shadow record of every v2 book: closed trades, separate days, win rate, average
+    net premium R, ₹ after costs, open now; ``evidence`` = 30 trades on 15 days."""
+    from backend.journal.store import list_records
+    from backend.signals.opt_pullback import books
+    cfg = settings()
+    if not cfg["pullback"]["enabled"]:
+        return {}
+    out = {}
+    for setup in books(cfg["pullback"]):
+        rows = list_records("segment = ? AND setup = ?", (SEGMENT, setup), limit=2000)
+        closed = [r for r in rows if r.get("track_status") == "closed" and r.get("pnl_r") is not None]
+        rs = [r["pnl_r"] for r in closed]
+        days = {r["signal_date"] for r in closed}
+        out[setup] = {"trades": len(closed), "days": len(days),
+                      "open": sum(1 for r in rows if r.get("track_status") in ("pending", "open")),
+                      "skipped": sum(1 for r in rows if r.get("track_status") == "no_fill"),
+                      "win_rate": round(100 * sum(1 for x in rs if x > 0) / len(rs), 1) if rs else None,
+                      "avg_net_r": round(sum(rs) / len(rs), 3) if rs else None,
+                      "total_r": round(sum(rs), 2), "rupees": round(sum(r.get("pnl_rupees") or 0 for r in closed)),
+                      "evidence": len(closed) >= 30 and len(days) >= 15}
+    return out

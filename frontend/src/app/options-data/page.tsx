@@ -11,6 +11,7 @@ import {
   uploadOptionFile,
 } from "@/lib/api";
 import { PremiumRecordingCard } from "@/components/options/PremiumRecordingCard";
+import { OptionBuyingBooksCard } from "@/components/options/OptionBuyingBooksCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -432,6 +433,7 @@ export default function OptionDataPage() {
       </Card>
 
       <PremiumRecordingCard />
+      <OptionBuyingBooksCard />
     </div>
   );
 }
