@@ -73,6 +73,12 @@ export default function ResearchTrendPage() {
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
+        strategy="breakout_study"
+        description="Backtest only (21 Dec 2026): nothing here runs live or sends alerts. One run compares the classic Donchian channel rules — 20/10 and 55/20 (the Turtle systems), always-in 20, and 20/10 only after a squeeze — with QuantConnect's XAUUSD volatility squeeze breakout (Bollinger Bands inside Keltner Channels, then a breakout with momentum in the direction of the 200 average; 3.5 ATR trailing stop, 8 ATR target, out when momentum turns) and the same rules without the squeeze, on MCX and the indices, next to buy-and-hold. The TTM rules also run on the stored GOLDM / SILVERM 1H bars (about a year). Run it from 2016 with a 2022 split; the summary tables above the comparison are the TTM rules' own trades."
+        gridKeys={["bb_mult", "kc_mult", "stop_atr", "target_atr", "trend_sma"]}
+        defaultStart="2016-01-01"
+      />
+      <StrategyPanel
         strategy="ma_cross_1h"
         description="Donchian's 5/20-day rule on the MCX minis, rules only: long while the 5-day average of 1H closes is above the 20-day average, short while below. A cross fills at the next 1H open and reverses the position. No stop, target or time stop (1R = 2 × the 20-day ATR, used for size only, so a loss can exceed 1R). Only crosses after the book started are journaled. Backtest: the main table uses daily bars (years of history); the settings grid adds doubled costs and the short 1H history."
         gridKeys={["fast_days", "slow_days"]}

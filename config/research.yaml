@@ -243,6 +243,31 @@ strategies:
       from: "2026-12-15"
       stop_move_r: 0.25
 
+  # 21 Dec 2026 (asked "analyse this" on QuantConnect's XAUUSD volatility squeeze breakout, then "yes build"):
+  # one backtest comparing the Donchian channel rules (20/10, 55/20, always-in 20, 20/10 after a squeeze) with
+  # the QuantConnect TTM squeeze (Bollinger inside Keltner, 200 average trend filter, 3.5 ATR trailing stop,
+  # 8 ATR target, momentum-fade exit) and the same rules without the squeeze, on the same markets, costs and
+  # split, next to buy-and-hold; the TTM rules also on GOLDM / SILVERM 1H. backend/research/breakout_study.py.
+  # Backtest only: enabled false — never runs live, never journaled, no alerts.
+  breakout_study:
+    enabled: false
+    label: "Breakout study — Donchian rules vs the TTM squeeze (backtest only)"
+    instruments: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, COPPER, NIFTY, BANKNIFTY]
+    hourly_instruments: [GOLDM, SILVERM]
+    main_variant: ttm_squeeze      # whose trades fill the summary tables; every variant is in "Rules compared"
+    length: 20                     # Bollinger / Keltner / momentum length
+    bb_mult: 2.0                   # Bollinger Bands, standard deviations
+    kc_mult: 1.5                   # Keltner Channels, × the simple 20-bar ATR
+    squeeze_within: 5              # Donchian-after-a-squeeze: the squeeze on one of the 5 bars before the break
+    trend_sma: 200                 # TTM trend filter (bars of the timeframe)
+    atr_period: 14
+    stop_atr: 3.5                  # TTM trailing stop (1R = the first stop)
+    target_atr: 8.0                # TTM target from the entry; null = none
+    long_enabled: true
+    short_enabled: true
+    max_gap_days: 10               # daily: no trade carried over a longer hole in the history
+    max_gap_days_1h: 5             # 1H: the same in calendar days
+
   # 15 Dec 2026 (asked "a strategy based on trend following"): ONE trend book over every market instead
   # of separate books trading the same few markets (on 15 Dec GOLDM was short twice, NATGASMINI long
   # twice and CRUDEOILM long in one book and short in another). backend/research/trend_portfolio.py:
