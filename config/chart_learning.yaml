@@ -1,0 +1,39 @@
+# Chart learning (asked 21 Dec 2026): learn a rule from chart screenshots with your trade marks.
+# Research only: it never changes a live rule, never sends an alert and never uses the daily trade-review
+# allowance. A rule it finds is a candidate for a shadow setup, judged on the lookalikes, never on your charts.
+
+reader:
+  max_reads_per_day: 60          # AI screenshot reads a day (its own counter, ~₹1-2 each)
+  max_image_mb: 8
+
+snap:
+  search_bars: 3                 # bars either side of the time read off the chart to look for the entry price
+  max_price_gap_pct: 3.0         # a price this far from every bar's range is flagged (TradingView vs Kite series)
+
+# Bars each timeframe is studied on. MCX: back-adjusted 1H history over contract rolls; NSE: spot bars.
+timeframes:
+  1h: {interval: 60minute, hold_bars: 30, cooldown_bars: 10, min_history_bars: 260}
+  4h: {interval: 4h, hold_bars: 15, cooldown_bars: 4, min_history_bars: 120}
+  day: {interval: day, hold_bars: 20, cooldown_bars: 5, min_history_bars: 260}
+
+outcome:                         # one model for your charts and every lookalike
+  default_stop_atr: 1.5          # used when your charts give no stop (else the median of your stops, in ATR)
+  min_stop_atr: 0.5
+  max_stop_atr: 4.0
+  target_r: 2.0
+  cost_bps: {mcx: 3, nse_futures: 4, cash: 12}   # per side, as config/research.yaml
+
+universe:                        # where lookalikes are searched (your charts' symbols are always included)
+  nse_futures_symbols: 60        # most liquid F&O stocks by 20-day turnover
+  cash_symbols: 200              # most liquid cash-universe stocks
+
+learn:
+  min_marks: 30                  # under this the study runs but says it is too early to trust
+  band_low: 0.05                 # each feature's band = these quantiles of your charts' values
+  band_high: 0.95                #   (each band keeps ~90% of your charts, so 4–5 features still keep ~60%)
+  max_rules: 5                   # features kept in the rule
+  min_mark_coverage: 0.60        # the rule must still describe at least this share of your charts
+  min_gain: 0.05                 # a feature joins only if it removes this share of the remaining bars
+  min_bars_removed: 10           # ...and removes at least this many bars (too few left = noise)
+  max_keep_ratio: 0.50           # ...and keeps ordinary bars at most half as often as your charts (else it is noise)
+  split_fraction: 0.70           # lookalikes: first 70% of the history vs the last 30%

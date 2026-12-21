@@ -37,6 +37,7 @@ import {
   Timer,
   ChevronDown,
   ChevronRight,
+  Image as ImageIcon,
 } from "lucide-react";
 
 type NavItem = {
@@ -94,6 +95,7 @@ const navGroups: NavGroup[] = [
       { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "4H trend trades", status: "shadow" },
       { href: "/research/cash-momentum", label: "Cash Momentum", icon: Coins, hint: "Clenow weekly momentum", status: "shadow" },
       { href: "/research/postmortem", label: "Research Post-mortem", icon: NotebookPen, hint: "Weekly AI review of research" },
+      { href: "/research/chart-learning", label: "Chart Learning", icon: ImageIcon, hint: "Learn a rule from your marked charts" },
     ],
   },
   {

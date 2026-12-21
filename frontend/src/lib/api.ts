@@ -786,3 +786,25 @@ export const stopAutoTuneShadow = (id: number) => fetchAPI(`/api/autotune/challe
 export const makeAutoTuneLive = (id: number) => fetchAPI(`/api/autotune/challengers/${id}/make-live`, { method: "POST" });
 export const saveAutoTuneToken = (token: string) =>
   fetchAPI(`/api/autotune/github-token`, { method: "POST", body: JSON.stringify({ token }) });
+
+// Chart learning (21 Dec 2026): screenshots with your trade marks → a rule → its lookalikes
+export type ChartMarkFields = {
+  symbol?: string | null; timeframe?: "1h" | "4h" | "day" | null; direction?: "long" | "short" | null;
+  entry_date?: string | null; entry_time?: string | null; entry_price?: number | null; stop_price?: number | null;
+  tag?: string | null;
+};
+export const getChartLearningStatus = () => fetchAPI(`/api/chart-learning/status`);
+export const getChartMarks = (status?: string) =>
+  fetchAPI(`/api/chart-learning/marks${status ? `?status=${status}` : ""}`);
+export const uploadChartScreenshot = (file: Blob, tag?: string) =>
+  fetchAPI(`/api/chart-learning/marks/upload${tag ? `?tag=${encodeURIComponent(tag)}` : ""}`, { method: "POST", body: file });
+export const addChartMark = (fields: ChartMarkFields) =>
+  fetchAPI(`/api/chart-learning/marks`, { method: "POST", body: JSON.stringify(fields) });
+export const editChartMark = (id: number, fields: ChartMarkFields & { confirm?: boolean }) =>
+  fetchAPI(`/api/chart-learning/marks/${id}`, { method: "PUT", body: JSON.stringify(fields) });
+export const deleteChartMark = (id: number) => fetchAPI(`/api/chart-learning/marks/${id}`, { method: "DELETE" });
+export const getChartMarkImage = (id: number) => fetchAPI(`/api/chart-learning/marks/${id}/image`);
+export const startChartStudy = (params: { direction: string; timeframe: string; market: string; tag?: string | null }) =>
+  fetchAPI(`/api/chart-learning/studies`, { method: "POST", body: JSON.stringify(params) });
+export const getChartStudies = () => fetchAPI(`/api/chart-learning/studies`);
+export const getChartStudy = (id: number) => fetchAPI(`/api/chart-learning/studies/${id}`);
