@@ -27,7 +27,7 @@ class LiveBookTests(IsolatedStateTestCase, unittest.TestCase):
             trade("CRUDEOILM", "2026-12-02", "closed", -1.0, "2026-12-18"),
             trade("NIFTY", "2026-12-02", "closed", 2.0, "2026-12-16"),                     # ended before it was live
         ], "2026-11-27")
-        journal.sync("tsmom_metals", [trade("GOLDM", "2026-12-18")], "2026-11-27")
+        journal.sync("tsmom", [trade("GOLDM", "2026-12-18")], "2026-11-27")   # research only (tsmom_metals is live since 21 Dec)
         self.addCleanup(rcfg.set_override, None)
 
     def rows(self):
@@ -60,7 +60,7 @@ class LiveBookTests(IsolatedStateTestCase, unittest.TestCase):
     def test_alerts_say_live(self):
         from backend.research.alerts import _head
         self.assertIn("live paper book", _head(rcfg.strategy("trend_ewma")["label"]))
-        self.assertIn("research book", _head(rcfg.strategy("tsmom_metals")["label"]))
+        self.assertIn("research book", _head(rcfg.strategy("tsmom")["label"]))
 
     def test_switch_off(self):
         cfg = rcfg.load()

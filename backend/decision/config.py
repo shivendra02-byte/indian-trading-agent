@@ -199,6 +199,27 @@ class ShadowReviewCfg(_Strict):
     include_shadow_strategies: bool = False   # also review records of setups in global.shadow_strategies
 
 
+class LiveOnlyCfg(_Strict):
+    """21 Dec 2026 ("keep these live … everything else in shadow, track only, no alert"): when enabled,
+    only the books and setups listed here are live — AI-reviewed and alerted. Every other journal book
+    and setup is shadow: still scanned and tracked, never sent to the AI, never alerted. ``books`` maps a
+    journal segment (or "momentum" / "option_spreads") to its live setups; an empty list = every setup
+    in that book. While active it decides alone; ``global.shadow_strategies`` and
+    ``shadow_setups_by_book`` still label records from before ``since``."""
+    enabled: bool = False
+    since: str | None = None        # records signalled before this day keep the label they had
+    books: dict[str, list[str]] = {}
+
+    def active(self, on: str | None = None) -> bool:
+        return self.enabled and not (on and self.since and str(on)[:10] < self.since)
+
+    def allows(self, segment: str, setup: str | None) -> bool:
+        if segment not in self.books:
+            return False
+        allowed = self.books[segment]
+        return not allowed or (setup is not None and setup in allowed)
+
+
 class ShadowIdeasCfg(_Strict):
     """7 Dec 2026: send shadow-strategy trades as labelled ideas (rules only, unproven).
     The trade, its book and its tracking are unchanged; no AI review, no limits, no stop-move messages."""
@@ -521,8 +542,14 @@ class GlobalCfg(_Strict):
     # 14 Dec 2026: a setup in shadow for one book only (journal segment -> setups), e.g. pullback
     # wide and the RSI fades on stock futures while index futures / MCX keep them live.
     shadow_setups_by_book: dict[str, list[str]] = {}
+    live_only: LiveOnlyCfg = LiveOnlyCfg()
 
-    def is_shadow(self, segment: str, setup: str | None = None) -> bool:
+    def is_shadow(self, segment: str, setup: str | None = None, on: str | None = None,
+                  rules_only: bool = False) -> bool:
+        """``on`` = the record's signal day, when judging an old record (None = now). ``rules_only``: ignore
+        ``live_only`` (which only decides what is reviewed and alerted), as replays of the trading rules do."""
+        if not rules_only and self.live_only.active(on):
+            return not self.live_only.allows(segment, setup)
         names = set(self.shadow_strategies)
         if segment in names or (setup is not None and setup in names):
             return True

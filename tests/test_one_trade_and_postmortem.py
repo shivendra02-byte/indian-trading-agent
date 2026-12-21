@@ -4,7 +4,7 @@ train/test split and the weekly post-mortem."""
 import unittest
 from datetime import date, datetime
 
-from tests._support import BeforeDec8, IsolatedStateTestCase, csrf_headers, fresh_test_client, login
+from tests._support import LineUpBeforeDec21, BeforeDec8, IsolatedStateTestCase, csrf_headers, fresh_test_client, login
 
 
 def trade(symbol, signal_ts, exit_ts, score=70, decision="passed", status="closed", pnl=1.0, setup="pullback"):
@@ -299,7 +299,7 @@ class WeeklyPostmortemTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase
         update_record(self.ids["AAA"], {"decision": "approved", "setup": "orb"})
         with mock.patch("backend.journal.postmortem.get_config") as cfg:
             g = cfg.return_value.global_
-            g.is_shadow.side_effect = lambda seg, setup=None: setup == "orb"
+            g.is_shadow.side_effect = lambda seg, setup=None, on=None: setup == "orb"
             g.limits.max_new_trades_day, g.limits.max_new_trades_week = 0, 0
             g.risk.max_open_positions, g.capital, g.drawdown.daily_loss_pct = 0, 1_000_000, 2.0
             out = _adherence(date(2026, 11, 23), date(2026, 11, 29))

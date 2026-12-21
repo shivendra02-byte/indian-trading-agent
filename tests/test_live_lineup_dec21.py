@@ -1,0 +1,102 @@
+"""Live line-up of 21 Dec 2026: EWMA trend, gold/silver momentum, option spreads, dip in a winner,
+the 4H trend crossover and the range liquidity sweep are live; everything else is tracked as shadow,
+without AI review or Telegram. Auto-Tune runs the live books only."""
+
+import unittest
+from unittest import mock
+
+from backend.decision.config import get_config
+
+
+class ShadowRuleTests(unittest.TestCase):
+    def test_only_the_listed_books_and_setups_are_live(self):
+        g = get_config().global_
+        live = [("option_spreads", None), ("winner_dip", "winner_dip"), ("stock_futures", "sweep_range"),
+                ("mcx", "sweep_range")]
+        shadow = [("stock_futures", "pullback"), ("stock_futures", "breakout"), ("index_futures", "pullback"),
+                  ("mcx", "breakout"), ("mcx", "mcx_trend"), ("mcx", "expansion_breakout"), ("mcx", "rsi14_fade"),
+                  ("momentum", None), ("cash_swing", "pullback"), ("sector_leaders", "sector_leaders"),
+                  ("lowvol_mom", "lowvol_mom"), ("mcx", "fhm")]
+        for seg, setup in live:
+            self.assertFalse(g.is_shadow(seg, setup), (seg, setup))
+        for seg, setup in shadow:
+            self.assertTrue(g.is_shadow(seg, setup), (seg, setup))
+
+    def test_older_records_keep_their_label(self):
+        g = get_config().global_
+        self.assertFalse(g.is_shadow("mcx", "breakout", on="2026-12-18"))         # live then
+        self.assertTrue(g.is_shadow("winner_dip", "winner_dip", on="2026-12-18"))  # shadow then
+        self.assertFalse(g.is_shadow("momentum", on="2026-12-15"))
+        self.assertTrue(g.is_shadow("mcx", "breakout", on="2026-12-21"))
+
+    def test_replays_of_the_rules_ignore_the_line_up(self):
+        g = get_config().global_
+        self.assertFalse(g.is_shadow("mcx", "breakout", rules_only=True))
+        self.assertTrue(g.is_shadow("mcx", "fhm", rules_only=True))               # shadow by its own rule
+
+    def test_no_alerts_for_shadow_books(self):
+        cfg = get_config()
+        self.assertFalse(cfg.global_.ai_panel.shadow_ideas.enabled)
+        for name in ("stock_futures", "index_futures", "mcx"):
+            self.assertFalse(cfg.instruments[name].near_miss["alert"], name)
+            self.assertTrue(cfg.instruments[name].near_miss["enabled"], name)     # still tracked
+
+    def test_momentum_positions_keep_the_label_of_their_entry_day(self):
+        from backend.journal.other_books import momentum_row
+        before = {"entry_ts": "2026-12-15T10:15", "symbol": "X", "side": "long", "status": "closed"}
+        after = {**before, "entry_ts": "2026-12-22T10:15"}
+        self.assertEqual(momentum_row(before)["book"], "momentum")
+        self.assertEqual(momentum_row(after)["book"], "momentum_trial")
+
+
+    def test_journal_filter_agrees_with_the_rule(self):
+        import sqlite3
+        from backend.routers.journal import shadow_clause
+        g = get_config().global_
+        rows = [("mcx", "breakout", "2026-12-18"), ("mcx", "breakout", "2026-12-22"), ("mcx", "sweep_range", "2026-12-22"),
+                ("winner_dip", "winner_dip", "2026-12-18"), ("winner_dip", "winner_dip", "2026-12-22"),
+                ("cash_swing", "pullback", "2026-12-10"), ("index_futures", "pullback", "2026-12-22")]
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE t (segment, setup, signal_date)")
+        db.executemany("INSERT INTO t VALUES (?, ?, ?)", rows)
+        cond, params = shadow_clause("shadow")
+        shadow = set(db.execute(f"SELECT * FROM t WHERE {cond}", params))
+        for r in rows:
+            self.assertEqual(r in shadow, g.is_shadow(r[0], r[1], on=r[2]), r)
+        cond, params = shadow_clause("live")
+        self.assertEqual(set(db.execute(f"SELECT * FROM t WHERE {cond}", params)), set(rows) - shadow)
+
+
+class ResearchBooksTests(unittest.TestCase):
+    def test_live_research_books(self):
+        from backend.research import config as rcfg
+        from backend.research.live_book import LABELS, live_from
+        self.assertEqual(set(LABELS), {"trend_ewma", "tsmom_metals", "trend_4h"})
+        for key in LABELS:
+            self.assertTrue(live_from(key), key)
+            self.assertTrue(rcfg.strategy(key)["alerts"]["enabled"], key)
+        for key in ("tsmom", "donchian_squeeze", "trend_portfolio", "ewma_micro", "ma_cross_1h", "donchian_1h"):
+            self.assertFalse((rcfg.strategy(key).get("alerts") or {}).get("enabled"), key)
+            self.assertIsNone(live_from(key), key)
+
+    def test_hourly_book_sends_its_alerts(self):
+        from backend.research import alerts, intraday, journal
+        with mock.patch.object(intraday, "record_mcx_hourly"), \
+                mock.patch.object(intraday, "universe", return_value=["GOLDM"]), \
+                mock.patch.object(intraday, "run_symbol", return_value=([], {})), \
+                mock.patch.object(journal, "list_trades", return_value=[]), \
+                mock.patch.object(journal, "sync", return_value={"added": 0}), \
+                mock.patch.object(alerts, "notify", return_value={"sent": 0}) as notify:
+            out = intraday.live("trend_4h", group="mcx")
+        self.assertEqual(out["alerts"], {"sent": 0})
+        self.assertEqual(notify.call_args[0][1]["instruments"], ["GOLDM"])
+
+
+class AutoTuneTests(unittest.TestCase):
+    def test_runs_the_live_books_only(self):
+        from backend.autotune import engine
+        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads"])
+
+
+if __name__ == "__main__":
+    unittest.main()

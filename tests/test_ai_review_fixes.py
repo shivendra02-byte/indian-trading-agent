@@ -19,6 +19,8 @@ def fhm_rules_only_config(tmpdir: str) -> str:
     live = open("config/decision_engine.yaml").read()
     live = live.replace("    rules_only_setups: {}", "    rules_only_setups: {fhm: 3}")
     live = live.replace("    - fhm                          #", "    #- fhm                          #")
+    live = live.replace("  live_only:                       # 21 Dec 2026 (asked): ONLY these books / setups are live (AI review + Telegram).\n    enabled: true",
+                        "  live_only:\n    enabled: false")
     path = os.path.join(tmpdir, "fhm_rules_only.yaml")
     open(path, "w").write(live)
     return path

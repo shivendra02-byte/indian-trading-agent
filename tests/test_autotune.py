@@ -360,7 +360,8 @@ class SpecTests(unittest.TestCase):
                                             **S.overrides(key, v["set"], live)})
                     self.assertNotEqual(out, raw, (key, v["key"]))
                     dconf.DecisionConfig.model_validate(out)
-        self.assertEqual(set(engine.config()["strategies"]), set(S.STRATEGIES))
+        self.assertTrue(set(engine.config()["strategies"]) <= set(S.STRATEGIES))   # 21 Dec: live books only
+        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads"])
 
     def test_ai_can_only_change_listed_settings_inside_their_limits(self):
         self.assertEqual(S.check_change("mcx_1h", {"exit.step_atr": 0.4}), {"exit.step_atr": 0.4})
@@ -489,11 +490,11 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
             rid = conn.execute("INSERT INTO autotune_runs (status, results) VALUES ('running', '{}')").lastrowid
 
         def fake(key, changes, *a):
-            if key == "momentum":
+            if key == "tsmom_metals":
                 raise RuntimeError("no history")
             return [trades(.1, .1)] * len(changes)
-        res = engine.execute(rid, ["momentum", "trend_ewma"], False, date(2026, 12, 16), fake)
-        self.assertIn("no history", res["momentum"]["error"])
+        res = engine.execute(rid, ["tsmom_metals", "trend_ewma"], False, date(2026, 12, 16), fake)
+        self.assertIn("no history", res["tsmom_metals"]["error"])
         self.assertIn("Keep the live rules", res["trend_ewma"]["verdict"]["text"])
 
     def test_finished_run_is_sent_with_its_file(self):
@@ -779,7 +780,7 @@ class ApiTests(IsolatedStateTestCase, unittest.TestCase):
     def test_overview_and_token_is_never_sent_back(self):
         from backend.routers import autotune as r
         out = r.overview()
-        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (7, False, None))
+        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (4, False, None))   # 21 Dec: live books only
         self.assertEqual(r.github_token(r.TokenRequest(token="secret-value")), {"github_ready": True})
         self.assertNotIn("secret-value", json.dumps(r.overview()))
 

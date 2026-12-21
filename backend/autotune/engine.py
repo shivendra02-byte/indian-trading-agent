@@ -26,6 +26,13 @@ def config() -> dict:
     return yaml.safe_load(CONFIG.read_text())
 
 
+def active_strategies() -> list[str]:
+    """Strategies Auto-Tune runs: those with dates in config/autotune.yaml (21 Dec 2026: the live books only;
+    a strategy taken out keeps its versions in spec.py and comes back by adding its line again)."""
+    listed = config().get("strategies") or {}
+    return [k for k in S.STRATEGIES if k in listed]
+
+
 def ensure_tables() -> None:
     with get_db() as conn:
         conn.executescript("""
@@ -97,7 +104,7 @@ def busy() -> str | None:
 
 
 def start(strategies: list[str] | None = None, use_ai: bool = True) -> int:
-    keys = [k for k in S.STRATEGIES if not strategies or k in strategies]
+    keys = [k for k in active_strategies() if not strategies or k in strategies]
     if not keys:
         raise ValueError("no strategy selected")
     if why := busy():

@@ -390,7 +390,14 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     held = [t for t in journal.list_trades(key, status="open") if t["symbol"] not in mine]
     trades, capped = apply_position_cap(trades, p.get("max_open_positions"), held)
     synced = journal.sync(key, trades, rcfg.live_start(), symbols=symbols)
-    return {"status": "ok", **synced, "symbols": len(symbols), "states": states, "capped": capped}
+    out = {"status": "ok", **synced, "symbols": len(symbols), "states": states, "capped": capped}
+    if (p.get("alerts") or {}).get("enabled"):     # 21 Dec 2026: trend_4h is live with Telegram
+        from backend.research import alerts
+        try:
+            out["alerts"] = alerts.notify(key, {**p, "instruments": symbols}, today=today)
+        except Exception as exc:          # an alert problem never stops the run
+            out["alerts"] = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+    return out
 
 
 def status(key: str) -> dict:

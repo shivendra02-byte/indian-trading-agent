@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from tests._support import LineUpBeforeDec21
 import sqlite3
 import unittest
 from unittest import mock
@@ -17,7 +18,7 @@ from unittest import mock
 from tests.test_postmortem_evidence import _row
 
 
-class ShadowByBookTests(unittest.TestCase):
+class ShadowByBookTests(LineUpBeforeDec21, unittest.TestCase):
     def test_per_book_shadow(self):
         from backend.decision.config import get_config
         g = get_config().global_

@@ -7,7 +7,7 @@ import unittest
 from datetime import date, datetime
 from unittest import mock
 
-from tests._support import BeforeDec8, IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, BeforeDec8, IsolatedStateTestCase
 
 NOW = datetime(2026, 11, 23, 10, 20)
 
@@ -17,7 +17,7 @@ def reply(decision="approve", conf=80):
                            "test-model")
 
 
-class TrimConfigTests(unittest.TestCase):
+class TrimConfigTests(LineUpBeforeDec21, unittest.TestCase):
     def test_live_books_after_the_trim(self):
         from backend.decision.config import get_config, instrument_or_live
         from backend.options import spread_v2

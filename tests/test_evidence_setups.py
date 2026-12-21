@@ -6,7 +6,7 @@ import math
 import unittest
 from datetime import date, datetime
 
-from tests._support import IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
 from tests.test_signals import make_bars, uptrend
 
 
@@ -206,7 +206,7 @@ class FhmTests(unittest.TestCase):
         self.assertNotIn("scan:fhm_nse", due_jobs(now, state))
 
 
-class High52Tests(unittest.TestCase):
+class High52Tests(LineUpBeforeDec21, unittest.TestCase):
     def bars(self, volume_mult=2.5, jump=1.01):
         closes = uptrend(300, step=0.003)
         peak = closes[-1]

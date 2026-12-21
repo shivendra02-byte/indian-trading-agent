@@ -6,7 +6,7 @@ import unittest
 from datetime import date, datetime
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
 from tests.test_mcx_trend import falling_legs, hourly
 from tests.test_signals import make_bars
 
@@ -57,7 +57,7 @@ def store_rolled_silverm(db, h, daily_end, keep_new=80, keep_old=None, premium=5
     save_candles(701, "day", [{**b, "date": b["ts"]} for b in daily if b["ts"][:10] <= daily_end])
 
 
-class RollStitchLiveTests(DailyModel, IsolatedStateTestCase, unittest.TestCase):
+class RollStitchLiveTests(LineUpBeforeDec21, DailyModel, IsolatedStateTestCase, unittest.TestCase):
     def test_trend_short_found_right_after_a_roll(self):
         """1 Dec 2026: GOLDM was rejected with "only 45 4H bars" after its roll. With the previous
         contract stitched in front, the freshly rolled contract signals like a long-listed one."""

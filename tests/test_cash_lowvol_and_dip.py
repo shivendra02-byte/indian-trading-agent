@@ -10,7 +10,7 @@ import unittest
 from datetime import date, datetime
 from unittest import mock
 
-from tests._support import CashBooksLive, IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase
 from tests.test_signals import make_bars, uptrend
 
 
@@ -107,7 +107,7 @@ class LowvolMomTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("not a rebalance day", out["reason"])
 
 
-class RulesOnlyPanelTests(CashBooksLive, IsolatedStateTestCase, unittest.TestCase):
+class RulesOnlyPanelTests(LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase, unittest.TestCase):
     NOW = datetime(2026, 11, 30, 16, 0)
 
     def setUp(self):
@@ -167,7 +167,7 @@ class RulesOnlyPanelTests(CashBooksLive, IsolatedStateTestCase, unittest.TestCas
         self.assertEqual(out["approved"], ["AAA"])
 
 
-class BookConfigTests(CashBooksLive, IsolatedStateTestCase, unittest.TestCase):
+class BookConfigTests(LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase, unittest.TestCase):
     def test_books_are_shadow_since_dec14(self):
         from backend.decision.config import get_config
         from backend.journal.panel import is_rules_only

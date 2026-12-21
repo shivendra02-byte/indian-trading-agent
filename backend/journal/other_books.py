@@ -34,9 +34,11 @@ LABELS = {
     "momentum": "Momentum book (live)",
     "momentum_trial": "Momentum book (on trial, before 11 Dec)",
     "trend_ewma": "EWMA 20/250 trend (live)",
+    "tsmom_metals": "Time-series momentum, gold + silver (live from 21 Dec)",
+    "trend_4h": "4H trend crossover (live from 21 Dec)",
     "live_total": "All live books together",
 }
-LIVE = ("option_spreads", "momentum", "trend_ewma")
+LIVE = ("option_spreads", "momentum", "trend_ewma", "tsmom_metals", "trend_4h")
 NOTE = ("Option spreads and momentum are before costs; the other books are after charges. EWMA rupees are at 1% "
         "risk, not one lot. 1R is a different "
         "amount in each book, so compare the total in rupees.")
@@ -51,8 +53,12 @@ def spread_row(sp: dict) -> dict:
             "pnl_r": sp.get("pnl_r"), "pnl_rupees": sp.get("pnl_inr")}
 
 
-def momentum_row(p: dict, shadow_now: bool) -> dict:
+def momentum_row(p: dict, shadow_now: bool | None = None) -> dict:
+    """``shadow_now`` None = judged on the position's own entry day (21 Dec 2026: the book went back to
+    shadow; positions opened while it was live stay live)."""
     day = str(p.get("entry_ts") or "")[:10]
+    if shadow_now is None:
+        shadow_now = get_config().global_.is_shadow("momentum", on=day)
     live = day >= MOMENTUM_LIVE_FROM and not shadow_now
     return {"book": "momentum" if live else "momentum_trial", "segment": "momentum", "symbol": p["symbol"],
             "setup": "momentum", "direction": p["side"], "signal_date": day, "exit_ts": p.get("exit_ts"),
@@ -75,8 +81,7 @@ def load_rows() -> list[dict]:
     spreads.ensure_table()
     with get_db() as conn:              # not spreads.spreads(): that one stops at the last 200
         raw = [dict(r) for r in conn.execute("SELECT * FROM option_spreads ORDER BY id").fetchall()]
-    shadow_now = get_config().global_.is_shadow("momentum")
-    return [spread_row(r) for r in raw] + [momentum_row(p, shadow_now) for p in book.positions()] \
+    return [spread_row(r) for r in raw] + [momentum_row(p) for p in book.positions()] \
         + [trend_row(key, t) for key, t in all_trades()]
 
 

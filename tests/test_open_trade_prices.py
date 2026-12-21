@@ -5,7 +5,7 @@ import unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
 
 DEC, JAN = 1001, 1002
 NOW = datetime(2026, 12, 17, 12, 5)
@@ -117,7 +117,8 @@ class SyncPlanTests(Base):
             @classmethod
             def today(cls):
                 return cls(2026, 12, 17)
-        with mock.patch.object(tracker, "date", Today):
+        # 21 Dec 2026: the sync plan also reads the clock (contract expiry), so pin it like the tracker's
+        with mock.patch.object(tracker, "date", Today), mock.patch.object(self.jobs, "_now", return_value=NOW):
             tracker.track_open_records()
             self.assertEqual(list_records()[0]["track_status"], "open")      # the bug: stuck without prices
             result = self.jobs.candle_sync(Kite(), intervals=("60minute",), exchanges=("MCX",), now=NOW)
