@@ -10,7 +10,9 @@ weekly review's live total. Live = still open on ``from``, or opened later.
 
 from __future__ import annotations
 
-LABELS = {"trend_ewma": "EWMA 20/250 trend"}
+LABELS = {"trend_ewma": "EWMA 20/250 trend",
+          "tsmom_metals": "Time-series momentum, gold + silver",   # live 21 Dec 2026
+          "trend_4h": "4H trend crossover"}                          # live 21 Dec 2026
 
 
 def live_from(key: str) -> str | None:

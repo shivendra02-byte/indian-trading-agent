@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
 
 
 def rec(**kw):
@@ -16,7 +16,7 @@ def rec(**kw):
     return {**base, **kw}
 
 
-class ShadowIdeaTests(IsolatedStateTestCase, unittest.TestCase):
+class ShadowIdeaTests(LineUpBeforeDec21, IsolatedStateTestCase, unittest.TestCase):
     NOW = datetime(2026, 12, 7, 10, 20)
 
     def _sent(self):

@@ -227,13 +227,13 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                             if c.get("direction") and c.get("reject_reason"):
                                 rejects[rs][f"{c['direction']} {c['setup']}: {_strip(c['reject_reason'])}"] += 1
                             continue
-                        if c["score"] < threshold and not get_config().global_.is_shadow("mcx", c["setup"]):
+                        if c["score"] < threshold and not get_config().global_.is_shadow("mcx", c["setup"], rules_only=True):
                             rejects[rs][f"{c['direction']} {c['setup']}: score {c['score']} < {threshold}"] += 1
                             continue
                         reg = regime["regime"] + (f"/{regime['trend']}" if regime.get("trend") else "")
                         # shadow setups (RSI fade) keep their own book per setup, like live, where they
                         # never block or are blocked by the live MCX setups (6 Dec 2026)
-                        shadow = get_config().global_.is_shadow("mcx", c["setup"])
+                        shadow = get_config().global_.is_shadow("mcx", c["setup"], rules_only=True)
                         key = f"{rs}:shadow:{c['setup']}" if shadow else rs
                         c_exit = exit_by
                         if c.get("max_hold_trading_days"):

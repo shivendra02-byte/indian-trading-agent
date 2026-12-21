@@ -1,6 +1,7 @@
 """Stage analysis, the trend reversal setup (replaces Wolfe), VCP and top-signal exit warnings
 (synthetic bars, no network)."""
 
+from tests._support import LineUpBeforeDec21
 import unittest
 from unittest import mock
 from datetime import date, datetime, timedelta
@@ -307,7 +308,7 @@ class VcpTests(unittest.TestCase):
 
 # --- config + wiring -----------------------------------------------------------------------------
 
-class WiringTests(unittest.TestCase):
+class WiringTests(LineUpBeforeDec21, unittest.TestCase):
     def test_shadow_and_wolfe_retired(self):
         g = get_config().global_
         self.assertFalse(get_config().instrument("wolfe").enabled)
@@ -353,7 +354,7 @@ class WiringTests(unittest.TestCase):
 from tests._support import RelativeStrengthOff  # noqa: E402
 
 
-class HourlyScanReversalTests(RelativeStrengthOff, unittest.TestCase):
+class HourlyScanReversalTests(LineUpBeforeDec21, RelativeStrengthOff, unittest.TestCase):
     """The hourly futures scan journals a reversal as a shadow setup next to the live ones."""
 
     def test_reversal_rows_are_shadow_tracked(self):

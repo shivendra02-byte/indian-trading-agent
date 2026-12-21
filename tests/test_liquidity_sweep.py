@@ -1,6 +1,7 @@
 """Liquidity sweep + reclaim + volume (asked 14 Dec 2026): a level swept by 0.1–0.5 ATR and closed
 back within 3 bars, with volume; trend and range setups; shadow on stock futures and MCX only."""
 
+from tests._support import LineUpBeforeDec21
 import unittest
 from datetime import date, timedelta
 from unittest import mock
@@ -144,7 +145,7 @@ class SweepTests(unittest.TestCase):
                 ls.params(bad)
 
 
-class LiveConfigTests(unittest.TestCase):
+class LiveConfigTests(LineUpBeforeDec21, unittest.TestCase):
     def test_shadow_on_stock_futures_and_mcx_not_index_futures(self):
         from backend.decision.config import get_config
         cfg = get_config()

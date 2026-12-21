@@ -34,8 +34,10 @@ walk_forward:                      # backend/autotune/walk.py; information only,
 strategies:
   tsmom_metals: {start: "2018-01-01", split: "2023-01-01", train_months: 36, test_months: 24}
   trend_ewma: {start: "2018-01-01", split: "2023-01-01", train_months: 36, test_months: 24}
-  momentum: {start: "2023-01-01", split: "2025-01-01", train_months: 12, test_months: 12}
   option_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
   trend_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
-  mcx_1h: {start: "2026-08-25", split: "2026-11-01", train_months: 6, test_months: 4}
-  stock_futures_1h: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}
+  # 21 Dec 2026 (asked): only live books are tuned. Shadow now, so not run (versions kept in spec.py;
+  # add the line back to tune one again):
+  # momentum: {start: "2023-01-01", split: "2025-01-01", train_months: 12, test_months: 12}
+  # mcx_1h: {start: "2026-08-25", split: "2026-11-01", train_months: 6, test_months: 4}
+  # stock_futures_1h: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}

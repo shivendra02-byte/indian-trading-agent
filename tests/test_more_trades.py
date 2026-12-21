@@ -6,7 +6,7 @@ from datetime import date, datetime
 from unittest import mock
 
 from tests import test_signals, test_two_stage_and_cup
-from tests._support import IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
 
 
 def rec(**kw):
@@ -71,7 +71,7 @@ class AddAfterBreakevenTests(IsolatedStateTestCase, unittest.TestCase):
                          [ln for ln in live if not any(k in ln for k in skip)])
 
 
-class NearMissTests(IsolatedStateTestCase, unittest.TestCase):
+class NearMissTests(LineUpBeforeDec21, IsolatedStateTestCase, unittest.TestCase):
     def _breakout(self, **kw):
         from backend.signals.setups import evaluate
         bars = test_signals.SetupTests.breakout_bars(test_signals.SetupTests())
@@ -173,7 +173,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class HeldBackAlertTests(IsolatedStateTestCase, unittest.TestCase):
+class HeldBackAlertTests(LineUpBeforeDec21, IsolatedStateTestCase, unittest.TestCase):
     """11 Dec 2026: a strong setup soft-rejected only for regime permission / volume / RSI turn."""
 
     def test_only_soft_reasons_qualify(self):

@@ -26,7 +26,8 @@ DATE = r"^\d{4}-\d{2}-\d{2}$"
 
 def shadow_clause(book: str) -> tuple[str | None, tuple]:
     """SQL for the Live / Shadow / All selector (2 Dec 2026): shadow = a segment or setup listed in
-    ``global.shadow_strategies`` (ORB, NIFTY options, reversal, VCP, …)."""
+    ``global.shadow_strategies`` (ORB, NIFTY options, reversal, VCP, …); from ``global.live_only.since``
+    on, anything not in ``global.live_only.books`` (the same rule as ``GlobalCfg.is_shadow``)."""
     if book == "all":
         return None, ()
     from backend.decision.config import get_config
@@ -39,6 +40,22 @@ def shadow_clause(book: str) -> tuple[str | None, tuple]:
             parts.append(f"(segment = ? AND setup IN ({', '.join('?' * len(setups))}))")
             params += [seg, *setups]
     cond = "(" + " OR ".join(parts) + ")"
+    lo = g.live_only
+    if lo.enabled:      # 21 Dec 2026: from ``since`` only the listed books / setups are live
+        live, live_params = [], []
+        for seg, setups in sorted(lo.books.items()):
+            if setups:
+                live.append(f"(segment = ? AND setup IN ({', '.join('?' * len(setups))}))")
+                live_params += [seg, *setups]
+            else:
+                live.append("segment = ?")
+                live_params.append(seg)
+        listed = "(" + (" OR ".join(live) or "0") + ")"
+        if lo.since:
+            cond = f"((signal_date < ? AND {cond}) OR (signal_date >= ? AND NOT {listed}))"
+            params = [lo.since, *params, lo.since, *live_params]
+        else:
+            cond, params = f"(NOT {listed})", live_params
     return (cond if book == "shadow" else f"NOT {cond}"), tuple(params)
 
 

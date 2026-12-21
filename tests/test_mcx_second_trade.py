@@ -1,5 +1,6 @@
 """Half-size second MCX trade before breakeven + momentum live at half risk (10 Dec 2026)."""
 
+from tests._support import LineUpBeforeDec21
 import unittest
 
 from backend.decision.config import available_rule_sets, get_config, use_config
@@ -10,7 +11,7 @@ def row(sym="GOLDM", seg="mcx", **kw):
     return {"symbol": sym, "segment": seg, "stages": [], **kw}
 
 
-class SecondTradeTests(unittest.TestCase):
+class SecondTradeTests(LineUpBeforeDec21, unittest.TestCase):
     def test_live_switches(self):
         self.assertEqual(selection.second_trade("mcx"), {"enabled": True, "size_mult": 0.5})
         self.assertIsNone(selection.second_trade("stock_futures"))

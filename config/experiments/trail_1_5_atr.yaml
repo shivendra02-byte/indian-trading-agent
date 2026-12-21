@@ -118,7 +118,7 @@ global:
     prompt_daily_bars: 60          # 9 Dec 2026: price history the AI sees (was 20 daily / 12 intraday)
     prompt_intraday_bars: 30
     shadow_ideas:                  # 7 Dec 2026: shadow-strategy trades sent as labelled ideas (rules only, unproven; no limits, no stop-move messages)
-      enabled: true
+      enabled: false               # 21 Dec 2026: off — shadow books are tracked only, no Telegram
       max_per_day: 4
       max_per_scan: 1
       exclude: [fhm, sweep_trend, sweep_range, winner_dip, lowvol_mom, pullback_wide, rsi14_fade, rsi2_fade]   # 9 Dec 2026: first-half-hour momentum is shadow but not sent as an idea; 14 Dec: nor the liquidity sweep (quiet shadow) nor the books moved to shadow after batch #3
@@ -162,14 +162,23 @@ global:
     - rsi2_fade                    # the same with RSI 2 at 10/90 (Connors-style), side by side
     - cash_swing                   # 4 Dec 2026 trim: flat before costs (batch #1: 45 trades, 0.00R) → shadow until a trimmed version proves itself
     - sweep_trend                  # 14 Dec 2026: liquidity sweep + reclaim (stock futures, MCX), shadow until backtested
-    - sweep_range
-    - winner_dip                   # 14 Dec 2026 (batch #3, 2023-2026 after costs): 389 trades, -0.137R, negative every year -> shadow
+    - sweep_range                  # 21 Dec 2026: sweep_range and winner_dip live again via global.live_only;
+    - winner_dip                   #   kept here so their earlier records stay labelled shadow
     - lowvol_mom                   # 14 Dec 2026 (batch #3): 117 trades, -0.184R, negative every year -> shadow
   shadow_setups_by_book:           # 14 Dec 2026: shadow in one book only (other books keep the setup live)
     stock_futures:
       - pullback_wide              # batch #3: 74 trades, 16% wins, -0.49R (index futures / MCX keep it)
       - rsi14_fade                 # batch #3 RSI fade on stock futures: 234 trades, -0.07R (MCX keeps it)
       - rsi2_fade
+  live_only:                       # 21 Dec 2026 (asked): ONLY these books / setups are live (AI review + Telegram).
+    enabled: true                  # Everything else is shadow: still scanned and tracked, never reviewed or alerted.
+    since: "2026-12-21"            # records before this day keep the label they had
+    books:                         # journal segment (or momentum / option_spreads) -> live setups ([] = all)
+      option_spreads: []
+      winner_dip: []
+      stock_futures: [sweep_range]
+      mcx: [sweep_range]
+                                   # live research books (config/research.yaml): trend_ewma, tsmom_metals, trend_4h
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
     interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
     atr_period: 14
@@ -294,7 +303,7 @@ instruments:
     shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
-    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4, soft_alert_min_score: 80, soft_alerts_per_day: 3}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+    near_miss: {enabled: true, min_score: 55, alert: false, max_per_scan: 1, max_alerts_per_day: 4, soft_alert_min_score: 80, soft_alerts_per_day: 3}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
                                    # checks is journaled as near_miss and alerted as a watch idea (rules only)
     blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
@@ -400,7 +409,7 @@ instruments:
     shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the 3-day hold no longer blocks the NSE scan (named in the alert)
     enabled: true
-    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4, soft_alert_min_score: 80, soft_alerts_per_day: 3}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+    near_miss: {enabled: true, min_score: 55, alert: false, max_per_scan: 1, max_alerts_per_day: 4, soft_alert_min_score: 80, soft_alerts_per_day: 3}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
                                    # checks is journaled as near_miss and alerted as a watch idea (rules only)
     blocked_setups: [{setup: breakout, directions: [long], regimes: [SIDEWAYS]}]   # agreed 2 Dec 2026: breakout longs in a SIDEWAYS NIFTY lost 59R over ~200 trades in backtests #39/#43/#41; still shadow-tracked
     selection_mode: scored         # 2 Dec 2026: 1 valid setup in 10 days on strict rules — HTF/confirmation/regime misses now cost score points (as cash swing); safety filters stay hard
@@ -430,7 +439,7 @@ instruments:
     reversal: *reversal_intraday
   mcx:
     enabled: true
-    near_miss: {enabled: true, min_score: 55, alert: true, max_per_scan: 1, max_alerts_per_day: 4, soft_alert_min_score: 80, soft_alerts_per_day: 3}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
+    near_miss: {enabled: true, min_score: 55, alert: false, max_per_scan: 1, max_alerts_per_day: 4, soft_alert_min_score: 80, soft_alerts_per_day: 3}   # 7 Dec 2026: a setup that failed only the higher-timeframe / regime-permission / confirmation
                                    # checks is journaled as near_miss and alerted as a watch idea (rules only)
     add_after_breakeven: true      # 7 Dec 2026: a 2nd trade on the same commodity once the 1st trade's stop is at breakeven or better
     second_trade: {enabled: true, size_mult: 0.5}   # 10 Dec 2026 (live): one more trade on a commodity before the first reaches breakeven, at half risk; max 2 open per commodity

@@ -71,10 +71,10 @@ def _scans(conn, date_from: str, date_to: str, g) -> list[dict]:
         label, shadow_scan = SCANS.get(seg, (seg, True))
         checked = valid_live = valid_shadow = shortlisted = 0
         reasons: Counter = Counter()
-        for c in conn.execute("SELECT setup, valid, shortlisted, reject_reason FROM scan_candidates "
+        for c in conn.execute("SELECT setup, valid, shortlisted, reject_reason, signal_date FROM scan_candidates "
                               "WHERE segment = ? AND signal_date BETWEEN ? AND ?", (seg, date_from, date_to)):
             checked += 1
-            shadow = shadow_scan or g.is_shadow(seg, c["setup"])
+            shadow = shadow_scan or g.is_shadow(seg, c["setup"], on=c["signal_date"])
             if c["valid"]:
                 if shadow:
                     valid_shadow += 1
@@ -99,10 +99,10 @@ def _books(conn, date_from: str, date_to: str, g) -> list[dict]:
     if not _table_exists(conn, "trade_journal"):
         return []
     books: dict[str, dict] = {}
-    for r in conn.execute("SELECT segment, setup, symbol, signal_ts, decision, panel, panel_decision, reject_reason "
+    for r in conn.execute("SELECT segment, setup, symbol, signal_ts, signal_date, decision, panel, panel_decision, reject_reason "
                           "FROM trade_journal WHERE signal_date BETWEEN ? AND ? ORDER BY signal_ts DESC",
                           (date_from, date_to)):
-        if g.is_shadow(r["segment"], r["setup"]) or r["segment"] not in BOOKS:
+        if g.is_shadow(r["segment"], r["setup"], on=r["signal_date"]) or r["segment"] not in BOOKS:
             continue
         b = books.setdefault(r["segment"], {
             "segment": r["segment"], "label": BOOKS[r["segment"]], "candidates": 0, "shortlisted": 0,

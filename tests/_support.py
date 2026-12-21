@@ -179,3 +179,28 @@ class RelativeStrengthOff:
         p = mock.patch.object(rel_strength, "settings", lambda extra: {**real(extra), "enabled": False})
         p.start()
         self.addCleanup(p.stop)
+
+
+class LineUpBeforeDec21:
+    """21 Dec 2026: only six books stay live (``global.live_only``); futures and MCX setups, the momentum
+    book and the cash books went to shadow, and shadow ideas and near-miss alerts were switched off.
+    Tests of that earlier live behaviour switch the line-up back for the test."""
+    def setUp(self):
+        super().setUp()
+        from backend.decision.config import get_config
+        cfg = get_config()
+        g = cfg.global_
+        saved = [(g.live_only, "enabled", g.live_only.enabled),
+                 (g.ai_panel.shadow_ideas, "enabled", g.ai_panel.shadow_ideas.enabled)]
+        g.live_only.enabled = False
+        g.ai_panel.shadow_ideas.enabled = True
+        for name in ("stock_futures", "index_futures", "mcx"):
+            near = getattr(cfg.instruments[name], "near_miss", None)
+            if isinstance(near, dict):
+                saved.append((near, "alert", near.get("alert")))
+                near["alert"] = True
+        for obj, key, value in saved:
+            if isinstance(obj, dict):
+                self.addCleanup(obj.__setitem__, key, value)
+            else:
+                self.addCleanup(setattr, obj, key, value)

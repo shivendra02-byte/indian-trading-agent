@@ -247,7 +247,7 @@ def _rupees_per_r(rows: list[dict]) -> dict:
 def _is_shadow_strategy(rec: dict) -> bool:
     """Setups in ``global.shadow_strategies`` (ORB, NIFTY options, reversal, VCP …): tracked,
     never reviewed or alerted, so never part of the paper book (30 Nov 2026)."""
-    return get_config().global_.is_shadow(rec["segment"], rec.get("setup"))
+    return get_config().global_.is_shadow(rec["segment"], rec.get("setup"), on=rec.get("signal_date"))
 
 
 def _book(rec: dict) -> str:
@@ -415,7 +415,7 @@ def _adherence(start: date, end: date) -> dict:
     g = get_config().global_
     rows = list_records("decision = 'approved' AND signal_date BETWEEN ? AND ?",
                         (start.isoformat(), end.isoformat()), limit=100_000)
-    approved = [r for r in rows if not g.is_shadow(r["segment"], r.get("setup"))]
+    approved = [r for r in rows if not g.is_shadow(r["segment"], r.get("setup"), on=r.get("signal_date"))]
     per_day = Counter(r["signal_date"] for r in approved)
     issues = []
     for day, n in sorted(per_day.items()):
@@ -658,8 +658,8 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         f"when 'evidence' is true (at least {MIN_SAMPLE} trades on at least {MIN_DAYS} days); otherwise say 'too few "
         "trades or days'. Sharpe/Sortino/Calmar are null until a group is evidence: don't mention them then. "
         "'other_books' = the live books kept outside the journal, so not in 'books': option_spreads, momentum and "
-        "trend_ewma (live, the owner was told), *_tracked and *_trial (never alerted), and live_total = paper + all "
-        "three ('week' and 'rolling'). Always say how option spreads, momentum and trend_ewma did, and give live_total "
+        "trend_ewma, tsmom_metals and trend_4h (live research books, the owner was told), *_tracked and *_trial "
+        "(never alerted), and live_total = paper + all the live ones ('week' and 'rolling'). Always say how option spreads, momentum and trend_ewma did, and give live_total "
         "in rupees, not R (1R is a different amount in each book; spreads and momentum are before costs). trend_ewma "
         "holds trades for weeks and wins under half of them, so a losing week is normal. The evidence rule applies. "
         "'all' = every closed record of every journal book (paper + shadow + trials) mixed: never judge the rules on it. "

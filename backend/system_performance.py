@@ -26,7 +26,8 @@ def load() -> tuple[list[dict], dict[str, int]]:
              "r": r.get("pnl_r"), "pnl": r.get("pnl_rupees"), "status": r["track_status"]}
             for r in list_records("decision IN ('approved', 'shortlisted') AND track_status IN ('open', 'closed')", limit=100_000)
             if was_alerted(r)]
-    names = {"option_spreads": "Option spreads", "momentum": "Momentum", "trend_ewma": "EWMA 20/250 trend"}
+    names = {"option_spreads": "Option spreads", "momentum": "Momentum", "trend_ewma": "EWMA 20/250 trend",
+             "tsmom_metals": "Momentum, gold + silver", "trend_4h": "4H trend crossover"}
     rows += [{"book": names[r["book"]], "symbol": r["symbol"], "setup": r["setup"], "direction": r["direction"],
               "exit": str(r.get("exit_ts") or "")[:10], "reason": r.get("exit_reason"), "r": r.get("pnl_r"),
               "pnl": r.get("pnl_rupees"), "status": r["status"]}

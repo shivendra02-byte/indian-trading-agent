@@ -36,7 +36,7 @@ class TokenRequest(BaseModel):
 def overview():
     runs = engine.list_runs()
     return {"runs": runs, "latest": engine.get_run(runs[0]["id"]) if runs else None, "challengers": promote.list_all(),
-            "strategies": [{"key": k, "label": s["label"]} for k, s in STRATEGIES.items()],
+            "strategies": [{"key": k, "label": STRATEGIES[k]["label"]} for k in engine.active_strategies()],
             "github_ready": bool(promote.token()), "busy": engine.busy()}
 
 

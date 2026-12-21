@@ -3,6 +3,7 @@ higher-timeframe reasons."""
 
 from __future__ import annotations
 
+from tests._support import LineUpBeforeDec21
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -87,7 +88,7 @@ class ExpansionSetupTests(unittest.TestCase):
             expansion.params({"close_position": 1.0})
 
 
-class LiveRulesTests(unittest.TestCase):
+class LiveRulesTests(LineUpBeforeDec21, unittest.TestCase):
     def test_live_on_mcx_and_baseline_off(self):
         from backend.decision.config import get_config, use_config
         self.assertEqual(expansion.config_for(get_config().instrument("mcx").model_extra)["regimes"], ["UNSTABLE"])

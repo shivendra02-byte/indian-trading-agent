@@ -208,6 +208,9 @@ strategies:
       from: "2026-12-11"           # decisions / entries / exits on or after this date are sent; trades open
                                    # when alerts start are sent once as "already open"
       stop_move_r: 0.25            # "move your stop" when the trailing stop moves ≥ this many R in favour
+    live:                          # 21 Dec 2026 (asked): a live paper book like EWMA — Today's P&L, weekly review
+      enabled: true
+      from: "2026-12-21"
 
   # Volatility breakout / Donchian squeeze expansion (asked 14 Dec 2026): commodities compress into tight
   # ranges, then a range break runs for days. Daily bars of the five MCX minis (10 years of history in the
@@ -367,6 +370,13 @@ strategies:
     max_open_positions: 4          # 30 Nov 2026: whole book (NSE + MCX), research post-mortem
     long_enabled: true
     short_enabled: true
+    alerts:                        # 21 Dec 2026 (asked): live with Telegram — filled, move your stop, closed
+      enabled: true                # (no "enter at the next open" message: a 4H cross fills at the next 1H open)
+      from: "2026-12-21"
+      stop_move_r: 0.25
+    live:                          # live paper book: Today's P&L and the weekly review, ₹ at 1% risk
+      enabled: true
+      from: "2026-12-21"
 
   # Qureshi & Zaman (2024): pairs chosen by maximum-weight matching (each stock in one pair),
   # robust q-score (median / interquartile range) of the regression spread.

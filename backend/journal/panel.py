@@ -818,7 +818,7 @@ def ai_comparison(date_from: str | None = None, date_to: str | None = None) -> d
         where += " AND signal_date <= ?"
         params.append(date_to)
     rows = [r for r in dedupe_same_trade(list_records(where, tuple(params), limit=5000))
-            if not cfg.is_shadow(r["segment"], r.get("setup"))]
+            if not cfg.is_shadow(r["segment"], r.get("setup"), on=r.get("signal_date"))]
     groups: dict[str, list[dict]] = {"ai_approved": [], "ai_rejected": [], "shadow_approved": [],
                                      "shadow_rejected": [], "not_reviewed": []}
     for r in rows:
