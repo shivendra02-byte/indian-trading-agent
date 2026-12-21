@@ -249,6 +249,7 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                                    "vol_market": (c.get("vol") or {}).get("market")} if c.get("vol") else {})}
                         lot_risk = c["risk_per_unit"] * vpp[name]
                         row["lot_risk"] = round(lot_risk)
+                        row["vol_ratio"] = c.get("vol_ratio")   # 21 Dec 2026: same-hour volume ÷ its average
                         cap_note = None
                         is_second = False
                         if rs == "before":
@@ -324,6 +325,21 @@ def stats(rs: list[float]) -> dict:
             "pf": round(sum(wins) / gross_loss, 2) if gross_loss > 0 else None}
 
 
+VOLUME_BANDS = (1.5, 2.0, 3.0)
+
+
+def volume_band(ratio) -> str:
+    """``vol <1.5x`` / ``vol 1.5-2x`` / ``vol 2-3x`` / ``vol >=3x``; ``vol n/a`` when not measured."""
+    if ratio is None:
+        return "vol n/a"
+    lo = None
+    for edge in VOLUME_BANDS:
+        if ratio < edge:
+            return f"vol <{edge:g}x" if lo is None else f"vol {lo:g}-{edge:g}x"
+        lo = edge
+    return f"vol >={lo:g}x"
+
+
 def summary(res: dict) -> dict:
     """Per rule set: closed traded signals overall and by symbol / session / regime / exit, plus hold hours."""
     out = {}
@@ -346,6 +362,8 @@ def summary(res: dict) -> dict:
         sized = ([r["pnl_r"] * float(r.get("size_mult") or 1.0) for r in closed]
                  if any(r.get("size_mult") is not None for r in closed) else [])
         seconds = [r["pnl_r"] for r in closed if r.get("second_trade")]
+        for r in closed:          # 21 Dec 2026: does a higher volume minimum help? (the 2.0x question)
+            groups["volume"][f"{r['setup']} {volume_band(r.get('vol_ratio'))}"].append(r["pnl_r"])
         for r in closed:
             if r.get("vol"):
                 groups["vol_state"][f"own {r['vol']} | daily {r.get('vol_market') or '?'}"].append(r["pnl_r"])
@@ -356,7 +374,7 @@ def summary(res: dict) -> dict:
                    "blocked": stats(blocked), "add_ons": stats(add_ons), "second_trades": stats(seconds),
                    "shadow_by_setup": {k: stats(v) for k, v in sorted(shadow.items())},
                    **{f"by_{k}": {g: stats(v) for g, v in sorted(groups[k].items())} for k in
-                      ("symbol", "session", "regime", "exit_reason", "vol_state")}}
+                      ("symbol", "session", "regime", "exit_reason", "vol_state", "volume")}}
     return out
 
 
@@ -380,14 +398,14 @@ def _print(res: dict, show_rejects: bool, show_signals: bool = False) -> None:
         print(f"    of the trades, half-size second trades (R before the 0.5x): {_fmt(s['second_trades'])}")
         if s.get("closed_sized"):
             print(f"    sized (R x size multiplier: volatility state, half-size second trades): {_fmt(s['closed_sized'])}")
-        for key in ("symbol", "session", "regime", "exit_reason", "vol_state"):
+        for key in ("symbol", "session", "regime", "exit_reason", "vol_state", "volume"):
             for g, st in s[f"by_{key}"].items():
                 print(f"    {key:<11} {g:<22} {_fmt(st)}")
         if show_signals:
             for r in (r for r in res["signals"] if r["rule_set"] == rs):
                 print(f"{r['signal_ts']} {r['symbol']:<10} {r['direction']:<5} {r['setup']:<10} {r['regime']:<16} "
                       f"{r['session']:<10} entry {r['entry']} stop {r['stop']} ({r['stop_atr']} ATR) target {r['target']} "
-                      f"RR {r['rr']} score {r['score']} | lot risk ₹{r['lot_risk']:,} | {r['result']}"
+                      f"RR {r['rr']} score {r['score']} vol {r.get('vol_ratio') if r.get('vol_ratio') is not None else 'n/a'}x | lot risk ₹{r['lot_risk']:,} | {r['result']}"
                       + (f" | {r['daily_context']}" if r.get("daily_context") else ""))
         if show_rejects:
             print(f"--- {rs}: most common rejections ---")
