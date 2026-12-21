@@ -48,6 +48,85 @@ type PortfolioReport = {
   lot_risk?: Record<string, LotRiskRow>;
 };
 type CompareRow = { book: string; book_r?: RStats; test_book_r?: RStats; error?: string };
+// 21 Dec 2026: breakout study (Donchian rules vs the TTM squeeze)
+type StudyRow = {
+  label: string;
+  all: RStats;
+  train?: RStats;
+  test?: RStats;
+  by_symbol: Record<string, { all: RStats; train?: RStats; test?: RStats }>;
+  by_direction: Record<string, RStats>;
+};
+type BuyHold = Record<string, { all: number | null; train: number | null; test: number | null }>;
+type HourlyStudy = { from?: string | null; all?: RStats; by_symbol?: Record<string, { all: RStats }>; double_costs?: RStats; error?: string };
+
+function StudyTables({ variants, buyHold, hourly, doubleCosts, riskPct }: {
+  variants: Record<string, StudyRow>;
+  buyHold?: BuyHold;
+  hourly?: HourlyStudy;
+  doubleCosts?: RStats;
+  riskPct?: number;
+}) {
+  const rows = Object.values(variants);
+  const pct = (r?: RStats) => (r && r.n ? `${num((r.total_r ?? 0) * (riskPct ?? 1), 1)}%` : "—");
+  return (
+    <details open>
+      <summary className="cursor-pointer text-xs text-muted-foreground">
+        Rules compared — judge on the test (unseen) rows; R after costs
+      </summary>
+      <div className="mt-2 space-y-3">
+        <StatsTable rows={rows.map((r) => [`${r.label}${r.test ? " · test" : ""}`, r.test ?? r.all] as [string, RStats])} />
+        <details>
+          <summary className="cursor-pointer text-xs text-muted-foreground">All years, before the split, longs and shorts</summary>
+          <StatsTable
+            rows={rows.flatMap((r) => [
+              [`${r.label} · all`, r.all] as [string, RStats],
+              ...(r.train ? [[`${r.label} · before split`, r.train] as [string, RStats]] : []),
+              ...Object.entries(r.by_direction).map(([d, z]) => [`${r.label} · ${d}`, z] as [string, RStats]),
+            ])}
+          />
+        </details>
+        <details>
+          <summary className="cursor-pointer text-xs text-muted-foreground">Per market, against buy-and-hold</summary>
+          <table className="mt-1 w-full text-xs">
+            <thead className="text-muted-foreground">
+              <tr>
+                <th className="py-1 pr-3 text-left font-normal">Market</th>
+                {rows.map((r) => <th key={r.label} className="py-1 pr-3 text-right font-normal">{r.label}</th>)}
+                <th className="py-1 text-right font-normal">Buy and hold</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(buyHold ?? {}).map(([sym, bh]) => (
+                <tr key={sym} className="border-t">
+                  <td className="py-1 pr-3">{sym}</td>
+                  {rows.map((r) => (
+                    <td key={r.label} className="py-1 pr-3 text-right">{pct(r.by_symbol[sym]?.all)}</td>
+                  ))}
+                  <td className="py-1 text-right">{bh.all == null ? "—" : `${num(bh.all, 1)}%`}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Rules: total R × {riskPct ?? 1}% risk per trade, not compounded. Buy and hold: % change of the
+            continuous series, no leverage, no roll costs.
+          </p>
+        </details>
+        <StatsTable
+          rows={[
+            ["TTM squeeze, costs doubled", doubleCosts],
+            ...(hourly?.all ? ([[`TTM squeeze on 1H (from ${hourly.from ?? "—"})`, hourly.all]] as [string, RStats][]) : []),
+            ...Object.entries(hourly?.by_symbol ?? {}).map(([sym, z]) => [`1H · ${sym}`, z.all] as [string, RStats]),
+            ...(hourly?.double_costs ? ([["1H, costs doubled", hourly.double_costs]] as [string, RStats][]) : []),
+          ]}
+          minSample={30}
+        />
+        {hourly?.error && <p className="text-xs text-muted-foreground">1H: {hourly.error}</p>}
+      </div>
+    </details>
+  );
+}
 
 export function LotRiskTable({ rows, capital }: { rows?: Record<string, LotRiskRow>; capital?: number }) {
   if (!rows || !Object.keys(rows).length) return null;
@@ -189,6 +268,7 @@ export function BacktestCard({
   const portfolio = s?.extra?.portfolio as PortfolioReport | undefined;
   const byMarket = s?.extra?.by_market as Record<string, RStats> | undefined;
   const compare = s?.extra?.compare as CompareRow[] | undefined;
+  const studyVariants = s?.extra?.variants as Record<string, StudyRow> | undefined;
 
   return (
     <Card>
@@ -404,6 +484,15 @@ export function BacktestCard({
                   </tbody>
                 </table>
               </details>
+            )}
+            {studyVariants && (
+              <StudyTables
+                variants={studyVariants}
+                buyHold={s?.extra?.buy_hold as BuyHold | undefined}
+                hourly={s?.extra?.hourly as HourlyStudy | undefined}
+                doubleCosts={s?.extra?.ttm_double_costs as RStats | undefined}
+                riskPct={s?.extra?.risk_pct as number | undefined}
+              />
             )}
             {improvements && improvements.length > 0 && (
               <details open>

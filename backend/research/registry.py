@@ -61,6 +61,11 @@ def _entries() -> dict[str, dict]:
     except ImportError:
         pass
     try:
+        from backend.research import breakout_study
+        out["breakout_study"] = breakout_study.entry()
+    except ImportError:
+        pass
+    try:
         from backend.research import pairs
         out["pairs_stocks"] = pairs.entry("pairs_stocks")
         out["pairs_metals"] = pairs.entry("pairs_metals")
