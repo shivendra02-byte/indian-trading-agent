@@ -661,7 +661,19 @@ instruments:
       stop_pct: 50                 # stop when it has lost half the debit (1R)
     v2:                            # agreed 4 Dec 2026: SHADOW multi-timeframe spreads (backend/options/spread_v2.py)
       enabled: true                # own table option_spreads_shadow: never alerted, never in the live limits / P&L
-      variants: ["2h_daily"]       # 22 Dec 2026: the 2h book retired (2h_daily = 2h + the daily-regime veto, the best in the ablation); 1h dropped 4 Dec
+      variants: ["2h_daily", "mr_a", "mr_b"]   # 22 Dec 2026: the 2h book retired (2h_daily = 2h + the daily-regime veto, the best in the ablation); 1h dropped 4 Dec; mr_a / mr_b = mean reversion (below)
+      mean_reversion:              # 22 Dec 2026: SHADOW mean-reversion books mr_a / mr_b, recorded live only (no backtest)
+        ema: 20                    # previous 1H close >= 1.5 x 1H ATR(14) beyond the 1H EMA20 = stretched ...
+        atr_period: 14
+        stretch_atr: 1.5           # ... then a 1H close back inside that band with a candle against the stretch
+        bb_period: 20              # mr_b only: the stretched bar's Bollinger(20, 2) %B >= 0.95 (<= 0.05 below)
+        bb_std: 2.0
+        pct_b_high: 0.95
+        pct_b_low: 0.05
+        min_bars: 60
+        min_credit_ratio_single: 0.12   # as the live spreads; upside stretch -> bear call, downside -> bull put (credit only)
+        regime_flip_exit: false    # counter-trend by design: exits are take profit / stop / a 1H close beyond the stretch extreme / the day before expiry
+        ai_reviews_per_day: 0      # rules only
       no_debit: [bull_call]        # 4 Dec 2026 trim: bull calls lost in every v2 book (batch #1: 7 trades ≈ −1.4R each) → keep the bull put instead
       symbols: [NIFTY, SENSEX]     # SENSEX is timed on NIFTY's bars (as live)
       regime:                      # label of each completed regime-timeframe bar

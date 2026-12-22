@@ -20,7 +20,7 @@ class LiveConfigTests(unittest.TestCase):
         self.assertTrue(mcx["enabled"])
         self.assertEqual(len(mcx["variants"]), 2)          # the merge kept the MCX settings
         self.assertEqual(nifty_options.settings()["setups"], [])
-        self.assertEqual(v2()["variants"], ["2h_daily"])
+        self.assertEqual(v2()["variants"], ["2h_daily", "mr_a", "mr_b"])   # MR books added the same day
 
     def test_retired_books(self):
         from backend.retire import retired_books
