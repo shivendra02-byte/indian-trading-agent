@@ -53,6 +53,21 @@ class WinnerDipTests(unittest.TestCase):
                      "low": prev["close"] * 0.999, "close": prev["high"] * 1.008, "volume": 1_000_000})
         self.assertFalse(w.candidate(bars, cfg)["valid"])
 
+    def test_stop_goes_under_a_lower_low_on_the_signal_day(self):
+        from backend.signals import winner_dip as w
+        cfg = w.settings()
+        before = w.candidate(dip_bars(), cfg)
+        bars = dip_bars()
+        low = before["pattern"]["dip_low"] * 0.995            # the signal day undercuts the dip, then closes up
+        bars[-1] = {**bars[-1], "low": low}
+        c = w.candidate(bars, cfg)
+        self.assertTrue(c["valid"], c.get("reject_reason"))
+        self.assertEqual(c["pattern"]["dip_low"], before["pattern"]["dip_low"])   # the dip itself is unchanged
+        self.assertAlmostEqual(c["stop"], low - cfg["stop_buffer_atr"] * c["atr"], places=1)
+        self.assertLess(c["stop"], low)
+        bars[-1] = {**bars[-1], "low": before["entry"] * 0.90}                    # too wide now: no trade
+        self.assertIn("stop", w.candidate(bars, cfg)["reject_reason"])
+
     def test_find_all_matches_the_live_check(self):
         from backend.signals import winner_dip as w
         cfg = w.settings()
