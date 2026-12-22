@@ -122,6 +122,31 @@ strategies:
       enabled: true
       from: "2026-12-17"           # trades still open on this day, or opened later, count as live
 
+  # EWMA 20/250, longs only (asked 22 Dec 2026): the live trend_ewma rules without its shorts, side by side
+  # with the live book. Auto-Tune run 3 (2018-2026): 147 trades +50.7R, drawdown 5.6R, against 186 trades
+  # +33.5R, 11.5R for both sides; shorts alone lost in both halves (46 trades, -20.6R). Picked after seeing
+  # the later results, so it is on trial. Compare trades entered from 2026-12-22 with trend_ewma's.
+  ewma_long:
+    enabled: true
+    label: "Trend book — EWMA 20/250, longs only (shadow)"
+    model: trend_ewma
+    compare_to: trend_ewma         # a comparison copy: left out of "Exposure by market" and "Already held in"
+    instruments: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI, NIFTY, BANKNIFTY]
+    fast: 20
+    slow: 250
+    atr_period: 33
+    entry_buffer_atr: 1.0
+    stop_atr: 5.0
+    exit_rule: stop_and_signal_off
+    exit_check: intrabar
+    target_r: 3.0
+    long_enabled: true
+    short_enabled: false
+    warmup_bars: 300
+    max_gap_days: 10
+    alerts:
+      enabled: false
+
   # The EWMA 20/250 book on gold and silver in MCX micro contracts (asked 18 Dec 2026, long and short):
   # same rules as trend_ewma on the daily chart, but sized in the smallest contract so a trade risks about
   # 1% of capital. R here = rupees after costs ÷ 1% of capital. Research only: no alerts until you decide.

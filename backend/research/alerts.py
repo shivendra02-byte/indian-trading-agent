@@ -252,8 +252,10 @@ def also_held(key: str, symbol: str, open_trades: list[dict] | None = None) -> s
     from backend.research import journal
     rows = open_trades if open_trades is not None else journal.list_trades(status="open", limit=5000)
     strategies = rcfg.load().get("strategies") or {}
+    copies = {k for k, s in strategies.items() if (s or {}).get("compare_to")}   # shadow copies are not another bet
     found = sorted({f"{(strategies.get(t['strategy']) or {}).get('label', t['strategy'])} {t['direction']}"
                     for t in rows if t.get("symbol") == symbol and t.get("strategy") != key
+                    and t.get("strategy") not in copies
                     and t.get("status", "open") == "open"})
     if not found:
         return None

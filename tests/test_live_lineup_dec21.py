@@ -75,7 +75,7 @@ class ResearchBooksTests(unittest.TestCase):
         for key in LABELS:
             self.assertTrue(live_from(key), key)
             self.assertTrue(rcfg.strategy(key)["alerts"]["enabled"], key)
-        for key in ("tsmom", "donchian_squeeze", "trend_portfolio", "ewma_micro", "ma_cross_1h", "donchian_1h"):
+        for key in ("tsmom", "donchian_squeeze", "trend_portfolio", "ewma_micro", "ewma_long", "ma_cross_1h", "donchian_1h"):
             self.assertFalse((rcfg.strategy(key).get("alerts") or {}).get("enabled"), key)
             self.assertIsNone(live_from(key), key)
 

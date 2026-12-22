@@ -49,6 +49,11 @@ export default function ResearchTrendPage() {
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
+        strategy="ewma_long"
+        description="SHADOW since 22 Dec 2026: the live EWMA 20/250 rules above without the short trades, tracked side by side. No alerts, not in Today's P&L. In Auto-Tune run 3 (2018–2026) longs only made +50.7R with a 5.6R drawdown against +33.5R and 11.5R for both sides, but it was picked after seeing those results, in years when gold, silver and the indices mostly rose. Compare only trades entered from 22 Dec 2026. The two books differ by about five short trades a year, so the comparison is slow."
+        gridKeys={["fast", "slow", "entry_buffer_atr", "trail_atr"]}
+      />
+      <StrategyPanel
         strategy="ewma_micro"
         description="The EWMA 20/250 rules on the MCX daily chart for gold and silver, long and short, traded in the smallest contracts (GOLDPETAL, SILVERMIC) instead of GOLDM / SILVERM: one mini lot risks 25–43% of ₹10 lakh at the 5 ATR stop, a micro lot a small fraction of that. Lots = 1% of capital ÷ one micro lot's risk (one lot up to 2% when even one is over 1%, else the trade is skipped). Signals and prices come from the mini contracts' continuous daily series; MCX costs and monthly rolls. R here = rupees ÷ 1% of capital. Research only, no alerts: run the backtest from 2018 with a 2023 split and compare it with the mini-lot line under the contract table."
         gridKeys={["fast", "slow", "stop_atr", "trail_atr"]}
