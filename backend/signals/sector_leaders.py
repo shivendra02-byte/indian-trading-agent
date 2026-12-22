@@ -159,7 +159,7 @@ def detect_at(bars: Sequence[dict], s: dict, t: int, cfg: dict, ctx: dict | None
             "rs_sector_pct": round(ctx["rs_sector"], 2),
             "rs_nifty_pct": None if ctx.get("rs_nifty") is None else round(ctx["rs_nifty"], 2),
             "sector_rank": ctx["rank"][0], "sector_count": ctx["rank"][1],
-            "dip_low": round(dip_low, 2), "dip_bar": str(bars[lo_i]["ts"])[:10],
+            "dip_low": round(dip_low, 2), "stop_low": round(min(dip_low, bars[t]["low"]), 2), "dip_bar": str(bars[lo_i]["ts"])[:10],
             "depth_atr": round((top - dip_low) / a, 2),
             "trigger_volume": round(vols[t] / avg, 2) if avg else None,
             "close_in_range": round((bars[t]["close"] - bars[t]["low"]) / rng, 2) if rng else 1.0}
@@ -185,7 +185,8 @@ def _build(bars: Sequence[dict], s: dict, t: int, cfg: dict, regime: str | None,
     if not p["found"]:
         return {**base, "reject_reason": p["reason"], "stages": [stage("setup", "fail", p["reason"])]}
     a, entry = s["atr"][t], bars[t]["close"]
-    risk = max(entry - (p["dip_low"] - cfg["stop_buffer_atr"] * a), cfg["min_stop_atr"] * a)
+    # 22 Dec 2026 (ABDL): the signal bar can make a lower low than the dip before it; the stop goes under both
+    risk = max(entry - (p["stop_low"] - cfg["stop_buffer_atr"] * a), cfg["min_stop_atr"] * a)
     why = None
     if risk > cfg["max_stop_atr"] * a:
         why = f"stop {risk / a:.1f} ATR away (max {cfg['max_stop_atr']:g})"
