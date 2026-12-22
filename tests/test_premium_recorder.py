@@ -152,8 +152,8 @@ class PremiumSummaryTests(unittest.TestCase):
 
     def test_nifty_options_batch_headline_is_not_empty(self):
         from backend.backtest.engine import _nifty_option_setups
-        # 21 Dec 2026: the two old books + the eight v2 pullback books (opt_orb dropped)
-        self.assertEqual(len(_nifty_option_setups()), 10)
+        # 22 Dec 2026: only the eight v2 pullback books (the old books retired)
+        self.assertEqual(len(_nifty_option_setups()), 8)
 
 
 if __name__ == "__main__":

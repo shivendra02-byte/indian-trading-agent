@@ -35,21 +35,17 @@ from backend.metrics import risk_metrics
 log = logging.getLogger(__name__)
 
 RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say which is which
-    ("winner_dip", "Dip in a winner (daily, cash, shadow)"),
-    ("lowvol_mom", "Low-vol momentum portfolio (monthly, cash, shadow)"),
-    ("cash_swing", "Cash swing (daily, cash, shadow)"),
+    ("winner_dip", "Dip in a winner (daily, cash, live)"),
     ("sector_leaders", "Sector leaders (trending sector index, top-3 stock, daily, cash, shadow)"),
     ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range / 10-bar breakout live; "
                             "trend pullback shadow; pullback wide retired 18 Dec)"),
     ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY, same setups)"),
-    ("fhm_proxy", "First-half-hour momentum (NIFTY / BANKNIFTY 10-min + MCX 1H, shadow)"),
-    ("rsi_fade_proxy", "RSI fade, stock futures (daily RSI extreme + 200-day filter, 1H entry, shadow)"),
     ("sweep_proxy", "Liquidity sweep + reclaim, stock futures (1H, range, shadow; trend retired)"),
     ("trend_day_proxy", "Trend-day futures (NIFTY / BANKNIFTY + 3 stocks, 10-min, backtest only)"),
 ]
 OTHER_JOBS = [
     ("mcx", "MCX futures (replay, live rules incl. pullback wide / 10-bar breakout)"),
-    ("rsi_fade_mcx", "MCX shadow setups (replay: RSI fade, liquidity sweep)"),
+    ("rsi_fade_mcx", "MCX setups outside the live line-up (replay: RSI fade, liquidity sweep)"),
     ("option_spreads", "Option spreads (live rules)"),
     ("spreads_v2", "Shadow option spreads v2 / v3"),
     ("momentum", "Momentum book (stock futures, live at half risk)"),
@@ -61,10 +57,13 @@ LABELS = dict(JOBS)
 # Their backtest code is kept (engine.RETIRED_SEGMENTS); they are no longer offered or run here.
 # NIFTY option buying is back as shadow (21 Dec 2026) on the Rule Backtest page only: its eight 5-minute
 # books priced on recorded premiums are too slow and too new for the "every setup" run.
-RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy"}
+# 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
+# (their batch jobs removed; the MCX replay still runs the RSI fade on MCX).
+RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy",
+           "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy"}   # 22 Dec 2026: four more retired
 # Left out of the "every setup" run because it takes too long (16 Dec 2026, every F&O stock on 1H bars);
 # the books are unchanged and still backtest on their own (Rule Backtest page, or ``only``).
-TOO_SLOW = {"stock_futures_proxy", "rsi_fade_proxy", "sweep_proxy"}
+TOO_SLOW = {"stock_futures_proxy", "sweep_proxy"}
 # Costs per side in basis points of the traded value, from config/research.yaml ``cost_bps``
 # (the spread books already include their own cost model; NIFTY option buying is index R only).
 COST_KIND = {"high52": "cash", "winner_dip": "cash", "sector_leaders": "cash", "lowvol_mom": "cash", "fhm_proxy": "index_futures", "cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",

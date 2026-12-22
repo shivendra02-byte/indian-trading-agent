@@ -7,6 +7,7 @@ import { getResearchJournal, getResearchOverview } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/utils";
+import { ExposureCard, type Exposure } from "@/components/research/ExposureCard";
 import {
   ShadowNote, StatsTable, TradesTable, num, tone, type RStats, type ResearchSummary, type ResearchTrade,
 } from "@/components/research/shared";
@@ -31,6 +32,7 @@ export default function ResearchJournalPage() {
   const [summary, setSummary] = useState<ResearchSummary | null>(null);
   const [strategy, setStrategy] = useState<string>("");
   const [status, setStatus] = useState<"" | "open" | "closed">("");
+  const [exposure, setExposure] = useState<Exposure | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -51,9 +53,10 @@ export default function ResearchJournalPage() {
     getResearchJournal(strategy || undefined, status || undefined)
       .then((res) => {
         if (!alive) return;
-        const r = res as { trades: ResearchTrade[]; summary: ResearchSummary };
+        const r = res as { trades: ResearchTrade[]; summary: ResearchSummary; exposure?: Exposure };
         setTrades(r.trades);
         setSummary(r.summary);
+        setExposure(r.exposure ?? null);
       })
       .catch((e) => toast.error(errorMessage(e, "Could not load the research journal")));
     return () => {
@@ -71,6 +74,8 @@ export default function ResearchJournalPage() {
         </p>
         <ShadowNote />
       </div>
+
+      <ExposureCard exposure={exposure} />
 
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-sm">Strategies</CardTitle></CardHeader>

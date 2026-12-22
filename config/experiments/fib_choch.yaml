@@ -233,7 +233,7 @@ instruments:
   stock_options:
     enabled: false                 # excluded from the initial version
   cash_swing:
-    enabled: true
+    enabled: false                 # RETIRED 22 Dec 2026 (shadow since 4 Dec: 0.00R over 45 before costs); settings above (cash universe) still used by the other cash books
     primary_tf: day
     confirmation_tfs: [4h]         # must not be against the trade
     context_tfs: [week, day]

@@ -11,7 +11,7 @@ from unittest import mock
 
 from backend.options import spread_v2 as v2
 from backend.options import spreads
-from tests._support import IsolatedStateTestCase
+from tests._support import IsolatedStateTestCase, RetiredDec22On
 
 
 def bars(closes, start="2026-11-02T09:15:00", minutes=60, wick=5.0):
@@ -170,7 +170,7 @@ class FakeKite:
                 for k in keys if k in self.prices}
 
 
-class ShadowBookTests(IsolatedStateTestCase, unittest.TestCase):
+class ShadowBookTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     NOW = datetime(2026, 12, 4, 11, 1)
 
     def setUp(self):
@@ -317,7 +317,7 @@ class SchedulerTests(unittest.TestCase):
         self.assertNotIn("scan:spreads_v2", scheduler.due_jobs(now, state))
 
 
-class BacktestTests(IsolatedStateTestCase, unittest.TestCase):
+class BacktestTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_runs_on_empty_history(self):
         empty = {"NIFTY": {"h1": [], "m15": [], "m5": [], "daily": []}}
         out = v2.backtest(date(2026, 1, 1), date(2026, 2, 1), data=empty)

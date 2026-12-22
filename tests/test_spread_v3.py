@@ -11,7 +11,7 @@ from unittest import mock
 
 from backend.options import spread_v2 as v2
 from backend.options import spreads
-from tests._support import IsolatedStateTestCase
+from tests._support import IsolatedStateTestCase, RetiredDec22On
 from tests.test_spread_v2 import live_rows, model_chain, synthetic_history
 
 
@@ -160,7 +160,7 @@ class EventOnEntryDayTests(unittest.TestCase):
         self.assertIsNone(spreads._blocked(day, "2026-12-15"))           # backtests / EOD: as before
 
 
-class V3BookTests(IsolatedStateTestCase, unittest.TestCase):
+class V3BookTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     NOW = datetime(2026, 12, 4, 14, 46)
 
     def setUp(self):

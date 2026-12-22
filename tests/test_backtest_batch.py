@@ -7,7 +7,7 @@ from datetime import date, datetime
 from unittest import mock
 from xml.etree import ElementTree as ET
 
-from tests._support import IsolatedStateTestCase
+from tests._support import IsolatedStateTestCase, RetiredDec22On
 from tests.test_nr7 import h, nr7_daily
 from tests.test_signals import make_bars
 
@@ -58,7 +58,7 @@ class WorkbookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(stats([]), {"trades": 0})
 
 
-class BatchRunTests(IsolatedStateTestCase, unittest.TestCase):
+class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_every_job_runs_one_failure_does_not_stop_the_rest_and_one_file_is_made(self):
         from backend.backtest import batch
         calls = []
@@ -112,14 +112,14 @@ class BatchRunTests(IsolatedStateTestCase, unittest.TestCase):
     def test_covers_every_trading_setup(self):
         from backend.backtest import batch
         keys = {k for k, _ in batch.JOBS}
-        self.assertTrue({"cash_swing", "stock_futures_proxy", "index_futures_proxy", "sweep_proxy", "mcx",
+        self.assertTrue({"winner_dip", "stock_futures_proxy", "index_futures_proxy", "sweep_proxy", "mcx",
                          "option_spreads", "spreads_v2", "momentum"} <= keys)
         # 14 Dec 2026: retired books are no longer in the batch
         self.assertFalse(keys & batch.RETIRED)
 
     def test_stock_futures_setups_are_left_out_unless_asked_for(self):
         """16 Dec 2026: the setups on every F&O stock's 1H bars take too long for the every-setup run."""
-        slow = {"stock_futures_proxy", "rsi_fade_proxy", "sweep_proxy"}
+        slow = {"stock_futures_proxy", "sweep_proxy"}   # 22 Dec 2026: the stock-futures RSI fade retired
         from backend.backtest import batch, engine
         started = []
         with mock.patch.object(batch, "threading") as th:

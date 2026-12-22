@@ -170,19 +170,19 @@ export function TradesTable({ trades, showStrategy = false }: { trades: Research
               <td className="py-1 pr-3 font-medium" title={t.legs ? JSON.stringify(t.legs) : ""}>
                 {t.symbol}
                 {typeof t.extra?.size_note === "string" && (
-                  <span className="ml-1 text-[10px] text-amber-600" title={t.extra.size_note}>lot</span>
+                  <>{" "}<span className="text-[10px] text-amber-600" title={t.extra.size_note}>(1 lot)</span></>
                 )}
               </td>
               <td className={`pr-3 ${t.direction === "short" ? "text-red-600" : "text-green-600"}`}>{t.direction}</td>
               <td className="pr-3">
                 {when(t.entry_ts, t.entry_date)}
-                {t.timeframe && <span className="ml-1 text-[10px] text-muted-foreground">{t.timeframe}</span>}
+                {t.timeframe && <>{" "}<span className="text-[10px] text-muted-foreground">({t.timeframe})</span></>}
               </td>
               <td className="pr-3 text-right">{num(t.entry_price)}</td>
               <td className="pr-3 text-right">
                 {num(t.stop)}
                 {t.status === "open" && typeof t.extra?.stop_now === "number" && t.extra.stop_now !== t.stop && (
-                  <span className="block text-[10px] text-muted-foreground">now {num(t.extra.stop_now)}</span>
+                  <>{" "}<span className="block text-[10px] text-muted-foreground">(now {num(t.extra.stop_now)})</span></>
                 )}
               </td>
               <td className="pr-3 text-right">{num(t.target)}</td>

@@ -164,7 +164,7 @@ class BatchCostTests(unittest.TestCase):
             captured["keys"] = thread.call_args.kwargs["args"][4]
         self.assertNotIn("vcp", captured["keys"])
         self.assertNotIn("nr7_proxy", captured["keys"])
-        self.assertIn("cash_swing", captured["keys"])
+        self.assertNotIn("cash_swing", captured["keys"])   # retired 22 Dec 2026
         self.assertIn("momentum", captured["keys"])
 
 

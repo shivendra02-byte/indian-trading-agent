@@ -1102,6 +1102,31 @@ def _before_break(day: date) -> bool:
     return not is_trading_day(day + timedelta(days=1))
 
 
+def close_retired_books(now: datetime | None = None) -> list[dict]:
+    """Close open shadow spreads of books taken out of ``v2.variants`` / ``v3`` (22 Dec 2026:
+    the 2h and v3 books) at their last checked value (``exit_reason: retired``). Closed is final."""
+    from backend.options import spreads as live
+    ensure_table()
+    cfg = settings()
+    now = now or datetime.now()
+    on = {book_name(v) for v in cfg["variants"]} if cfg["enabled"] else set()
+    closed = []
+    for sp in spreads("open"):
+        if sp["book"] in on:
+            continue
+        val = sp.get("last_value")
+        if val is None:
+            val = sp.get("credit")
+        p = live.pnl(sp, val, cfg) if val is not None else {"pnl_points": 0.0, "pnl_r": 0.0, "pnl_inr": 0.0}
+        with get_db() as conn:
+            conn.execute("UPDATE option_spreads_shadow SET status='closed', exit_date=?, exit_value=?, exit_reason='retired', "
+                         "pnl_points=?, pnl_r=?, pnl_inr=?, last_check_at=? WHERE id=? AND status='open'",
+                         (now.date().isoformat(), val, p["pnl_points"], p["pnl_r"], p["pnl_inr"],
+                          now.isoformat(timespec="seconds"), sp["id"]))
+        closed.append({"book": sp["book"], "symbol": sp["symbol"], "reason": "retired"})
+    return closed
+
+
 def follow(now: datetime | None = None, client=None) -> dict:
     """On each 1H close: value every open v2 spread from live quotes and close it on take profit /
     stop, the 1H close beyond the invalidation level, the regime turning against it, or the 15:15
@@ -1114,8 +1139,9 @@ def follow(now: datetime | None = None, client=None) -> dict:
     cfg = settings()
     now = now or datetime.now()
     iso = now.date().isoformat()
+    retired = close_retired_books(now)   # 22 Dec 2026: books switched off close at their last value
     if not cfg["enabled"]:
-        return {"status": "skipped", "reason": "v2 spreads disabled"}
+        return {"status": "skipped", "reason": "v2 spreads disabled", **({"retired": retired} if retired else {})}
     if is_paused():
         return {"status": "skipped", "reason": "paused"}
     open_sp = spreads("open")

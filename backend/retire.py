@@ -23,7 +23,9 @@ from backend.db import get_db
 
 # setup switches inside a live instrument block → the setup they turn off
 SETUP_SWITCHES = {"nr7_enabled": "nr7", "orb_enabled": "orb"}
-FUTURES_BOOKS = ("stock_futures", "index_futures", "mcx")   # the books a variant setup (setups.VARIANT_SETUPS) can run in
+FUTURES_BOOKS = ("stock_futures", "index_futures", "mcx")
+# instrument blocks whose trades are journaled in other segments: block → (setup, segments)
+OTHER_SEGMENT_SETUPS = {"fhm": ("fhm", ("index_futures", "mcx"))}   # the books a variant setup (setups.VARIANT_SETUPS) can run in
 
 
 def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
@@ -39,6 +41,23 @@ def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
         for key, setup in SETUP_SWITCHES.items():
             if extra.get(key) is False:
                 setups.add((name, setup))
+    # a block whose setup journals into other segments (first-half-hour momentum → index futures / MCX)
+    for block, (setup, books) in OTHER_SEGMENT_SETUPS.items():
+        if block in segments:
+            setups.update((b, setup) for b in books)
+    # RSI fade switched off in one futures book (stock futures, 22 Dec 2026; MCX keeps it)
+    from backend.signals.rsi_extreme import SETUPS as RSI_SETUPS
+    for name in ("stock_futures", "mcx"):
+        inst = get_config().instruments.get(name)
+        block = ((inst.model_extra or {}).get("rsi_extreme") if inst else None) or {}
+        if inst is not None and name not in segments and not block.get("enabled"):
+            setups.update((name, s) for s in RSI_SETUPS)
+    # old NIFTY option books taken out of instruments.nifty_options.setups (22 Dec 2026)
+    opt = get_config().instruments.get("nifty_options")
+    if opt is not None and "nifty_options" not in segments:
+        from backend.signals.nifty_options import SETUPS as OPT_SETUPS
+        on = set((opt.model_extra or {}).get("setups") or ())
+        setups.update(("nifty_options", s) for s in OPT_SETUPS if s not in on)
     # a variant setup taken off a futures book (pullback_wide off stock futures, 18 Dec 2026)
     for setup in VARIANT_SETUPS:
         strat = get_config().strategies.get(setup)

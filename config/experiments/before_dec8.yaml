@@ -408,7 +408,7 @@ instruments:
       short_regimes: [STRONG_DOWN, MODERATE_DOWN, HIGH_VOL]   # HIGH_VOL only with the daily trend down
       long_regimes: [STRONG_UP, MODERATE_UP, HIGH_VOL]        # moderate uptrend allowed since 27 Nov 2026
     reversal: *reversal_intraday     # each commodity's own daily stage (continuous daily bars)
-    rsi_extreme: *rsi_extreme        # RSI fade on each commodity's continuous daily + stitched 1H (shadow, 6 Dec 2026)
+    rsi_extreme: {<<: *rsi_extreme, enabled: true}   # RSI fade on each commodity's continuous daily + stitched 1H (6 Dec 2026); stays on MCX after the stock-futures retirement (22 Dec 2026)
   index_options:                   # NIFTY / BANKNIFTY — built in a later step
     enabled: false
     primary_tf: 10minute
@@ -528,7 +528,7 @@ instruments:
       stop_pct: 50                 # stop when it has lost half the debit (1R)
     v2:                            # agreed 4 Dec 2026: SHADOW multi-timeframe spreads (backend/options/spread_v2.py)
       enabled: true                # own table option_spreads_shadow: never alerted, never in the live limits / P&L
-      variants: ["2h", "2h_daily"]   # 4 Dec 2026 trim: 1h book dropped (flat condors, worst losers); 2h_daily = 2h + daily-regime veto; 2h = 2H regime → 1H confirm → 15m entry (each its own book)
+      variants: ["2h_daily"]       # 22 Dec 2026: the 2h book retired (2h_daily = 2h + the daily-regime veto, the best in the ablation); 1h dropped 4 Dec
       no_debit: [bull_call]        # 4 Dec 2026 trim: bull calls lost in every v2 book (batch #1: 7 trades ≈ −1.4R each) → keep the bull put instead
       symbols: [NIFTY, SENSEX]     # SENSEX is timed on NIFTY's bars (as live)
       regime:                      # label of each completed regime-timeframe bar
@@ -577,7 +577,7 @@ instruments:
         block_condor_in: [HIGH_VOL, UNSTABLE]   # no iron condor while daily is one of these
         trend_needs_daily: true    # trend spreads only when daily is STRONG/MODERATE in the same direction
     v3:                            # shadow book on top of 2h_daily (4 Dec 2026; backend/options/spread_v2.py). Never alerted
-      enabled: true                # adds the "v3" book to the v2 scan
+      enabled: false               # RETIRED 22 Dec 2026 (the ablation's "all filters" book: 1 trade); the v3_<filter> variants stay backtestable
       filters: [premium, size]     # 4 Dec 2026 ablation: term (dropped every bear call), late and skew (too few trades) off; any of premium, term, late, skew, size
       rv_days: 15                  # realised vol of the index's daily closes (10-20), annualised
       min_iv_rv_ratio: 1.2         # premium filter (Goyal & Saretto 2009): ATM IV >= 1.2x realised vol
@@ -609,7 +609,7 @@ instruments:
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the hold no longer blocks the scan (named in the alert)
     results_check: false           # 30 Nov 2026: no results-date rejection (unknown Yahoo dates blocked every stock); next date shown in the alert
     selection_mode: scored         # 30 Nov 2026: HTF/confirmation/regime misses cost score points instead of rejecting (NSE futures too since 2 Dec; MCX strict = global.selection.mode)
-    enabled: true
+    enabled: false                 # RETIRED 22 Dec 2026 (shadow since 4 Dec: 0.00R over 45 before costs); settings above (cash universe) still used by the other cash books
     primary_tf: day
     confirmation_tfs: [4h]         # must not be against the trade
     context_tfs: [week, day]
