@@ -81,6 +81,8 @@ const VARIANT_LABEL: Record<string, string> = {
   v3_late: "v3: late entry only",
   v3_skew: "v3: skew only",
   v3_size: "v3: size by premium only",
+  mr_a: "MR-A: 1H mean reversion",
+  mr_b: "MR-B: mean reversion + %B",
 };
 
 function extraNote(r: Row): string {
@@ -323,7 +325,10 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
               NIFTY and SENSEX weeklies, books side by side: 2H regime → 1H confirmation → 15m entry; 1H regime
               (2-bar buffer) → 15m → 5m; 2H + a daily-regime veto (no condor when the index is HIGH_VOL / UNSTABLE on
               the daily chart, trend spreads only with the daily trend); and v3 = 2H + daily veto + the filters set in the config (now: premium — IV ≥
-              1.2× realised — and half size when the premium is thin; rules only, no AI). Trend → bull put / bear call (debit spread when IV is low), range → iron condor,
+              1.2× realised — and half size when the premium is thin; rules only, no AI). MR-A / MR-B (from 22 Dec 2026, recorded
+              only, no backtest): the previous 1H close at least 1.5 ATR from the 1H EMA20, then a 1H close back inside with a candle
+              against the stretch → bear call after a rise, bull put after a fall; MR-B also needs Bollinger %B ≥ 0.95 / ≤ 0.05 on the
+              stretched bar; invalid on a 1H close beyond the stretch extreme; no regime filter; rules only. Trend → bull put / bear call (debit spread when IV is low), range → iron condor,
               volatile or unclear → nothing. Expiry {st?.settings.min_dte ?? 2}–{st?.settings.max_dte ?? 13} trading days
               out. Tracked only: no Telegram, not in the live limits or Today&apos;s P&amp;L. AI reviews today:{" "}
               {st ? `${st.ai_reviews_today}/${st.settings.ai_reviews_per_day}` : "—"} (own budget).

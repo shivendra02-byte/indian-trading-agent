@@ -71,7 +71,10 @@ log = logging.getLogger(__name__)
 
 NSE_OPEN, NSE_CLOSE = time(9, 15), time(15, 30)
 TIMEFRAMES = {"2h": {"regime": "2h", "confirm": "1h", "entry": "15m"},
-              "1h": {"regime": "1h", "confirm": "15m", "entry": "5m"}}
+              "1h": {"regime": "1h", "confirm": "15m", "entry": "5m"},
+              # 22 Dec 2026: the mean-reversion books read 1H bars only (stretch + close back inside)
+              "mr": {"regime": "1h", "confirm": "1h", "entry": "1h"}}
+MR_VARIANTS = ("mr_a", "mr_b")
 MINUTES = {"2h": 120, "1h": 60, "15m": 15, "5m": 5}
 TREND = ("TREND_UP", "TREND_DOWN")
 V3_FILTERS = ("premium", "term", "late", "skew", "size")
@@ -92,6 +95,8 @@ def spec(variant: str) -> dict:
     """{'base': '2h'|'1h', 'daily_veto': bool, 'v3': {filter: on}} of a variant name, or {} if unknown."""
     if variant in TIMEFRAMES:
         return {"base": variant, "daily_veto": False, "v3": {}}
+    if variant in MR_VARIANTS:   # 22 Dec 2026: mean reversion (mr_b adds the Bollinger %B check)
+        return {"base": "mr", "daily_veto": False, "v3": {}, "pct_b": variant == "mr_b"}
     if variant in ("2h_daily", "1h_daily"):
         return {"base": variant[:2], "daily_veto": True, "v3": {}}
     if variant == "v3":   # the filters of the v3 book come from instruments.option_spreads.v3.filters
@@ -107,6 +112,10 @@ def filters_on(variant: str, cfg: dict) -> dict:
     if on.get("from_config"):
         return {f: True for f in (cfg["v3"].get("filters") or []) if f in V3_FILTERS}
     return on
+
+
+def is_mr(variant: str) -> bool:
+    return variant in MR_VARIANTS
 
 
 def base(variant: str) -> str:
@@ -154,6 +163,19 @@ V3_DEFAULTS = {
 }
 
 
+MR_DEFAULTS = {
+    "ema": 20,                     # stretch measured from the 1H EMA20 ...
+    "atr_period": 14,              # ... in 1H ATR(14)
+    "stretch_atr": 1.5,            # previous 1H close at least 1.5 ATR beyond EMA20 = stretched
+    "bb_period": 20, "bb_std": 2.0,   # mr_b: Bollinger %B of the stretched bar
+    "pct_b_high": 0.95, "pct_b_low": 0.05,
+    "min_bars": 60,                # completed 1H bars needed
+    "min_credit_ratio_single": 0.12,   # as the live spreads (v2's trend books keep 15%)
+    "regime_flip_exit": False,     # counter-trend by design: no exit on the 1H regime
+    "ai_reviews_per_day": 0,       # rules only
+}
+
+
 def settings() -> dict:
     """The v2 block merged over the defaults, plus what it shares with the live spreads
     (capital, risk per trade, lot sizes, regime source, research costs)."""
@@ -166,6 +188,7 @@ def settings() -> dict:
     cfg["confirm_bars"] = {**DEFAULTS["confirm_bars"], **(raw.get("confirm_bars") or {})}
     cfg["daily_veto"] = {**DEFAULTS["daily_veto"], **(raw.get("daily_veto") or {})}
     cfg["v3"] = {**V3_DEFAULTS, **(live.get("v3") or {})}
+    cfg["mean_reversion"] = {**MR_DEFAULTS, **(raw.get("mean_reversion") or {})}
     cfg["variants"] = [v for v in cfg["variants"] if spec(v)]
     if cfg["v3"]["enabled"] and "v3" not in cfg["variants"]:
         cfg["variants"].append("v3")
@@ -417,6 +440,82 @@ def evaluate(variant: str, label: str, regime_bars: Sequence[dict], confirm_bars
     return out
 
 
+def pct_b(closes: Sequence[float], period: int, k: float) -> float | None:
+    """Bollinger %B of the last close: 0 = lower band, 1 = upper band."""
+    import statistics
+    if len(closes) < period:
+        return None
+    win = closes[-period:]
+    mid, sd = sum(win) / period, statistics.pstdev(win)
+    if sd <= 0:
+        return None
+    return (closes[-1] - (mid - k * sd)) / (2 * k * sd)
+
+
+def mr_evaluate(variant: str, bars: Sequence[dict], now: datetime, cfg: dict) -> dict:
+    """Mean reversion on completed 1H bars (22 Dec 2026, shadow): the previous 1H close was at least
+    ``stretch_atr`` ATR beyond EMA20, and the last 1H bar closes back inside that band with a candle
+    against the stretch → bear call after an upside stretch, bull put after a downside one. mr_b also
+    needs the stretched bar's Bollinger %B ≥ 0.95 (≤ 0.05 for a downside stretch). Invalid = a 1H close
+    beyond the stretch extreme. No regime, confirmation or daily filter: that is what is being tested."""
+    mc = cfg["mean_reversion"]
+    label = regime_labels(bars, cfg["regime"])[-1] if bars else None
+    out = {"variant": variant, "regime": label or "—", "confirm": None, "entry": None, "signal": None,
+           "at": now.isoformat(timespec="minutes")}
+    if len(bars) < mc["min_bars"]:
+        out["reason"] = f"only {len(bars)} completed 1H bars"
+        return out
+    closes = [b["close"] for b in bars]
+    e, a = ema(closes, mc["ema"]), atr(bars, mc["atr_period"])
+    if e[-2] is None or a[-2] is None or e[-1] is None or a[-1] is None or a[-2] <= 0:
+        out["reason"] = "indicators not ready"
+        return out
+    k = float(mc["stretch_atr"])
+    dist_prev = (closes[-2] - e[-2]) / a[-2]
+    if abs(dist_prev) < k:
+        out["confirm"] = {"ok": False, "note": f"previous close {dist_prev:+.1f} ATR from EMA{mc['ema']} (need ±{k:g})"}
+        out["reason"] = f"no stretch ({dist_prev:+.1f} ATR)"
+        return out
+    up_stretch = dist_prev > 0
+    d = "down" if up_stretch else "up"   # the trade's direction: fade the stretch
+    note = f"stretched {dist_prev:+.1f} ATR from EMA{mc['ema']}"
+    if spec(variant).get("pct_b"):
+        pb = pct_b(closes[:-1], int(mc["bb_period"]), float(mc["bb_std"]))
+        need = (pb is not None and pb >= mc["pct_b_high"]) if up_stretch else (pb is not None and pb <= mc["pct_b_low"])
+        note += f", %B {pb:.2f}" if pb is not None else ", %B unknown"
+        if not need:
+            out["confirm"] = {"ok": False, "note": note}
+            out["reason"] = f"%B not extreme ({pb:.2f})" if pb is not None else "%B unknown"
+            return out
+    out["confirm"] = {"ok": True, "note": note}
+    last = bars[-1]
+    dist = (last["close"] - e[-1]) / a[-1]
+    back_inside = abs(dist) < k
+    against = last["close"] < last["open"] if up_stretch else last["close"] > last["open"]
+    if not (back_inside and against):
+        why = (f"last close {dist:+.1f} ATR, still outside" if not back_inside
+               else "candle not against the stretch")
+        out["entry"] = {"ok": False, "note": why}
+        out["reason"] = f"1h: {why}"
+        return out
+    out["entry"] = {"ok": True, "note": f"closed back inside ({dist:+.1f} ATR)"}
+    end = bar_end(last, "1h")
+    first, last_t = time.fromisoformat(cfg["first_signal"]), time.fromisoformat(cfg["last_signal"])
+    if not (end.date() == now.date() and first <= end.time() <= last_t):
+        out["reason"] = f"outside the entry window ({cfg['first_signal']}–{cfg['last_signal']} bar end)"
+        return out
+    run = len(bars) - 2    # first bar of the stretched run (consecutive closes beyond the band)
+    while run - 1 >= 0 and e[run - 1] is not None and a[run - 1] and \
+            ((closes[run - 1] - e[run - 1]) / a[run - 1] >= k if up_stretch else (closes[run - 1] - e[run - 1]) / a[run - 1] <= -k):
+        run -= 1
+    seg = bars[run:]
+    invalid = max(b["high"] for b in seg) if up_stretch else min(b["low"] for b in seg)
+    out["signal"] = {"direction": d, "kind": "mean_reversion", "invalid": round(invalid, 2),
+                     "signal_ts": last["ts"], "trigger_close": last["close"],
+                     "stretch_atr": round(dist_prev, 2)}
+    return out
+
+
 def regime_flipped(label: str, direction: str) -> bool:
     """Exit rule: a trend trade closes when the regime turns to the other trend or VOLATILE; a
     condor when any trend or VOLATILE appears. TRANSITION never closes (avoids whipsaw)."""
@@ -445,6 +544,8 @@ def variant_cfg(variant: str, cfg: dict) -> dict:
     """The variant's own settings: v3's late entry window, v3's wing."""
     sp = spec(variant)
     out = cfg
+    if is_mr(variant):
+        out = {**out, "min_credit_ratio_single": float(cfg["mean_reversion"]["min_credit_ratio_single"])}
     if filters_on(variant, cfg).get("late"):
         first, last = cfg["v3"]["entry_window"]
         out = {**out, "first_signal": first, "last_signal": last}
@@ -726,7 +827,7 @@ def ensure_table() -> None:
 
 
 def book_name(variant: str) -> str:
-    return variant if variant.startswith("v3") else f"v2_{variant}"
+    return variant if variant.startswith("v3") or is_mr(variant) else f"v2_{variant}"
 
 
 def spreads(status: str | None = None) -> list[dict]:
@@ -807,11 +908,13 @@ def _review_new(new: list[dict], today: date, cfg: dict, llm_call) -> list[dict]
     from backend.options.spreads import is_debit
     if not new:
         return []
-    rules_only = [c for c in new if c["book"].startswith("v3") and not int(cfg["v3"].get("ai_reviews_per_day") or 0)]
-    for c in rules_only:   # 4 Dec 2026: v3 is judged on its rules alone
-        _update(c["id"], "not_sent", {"evaluated_at": None, "skipped": "v3: rules only (no AI reviews)"}, None)
+    rules_only = [c for c in new if (c["book"].startswith("v3") and not int(cfg["v3"].get("ai_reviews_per_day") or 0))
+                  or (is_mr(c["variant"]) and not int(cfg["mean_reversion"].get("ai_reviews_per_day") or 0))]
+    for c in rules_only:   # 4 Dec 2026: v3 is judged on its rules alone; 22 Dec 2026: the mean-reversion books too
+        label = "mean reversion" if is_mr(c["variant"]) else "v3"
+        _update(c["id"], "not_sent", {"evaluated_at": None, "skipped": f"{label}: rules only (no AI reviews)"}, None)
     new = [c for c in new if c not in rules_only]
-    head = [{"id": c["id"], "decision": "not_sent", "reason": "v3 rules only"} for c in rules_only]
+    head = [{"id": c["id"], "decision": "not_sent", "reason": "rules only"} for c in rules_only]
     if not new:
         return head
     g = get_config().global_
@@ -872,6 +975,11 @@ def source_bars(name: str, now: datetime, with_5m: bool) -> dict:
 
 
 def evaluate_now(variant: str, b: dict, now: datetime, cfg: dict) -> dict:
+    if is_mr(variant):
+        h1 = completed(b["h1"], "1h", now)
+        ev = mr_evaluate(variant, h1, now, cfg)
+        ev["last_regime_bar"] = ev["last_entry_bar"] = h1[-1]["ts"] if h1 else None
+        return ev
     f = frames(b["h1"], b["m15"], b["m5"], variant)
     tfs = tfs_of(variant)
     reg = completed(f["regime"], tfs["regime"], now)
@@ -1007,6 +1115,8 @@ def _open(book: str, variant: str, symbol: str, sig: dict, label: str, now: date
         iv_pct = live.iv_percentile(symbol, day, live.atm_iv(chain), cfg)
         if sig["direction"] == "range":
             strategy = "iron_condor"
+        elif is_mr(variant):   # credit spreads only: the premium is the point of fading a stretch
+            strategy = "bull_put" if sig["direction"] == "up" else "bear_call"
         else:
             strategy = choose_strategy(sig["direction"], iv_pct, vix, cfg)
         expiry = pick_expiry(eligible, live.is_debit(strategy))
@@ -1019,6 +1129,8 @@ def _open(book: str, variant: str, symbol: str, sig: dict, label: str, now: date
     if vix is not None and vix > cfg["max_vix"]:
         return f"India VIX {vix:.1f} > {cfg['max_vix']:g}"
     extra: dict = {"daily_regime": daily_regime} if daily_regime else {}
+    if sig.get("stretch_atr") is not None:
+        extra["stretch_atr"] = sig["stretch_atr"]
     size_mult = 1.0
     if spec(variant).get("v3"):
         from backend.marketdata.candles import get_candles
@@ -1102,6 +1214,21 @@ def _before_break(day: date) -> bool:
     return not is_trading_day(day + timedelta(days=1))
 
 
+def _mr_net(sp: dict, val: float, prices: dict | None, p: dict, cfg: dict) -> tuple[dict, dict]:
+    """(result, extra): the mean-reversion books are judged after costs (the research cost model, as
+    in the backtest), so their stored points / R / ₹ are net; gross and cost are kept in ``extra``."""
+    if not is_mr(sp["variant"]):
+        return p, sp.get("extra")
+    from backend.options import spreads as live
+    from backend.options.spread_research import cost_points, settings as research_settings
+    cost = cost_points(sp, prices, research_settings()["costs"])
+    one_r = live.one_r_points(sp, cfg)
+    net = p["pnl_points"] - cost
+    res = {"pnl_points": round(net, 2), "pnl_r": round(net / one_r, 3) if one_r else 0.0,
+           "pnl_inr": round(net * sp["lot_size"] * sp["lots"], 2)}
+    return res, {**(sp.get("extra") or {}), "cost_points": cost, "gross_points": p["pnl_points"]}
+
+
 def close_retired_books(now: datetime | None = None) -> list[dict]:
     """Close open shadow spreads of books taken out of ``v2.variants`` / ``v3`` (22 Dec 2026:
     the 2h and v3 books) at their last checked value (``exit_reason: retired``). Closed is final."""
@@ -1179,18 +1306,19 @@ def follow(now: datetime | None = None, client=None) -> dict:
         if not reason and invalidated(sp.get("invalid"), sp.get("direction"), close_1h):
             reason = "invalidated"
         same_day_v3 = sp["book"].startswith("v3") and sp["signal_date"] == iso
-        if not reason and cfg["regime_flip_exit"] and not same_day_v3:   # v3: held overnight
+        mr_flip = bool(cfg["mean_reversion"].get("regime_flip_exit")) if is_mr(sp["variant"]) else True
+        if not reason and cfg["regime_flip_exit"] and not same_day_v3 and mr_flip:   # v3: held overnight
             f = frames(b["h1"], b["m15"], b["m5"], sp["variant"])
             label = regime_now(completed(f["regime"], tfs_of(sp["variant"])["regime"], now), cfg, sp["variant"])
             if regime_flipped(label, sp["direction"]):
                 reason = "regime_flip"
         with get_db() as conn:
             if reason:
-                p = live.pnl(sp, val, cfg)
+                p, extra = _mr_net(sp, val, prices, live.pnl(sp, val, cfg), cfg)
                 conn.execute("UPDATE option_spreads_shadow SET status='closed', last_value=?, exit_date=?, exit_value=?, "
-                             "exit_reason=?, pnl_points=?, pnl_r=?, pnl_inr=?, last_check_at=? WHERE id=?",
+                             "exit_reason=?, pnl_points=?, pnl_r=?, pnl_inr=?, last_check_at=?, extra=? WHERE id=?",
                              (round(val, 2), iso, round(val, 2), reason, p["pnl_points"], p["pnl_r"], p["pnl_inr"],
-                              now.isoformat(timespec="seconds"), sp["id"]))
+                              now.isoformat(timespec="seconds"), json.dumps(extra) if extra else None, sp["id"]))
                 closed.append({"book": sp["book"], "symbol": sp["symbol"], "reason": reason})
             else:
                 conn.execute("UPDATE option_spreads_shadow SET last_value=?, last_check_at=? WHERE id=?",
@@ -1254,7 +1382,8 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
     if repair_prices:
         from backend.decision.config import get_config as _get_config
         store = _RepairedStore(store, _get_config().global_.option_data.risk_free_rate)
-    variants = [v for v in (variants or cfg["variants"]) if spec(v)]
+    # 22 Dec 2026: the mean-reversion books are recorded live only (no backtest, the owner's choice)
+    variants = [v for v in (variants or cfg["variants"]) if spec(v) and not is_mr(v)]
     symbols = symbols or list(cfg["symbols"])
     costs = research_settings()["costs"]
     srcs = {s: cfg["regime_source"].get(s, s) for s in symbols}
@@ -1456,6 +1585,8 @@ def pricing_counts(trades: Sequence[dict]) -> dict:
 
 def variant_label(variant: str) -> str:
     sp = spec(variant)
+    if is_mr(variant):
+        return "1H mean reversion" + (" + %B" if sp.get("pct_b") else "")
     out = " → ".join(tfs_of(variant).values())
     if sp.get("daily_veto"):
         out += " + daily veto"
