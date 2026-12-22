@@ -5,10 +5,10 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import IsolatedStateTestCase, RetiredDec22On
 
 
-class AlertsRetiredTests(IsolatedStateTestCase, unittest.TestCase):
+class AlertsRetiredTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_live_config_switches_all_four_off(self):
         from backend.decision.config import get_config
         from backend.signals import exit_warnings

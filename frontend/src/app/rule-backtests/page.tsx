@@ -143,19 +143,15 @@ type HistoryProgress = {
 };
 
 const SEGMENT_LABEL: Record<string, string> = {
-  winner_dip: "Dip in a winner (daily, cash) — shadow",
-  lowvol_mom: "Low-vol momentum portfolio (monthly, cash) — shadow",
-  cash_swing: "Cash swing (daily) — shadow",
+  winner_dip: "Dip in a winner (daily, cash) — live",
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
-  stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — live (pullback wide retired)",
-  index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — live",
-  fhm_proxy: "First-half-hour momentum (NIFTY/BANKNIFTY 10-min, MCX 1H) — shadow",
-  rsi_fade_proxy: "RSI fade with 200-day filter (stock futures; MCX live) — shadow",
-  sweep_proxy: "Liquidity sweep + reclaim, range only (stock futures 1H; MCX in the MCX replay) — shadow",
+  stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — shadow (pullback wide retired)",
+  index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — shadow",
+  sweep_proxy: "Liquidity sweep + reclaim, range only (stock futures 1H; MCX in the MCX replay) — live",
   trend_day_proxy: "Trend-day futures (NIFTY/BANKNIFTY + 3 stocks, 10-min, out by 15:15) — backtest only",
   orb15_proxy: "Opening range 30 min, 15-min entry: first breakout vs retest — backtest only",
   volume_reclaim: "High-volume candle reclaim (daily, cash) vs normal volume — backtest only",
-  nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums + old books — shadow",
+  nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums — shadow",
 };
 
 // Rule sets that only ever tested a retired strategy.
@@ -656,7 +652,7 @@ export default function RuleBacktestsPage() {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [hiddenRuns, setHiddenRuns] = useState(0);
   const [selected, setSelected] = useState<RunDetail[]>([]);
-  const [segment, setSegment] = useState("cash_swing");
+  const [segment, setSegment] = useState("winner_dip");
   const [ruleSet, setRuleSet] = useState("current");
   const [start, setStart] = useState(isoDaysAgo(365));
   const [end, setEnd] = useState(isoDaysAgo(10));

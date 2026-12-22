@@ -4,12 +4,12 @@ import unittest
 from unittest import mock
 from datetime import datetime
 
-from tests._support import IsolatedStateTestCase
+from tests._support import IsolatedStateTestCase, RetiredDec22On
 
 HOLIDAY = datetime(2026, 11, 24, 10, 30)     # Guru Nanak Jayanti: NSE shut, MCX evening only
 
 
-class HolidayRunNowTests(IsolatedStateTestCase, unittest.TestCase):
+class HolidayRunNowTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_swing_run_now_on_holiday_reuses_the_last_sessions_scan(self):
         from backend.signals import cash_swing
         cash_swing.ensure_scan_tables()

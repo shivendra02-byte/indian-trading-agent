@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from tests._support import RetiredDec22On
 from datetime import date, datetime, timedelta
 from unittest import mock
 
@@ -95,7 +96,7 @@ class SchedulerTests(unittest.TestCase):
                          due_jobs(now, {**base, "nifty_options": True, "done": done, "scans_done": scans}))
 
 
-class BacktestTests(unittest.TestCase):
+class BacktestTests(RetiredDec22On, unittest.TestCase):
     def test_runner_finds_signals_and_exits_same_day(self):
         from backend.backtest import engine
         hist, level = trending_history(days=tuple(f"2026-11-{d:02d}" for d in (10, 11, 12, 13, 16, 17, 18)))

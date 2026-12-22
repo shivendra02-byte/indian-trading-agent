@@ -10,7 +10,7 @@ import unittest
 from datetime import date, datetime
 from unittest import mock
 
-from tests._support import LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase, RetiredDec22On
 from tests.test_signals import make_bars, uptrend
 
 
@@ -63,7 +63,7 @@ class WinnerDipTests(unittest.TestCase):
         self.assertEqual(last["entry"], w.candidate(bars, cfg)["entry"])
 
 
-class LowvolMomTests(IsolatedStateTestCase, unittest.TestCase):
+class LowvolMomTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_calendar(self):
         from backend.signals import lowvol_mom as lv
         from tradingagents.utils.market_calendar import is_trading_day
@@ -185,16 +185,17 @@ class BookConfigTests(LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase, u
         from backend.signals.daily_cash_scan import CASH_BOOKS
         cfg = get_config()
         self.assertFalse(cfg.instrument("high52").enabled)
+        self.assertFalse(cfg.instrument("lowvol_mom").enabled)    # retired 22 Dec 2026
         for seg in ("winner_dip", "lowvol_mom"):
-            self.assertTrue(cfg.instrument(seg).enabled)
-            self.assertFalse(cfg.global_.is_shadow(seg, seg))
-            for lst in (CASH_SEGMENTS, TRACKED, CASH_BOOKS, engine.CASH_BACKTESTS):
+            for lst in (CASH_SEGMENTS, TRACKED, CASH_BOOKS, engine.CASH_BACKTESTS):   # old records still tracked
                 self.assertIn(seg, lst)
-            self.assertIn(seg, engine.SEGMENTS)
-            self.assertIn(seg, dict(batch.JOBS))
+        self.assertFalse(cfg.global_.is_shadow("winner_dip", "winner_dip"))
+        self.assertIn("winner_dip", engine.SEGMENTS)
+        self.assertIn("winner_dip", dict(batch.JOBS))
+        self.assertIn("lowvol_mom", engine.RETIRED_SEGMENTS)
         self.assertTrue(is_rules_only("lowvol_mom"))
         self.assertFalse(is_rules_only("winner_dip"))
-        self.assertEqual(engine.SEGMENTS[:2], ("winner_dip", "lowvol_mom"))
+        self.assertEqual(engine.SEGMENTS[0], "winner_dip")
         self.assertIn("high52", batch.RETIRED)
         self.assertEqual(cfg.exit_rule("lowvol_mom")["mode"], "fixed")
         self.assertEqual(cfg.exit_rule("winner_dip")["mode"], "breakeven_trail")

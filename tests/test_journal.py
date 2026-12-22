@@ -3,7 +3,7 @@
 import unittest
 from datetime import date, datetime
 
-from tests._support import IsolatedStateTestCase, fresh_test_client, login
+from tests._support import IsolatedStateTestCase, fresh_test_client, login, RetiredDec22On
 
 
 def bar(ts, o, h, l, c, eod=True):
@@ -63,7 +63,7 @@ class SimulateTests(unittest.TestCase):
         self.assertTrue(215 < charges < 245, charges)
 
 
-class TrackerAndLearningTests(IsolatedStateTestCase, unittest.TestCase):
+class TrackerAndLearningTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         # The fixture's bars end on 25 Nov 2026; pin "today" so later days don't count as missing bars.
@@ -157,7 +157,7 @@ class TrackerAndLearningTests(IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual(client.get("/api/journal/learning").status_code, 200)
 
 
-class ScanFeedsJournalTests(IsolatedStateTestCase, unittest.TestCase):
+class ScanFeedsJournalTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_scan_writes_trackable_candidates_to_journal(self):
         from backend.journal.store import list_records
         from backend.signals.cash_swing import run_scan

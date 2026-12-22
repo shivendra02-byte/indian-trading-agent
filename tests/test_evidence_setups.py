@@ -6,7 +6,7 @@ import math
 import unittest
 from datetime import date, datetime
 
-from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
+from tests._support import LineUpBeforeDec21, IsolatedStateTestCase, RetiredDec22On
 from tests.test_signals import make_bars, uptrend
 
 
@@ -113,7 +113,7 @@ class LiveConfigTests(unittest.TestCase):
         self.assertTrue(get_config().instrument("nifty_options").enabled)
         self.assertIn("nifty_options", g.shadow_strategies)
         self.assertFalse(get_config().instrument("high52").enabled)       # retired 8 Dec 2026
-        self.assertTrue(get_config().instrument("fhm").enabled)
+        self.assertFalse(get_config().instrument("fhm").enabled)          # retired 22 Dec 2026
         self.assertEqual(dict(g.ai_panel.reviews_per_day), {"futures": 6, "mcx": 3, "cash": 2, "option_spreads": 2})
         self.assertEqual(g.limits.max_ai_evaluations_day, 13)
         self.assertEqual(g.ai_panel.top_per_scan_books.get("futures"), 2)
@@ -122,7 +122,9 @@ class LiveConfigTests(unittest.TestCase):
         from backend.decision.config import get_config
         from backend.signals import rsi_extreme
         from tests.test_rsi_extreme import scenario
-        p = rsi_extreme.config_for(get_config().instrument("stock_futures").model_extra)
+        # 22 Dec 2026: retired on stock futures; MCX keeps the same settings
+        self.assertIsNone(rsi_extreme.config_for(get_config().instrument("stock_futures").model_extra))
+        p = rsi_extreme.config_for(get_config().instrument("mcx").model_extra)
         self.assertEqual((p["trend_sma"], p["min_daily_bars"]), (200, 210))
         daily, hourly, trig, _ = scenario()
         q = {**rsi_extreme.params(None), "trend_sma": 50}
@@ -246,10 +248,11 @@ class High52Tests(LineUpBeforeDec21, unittest.TestCase):
 class BacktestSetupTests(IsolatedStateTestCase, unittest.TestCase):
     def test_every_current_setup_is_backtestable(self):
         from backend.backtest import batch, engine
-        for seg in ("fhm_proxy", "rsi_fade_proxy", "stock_futures_proxy", "index_futures_proxy"):
+        for seg in ("stock_futures_proxy", "index_futures_proxy"):
             self.assertIn(seg, engine.SEGMENTS)
             self.assertIn(seg, dict(batch.JOBS))
-        for seg in ("high52", "orb_proxy"):   # retired (8 / 14 Dec 2026): off the menu and the batch
+        # retired (8 / 14 / 22 Dec 2026): off the menu and the batch
+        for seg in ("high52", "orb_proxy", "fhm_proxy", "rsi_fade_proxy"):
             self.assertIn(seg, engine.RETIRED_SEGMENTS)
             self.assertNotIn(seg, dict(batch.JOBS))
         self.assertEqual(engine.SEGMENTS[0], "winner_dip")                # live setups first in the menu (8 Dec 2026)
@@ -301,7 +304,7 @@ class BacktestSetupTests(IsolatedStateTestCase, unittest.TestCase):
                         [(t["status"], t.get("exit_ts"), t.get("exit_reason")) for t in nifty][:3])
 
 
-class LiveScanSmokeTests(IsolatedStateTestCase, unittest.TestCase):
+class LiveScanSmokeTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_scans_run_on_an_empty_database(self):
         from unittest import mock
         from backend.signals import fhm, lowvol_mom, winner_dip

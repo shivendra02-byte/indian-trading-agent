@@ -204,3 +204,55 @@ class LineUpBeforeDec21:
                 self.addCleanup(obj.__setitem__, key, value)
             else:
                 self.addCleanup(setattr, obj, key, value)
+
+
+class RetiredDec22On:
+    """22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum, the stock-futures RSI fade,
+    the old NIFTY option books (opt_vwap_ema, opt_supertrend) and the shadow spread books 2h / v3 were
+    retired. Tests of those books switch them back on for the test (config and backtest segments)."""
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from backend.backtest import batch, engine
+        from backend.decision.config import get_config
+        cfg = get_config()
+        saved = []
+
+        def put(obj, key, value):
+            if isinstance(obj, dict):
+                saved.append((obj, key, obj.get(key), key in obj))
+                obj[key] = value
+            else:
+                saved.append((obj, key, getattr(obj, key), True))
+                setattr(obj, key, value)
+        for name in ("cash_swing", "lowvol_mom", "fhm"):
+            put(cfg.instruments[name], "enabled", True)
+        rsi = (cfg.instruments["stock_futures"].model_extra or {}).get("rsi_extreme")
+        if isinstance(rsi, dict):
+            put(rsi, "enabled", True)
+        opt = cfg.instruments["nifty_options"].model_extra
+        put(opt, "setups", ["opt_vwap_ema", "opt_supertrend"])
+        spreads = cfg.instruments["option_spreads"].model_extra
+        put(spreads["v2"], "variants", ["2h", "2h_daily"])
+        put(spreads["v3"], "enabled", True)
+        for obj, key, value, existed in saved:
+            if not isinstance(obj, dict):
+                self.addCleanup(setattr, obj, key, value)
+            elif existed:
+                self.addCleanup(obj.__setitem__, key, value)
+            else:
+                self.addCleanup(obj.pop, key, None)
+        back = ("cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy")
+        jobs = [("lowvol_mom", "Low-vol momentum portfolio (monthly, cash, retired)"),
+                ("cash_swing", "Cash swing (daily, cash, retired)"),
+                ("fhm_proxy", "First-half-hour momentum (retired)"),
+                ("rsi_fade_proxy", "RSI fade, stock futures (retired)")]
+        for p in (mock.patch.object(engine, "SEGMENTS", engine.SEGMENTS + back),
+                  mock.patch.object(engine, "RETIRED_SEGMENTS",
+                                    tuple(s for s in engine.RETIRED_SEGMENTS if s not in back)),
+                  mock.patch.object(batch, "RULE_JOBS", batch.RULE_JOBS + jobs),
+                  mock.patch.object(batch, "JOBS", batch.RULE_JOBS + jobs + batch.OTHER_JOBS),
+                  mock.patch.object(batch, "LABELS", dict(batch.RULE_JOBS + jobs + batch.OTHER_JOBS)),
+                  mock.patch.object(batch, "RETIRED", batch.RETIRED - set(back))):
+            p.start()
+            self.addCleanup(p.stop)

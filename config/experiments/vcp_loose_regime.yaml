@@ -525,7 +525,7 @@ instruments:
         block_condor_in: [HIGH_VOL, UNSTABLE]   # no iron condor while daily is one of these
         trend_needs_daily: true    # trend spreads only when daily is STRONG/MODERATE in the same direction
     v3:                            # shadow book on top of 2h_daily (4 Dec 2026; backend/options/spread_v2.py). Never alerted
-      enabled: true                # adds the "v3" book to the v2 scan
+      enabled: false               # RETIRED 22 Dec 2026 (the ablation's "all filters" book: 1 trade); the v3_<filter> variants stay backtestable
       filters: [premium, size]     # 4 Dec 2026 ablation: term (dropped every bear call), late and skew (too few trades) off; any of premium, term, late, skew, size
       rv_days: 15                  # realised vol of the index's daily closes (10-20), annualised
       min_iv_rv_ratio: 1.2         # premium filter (Goyal & Saretto 2009): ATM IV >= 1.2x realised vol
@@ -554,7 +554,7 @@ instruments:
       refresh_days: 28             # NIFTY 500 list re-downloaded about monthly (upload on the Swing Scan page if blocked)
       skip_surveillance: true      # skip stocks on an NSE ASM/GSM stage (daily file; unknown → not skipped, noted)
     event_block: false             # agreed 25 Nov 2026: RBI/Budget in the hold no longer blocks the scan (named in the alert)
-    enabled: true
+    enabled: false                 # RETIRED 22 Dec 2026 (shadow since 4 Dec: 0.00R over 45 before costs); settings above (cash universe) still used by the other cash books
     primary_tf: day
     confirmation_tfs: [4h]         # must not be against the trade
     context_tfs: [week, day]

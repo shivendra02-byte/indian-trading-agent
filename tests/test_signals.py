@@ -5,7 +5,7 @@ import math
 import unittest
 from datetime import date, datetime, timedelta
 
-from tests._support import IsolatedStateTestCase
+from tests._support import IsolatedStateTestCase, RetiredDec22On
 from tradingagents.utils.market_calendar import is_trading_day
 
 
@@ -152,7 +152,7 @@ class EventTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertFalse(events.results_clear("ZZZ", first, last, today)[0])
 
 
-class CashSwingScanTests(IsolatedStateTestCase, unittest.TestCase):
+class CashSwingScanTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         from backend.marketdata import ensure_marketdata_tables

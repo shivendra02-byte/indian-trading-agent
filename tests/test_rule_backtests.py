@@ -190,13 +190,14 @@ class EndToEndTests(IsolatedStateTestCase, unittest.TestCase):
             sets = client.get("/api/rule-backtests/rule-sets").json()
             self.assertIn("v1_baseline", sets["rule_sets"])
             bad = client.post("/api/rule-backtests", headers=csrf_headers(client),
-                              json={"segment": "cash_swing", "rule_set": "nope",
+                              json={"segment": "winner_dip", "rule_set": "nope",
                                     "start_date": "2026-05-01", "end_date": "2026-06-01"})
             self.assertEqual(bad.status_code, 400)
             self.assertEqual(client.get("/api/rule-backtests").json()["runs"], [])
             self.assertEqual(client.get("/api/rule-backtests/99").status_code, 404)
             self.assertEqual(client.get("/api/rule-backtests/history").json()["status"], "idle")
-            self.assertIn("cash_swing", sets["segments"])
+            self.assertIn("winner_dip", sets["segments"])
+            self.assertNotIn("cash_swing", sets["segments"])   # retired 22 Dec 2026
             self.assertNotIn("cup_handle", sets["segments"])   # retired books are off the menu (14 Dec 2026)
 
 

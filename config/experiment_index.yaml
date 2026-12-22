@@ -56,10 +56,10 @@ testing:
     segments: [stock_futures_proxy, index_futures_proxy]
     note: "Trend needs EMA50 to move ≥ 0.1 ATR"
   trail_0_5_atr:
-    segments: [stock_futures_proxy, index_futures_proxy, cash_swing, winner_dip, sector_leaders]
+    segments: [stock_futures_proxy, index_futures_proxy, winner_dip, sector_leaders]
     note: "Trailing stop 0.5 ATR in every book (live: futures 1.5, cash 2, momentum 3); MCX via the replay"
   vol_states:
-    segments: [stock_futures_proxy, index_futures_proxy, winner_dip, cash_swing, sector_leaders]
+    segments: [stock_futures_proxy, index_futures_proxy, winner_dip, sector_leaders]
     note: "Volatility states size trades down (compare sized R)"
   winner_dip_nifty200:
     segments: [winner_dip]
@@ -79,14 +79,10 @@ testing:
   winner_dip_trending:
     segments: [winner_dip]
     note: "20-day average must be rising into the dip"
-  weekly_trend_penalty:
-    segments: [cash_swing]
-    note: "Weekly trend against = score penalty, not reject"
-  pullback_near_ema:
-    segments: [cash_swing]
-    note: "Pullback close within 1 ATR of the EMA"
 
 archived:
+  - weekly_trend_penalty             # cash swing retired 22 Dec 2026
+  - pullback_near_ema                # cash swing retired 22 Dec 2026
   - orb_no_short_strong_up        # ORB retired 14 Dec 2026
   - be_trail_1r                      # managed exit, now live in every book
   - before_dec8                      # baseline of the 8 Dec changes

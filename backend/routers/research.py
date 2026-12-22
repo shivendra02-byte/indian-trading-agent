@@ -54,7 +54,15 @@ def research_journal(strategy: str | None = None, status: Literal["open", "close
         rows = [r for r in list_trades(strategy, status, limit=100_000) if r["strategy"] in on][:limit]
     else:
         rows = list_trades(strategy, status, limit=limit)
-    return {"trades": rows, "summary": summary(rows)}
+    from backend.research.exposure import current as exposure
+    return {"trades": rows, "summary": summary(rows), "exposure": exposure()}
+
+
+@router.get("/exposure")
+def research_exposure():
+    """Open research trades by market: books long / short, overlaps and conflicts (22 Dec 2026)."""
+    from backend.research.exposure import current
+    return current()
 
 
 @router.get("/strategy/{key}")

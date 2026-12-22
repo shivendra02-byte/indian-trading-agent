@@ -1,0 +1,75 @@
+"""Exposure by market across the research books (asked 22 Dec 2026).
+
+The same bet often sits in several research books at once (gold short in ``tsmom``,
+``tsmom_metals`` and ``ma_cross_1h``), and books can hold one market both ways (crude short
+in ``donchian_squeeze`` while ``tsmom`` is long). This module turns the open trades of the
+enabled research strategies into one row per market: which books are long, which short,
+the net count, open R and ₹ marked at the last close, and flags for overlap / conflict.
+Read-only.
+"""
+
+from __future__ import annotations
+
+from typing import Iterable
+
+
+def _live_books() -> set[str]:
+    try:
+        from backend.research.live_book import LABELS
+        return set(LABELS)
+    except Exception:
+        return set()
+
+
+def market_of(trade: dict) -> str:
+    """The market a trade is on (its symbol; legs of a spread / pair are listed separately)."""
+    return str(trade.get("symbol") or "?").strip().upper()
+
+
+def by_market(open_trades: Iterable[dict], enabled: set[str] | None = None) -> dict:
+    """{"markets": [...], "overlaps": n, "conflicts": n, "singles": n}. ``enabled``: strategies
+    to count (None = all). A market is an overlap when 2+ books hold it, a conflict when
+    books hold it both ways."""
+    live = _live_books()
+    rows: dict[str, dict] = {}
+    for t in open_trades:
+        if t.get("status") != "open":
+            continue
+        strategy = t.get("strategy") or "?"
+        if enabled is not None and strategy not in enabled:
+            continue
+        legs = t.get("legs") or []
+        items = ([(str(leg.get("symbol") or "?").upper(), "long" if leg.get("side") in ("long", "buy") else "short")
+                  for leg in legs] if legs else [(market_of(t), t.get("direction") or "long")])
+        for market, side in items:
+            m = rows.setdefault(market, {"market": market, "long": [], "short": [], "open_r": 0.0,
+                                         "rupees": 0.0, "live_books": []})
+            m[side if side in ("long", "short") else "long"].append(strategy)
+            if not legs:   # a leg's R/₹ belongs to the whole pair: count it once, on the trade
+                m["open_r"] += float(t.get("pnl_r") or 0.0)
+                m["rupees"] += float(t.get("pnl_rupees") or 0.0)
+            if strategy in live and strategy not in m["live_books"]:
+                m["live_books"].append(strategy)
+    out = []
+    for m in rows.values():
+        n_long, n_short = len(m["long"]), len(m["short"])
+        m.update(books=n_long + n_short, net=n_long - n_short,
+                 overlap=n_long + n_short >= 2, conflict=n_long > 0 and n_short > 0,
+                 open_r=round(m["open_r"], 2), rupees=round(m["rupees"]))
+        m["side"] = "both ways" if m["conflict"] else ("long" if n_long else "short")
+        out.append(m)
+    out.sort(key=lambda m: (not m["conflict"], -m["books"], m["market"]))
+    return {"markets": out,
+            "overlaps": sum(1 for m in out if m["overlap"]),
+            "conflicts": sum(1 for m in out if m["conflict"]),
+            "singles": sum(1 for m in out if not m["overlap"]),
+            "note": ("Open research trades only, enabled strategies. Books sized at one lot, so ₹ is per lot; "
+                     "R is each trade's own R. A market held in several books is one bet, not several.")}
+
+
+def current() -> dict:
+    """Exposure of the enabled research strategies right now."""
+    from backend.research.journal import list_trades
+    from backend.research.registry import all_entries
+    enabled = {k for k, e in all_entries().items() if e["enabled"]}
+    return by_market(list_trades(status="open", limit=100_000), enabled)
