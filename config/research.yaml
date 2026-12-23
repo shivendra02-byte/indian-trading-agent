@@ -86,6 +86,26 @@ volume_reclaim:
     min_trades: 100                # and: positive after costs, better than the control
     min_profit_factor: 1.2
 
+# Tops and bottoms: RSI divergence with and without ADX (asked 23 Dec 2026; backend/backtest/turning_points.py,
+# Rule Backtest segment "turning_points"). BACKTEST ONLY: no scan, journal or alert reads this block. The values
+# were fixed before the first run; don't tune them on its result.
+turning_points:
+  divergence: {rsi_period: 14, swing_bars: 2, min_bars_apart: 5, max_bars_apart: 60, bullish_rsi_max: 40, bearish_rsi_min: 60, min_rsi_gap: 2.0, trend_ema: 50}   # as the retired divergence alerts
+  trend_sma: 200                   # daily only: bottoms below, tops above the 200-day average
+  adx_period: 14
+  adx_min: 20                      # ADX at least 20 and lower for two bars in a row
+  confirm_bars: 5                  # the price turn must come within 5 bars of the signal
+  stop_buffer_atr: 0.25
+  min_stop_atr: 0.5
+  max_stop_atr: 4.0
+  control_stop_atr: 2.0            # ordinary-day entries: the same exit with a 2 ATR stop
+  target_r: 2.0
+  max_entry_gap_days: 7
+  min_turnover_cr: 50
+  day: {max_hold_bars: 20, control_every: 20}
+  1h: {max_hold_bars: 35, control_every: 60, split_date: "2026-06-01"}   # 35 bars = 5 sessions; ~1 year of history
+  pass_bar: {min_trades: 50}       # in each period; and positive after costs and better than ordinary days in both, and above the luck margin
+
 strategies:
   # Sepp & Lucic (2026) "American" trend system: EWMA crossover with an ATR buffer to enter,
   # an ATR trailing stop, and an exit only when the stop is hit AND the signal is off.

@@ -93,6 +93,10 @@ type Reclaim = {
   checks: { check: string; result: string; ok: boolean }[];
   passed: boolean | null;
 };
+type TurnBlock = { trades: number; win_rate?: number; avg_r?: number; margin_r?: number | null; profit_factor?: number | null; total_r?: number; avg_cost_r?: number };
+type TurningPoints = {
+  rows: { name: string; split: string | null; control: boolean; passed: boolean | null; failed: string[]; all: TurnBlock; before?: TurnBlock; after?: TurnBlock }[];
+};
 type PeriodStats = { all: Stats; before?: Stats; after?: Stats };
 type EarlyPair = { n: number; with_avg_r: number | null; without_avg_r: number | null; closed_early: number };
 type EarlyPeriods = { all: EarlyPair; before?: EarlyPair; after?: EarlyPair };
@@ -118,6 +122,7 @@ type Summary = {
   trend_days?: Record<string, TrendDays>;
   orb15_days?: Record<string, TrendDays>;
   volume_reclaim?: Reclaim;
+  turning_points?: TurningPoints;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -151,6 +156,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   trend_day_proxy: "Trend-day futures (NIFTY/BANKNIFTY + 3 stocks, 10-min, out by 15:15) — backtest only",
   orb15_proxy: "Opening range 30 min, 15-min entry: first breakout vs retest — backtest only",
   volume_reclaim: "High-volume candle reclaim (daily, cash) vs normal volume — backtest only",
+  turning_points: "Tops and bottoms: RSI divergence with / without ADX (daily + 1H) — backtest only",
   nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums — shadow",
 };
 
@@ -430,6 +436,45 @@ function DaysTable({ rows, title, note }: { rows: Record<string, TrendDays>; tit
   );
 }
 
+function TurningPointsTable({ v }: { v: TurningPoints }) {
+  const r = (b?: TurnBlock) => (b?.avg_r == null ? "—" : `${b.avg_r > 0 ? "+" : ""}${b.avg_r} (${b.trades})`);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium">Tops and bottoms: average R a trade after costs (trades)</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              {["Version", "Whole period", "± luck", "Win rate", "Profit factor", "Total R", "Costs a trade", "Before split", "After split", "Verdict"].map((h) => (
+                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {v.rows.map((x) => (
+              <tr key={x.name} className={`border-t align-top ${x.control ? "text-muted-foreground" : ""}`}>
+                <td className="py-1 pr-3">{x.name}</td>
+                <td className="py-1 pr-3 font-medium">{r(x.all)}</td>
+                <td className="py-1 pr-3">{x.all.margin_r == null ? "—" : `±${x.all.margin_r}`}</td>
+                <td className="py-1 pr-3">{x.all.win_rate == null ? "—" : `${x.all.win_rate}%`}</td>
+                <td className="py-1 pr-3">{x.all.profit_factor ?? "—"}</td>
+                <td className="py-1 pr-3">{x.all.total_r ?? "—"}</td>
+                <td className="py-1 pr-3">{x.all.avg_cost_r == null ? "—" : `${x.all.avg_cost_r}R`}</td>
+                <td className="py-1 pr-3">{r(x.before)}</td>
+                <td className="py-1 pr-3">{r(x.after)}</td>
+                <td className={`py-1 pr-3 ${x.passed ? "text-emerald-600" : x.passed === false ? "text-red-600" : ""}`}>
+                  {x.control ? "—" : x.passed === null ? "set a split date" : x.passed ? "passes" : `fails: ${x.failed.join("; ")}`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-muted-foreground">Daily splits on the run&apos;s split date (use 2025-06-01); 1H on 2026-06-01.</p>
+    </div>
+  );
+}
+
 function ReclaimTable({ v }: { v: Reclaim }) {
   const r = (x: number | null | undefined) => (x == null ? "—" : `${x > 0 ? "+" : ""}${x}`);
   return (
@@ -556,6 +601,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             note="A version and side passes only if it makes money in both periods and, after the split, averages at least +0.05R a trade on 30 or more days. “± luck” is how far the average could move by chance alone."
           />
         )}
+        {s.turning_points && <TurningPointsTable v={s.turning_points} />}
         {s.volume_reclaim && <ReclaimTable v={s.volume_reclaim} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
