@@ -70,19 +70,56 @@ def record_mcx_hourly() -> dict:
     return added
 
 
+def _roll_shift(old: str, new: str, first: dict, last: dict) -> tuple[float, bool]:
+    """New minus old contract's price at the last hour both traded, up to the roll; without a common
+    hour the gap between the two recorded bars. Returns (shift, measured)."""
+    with get_db() as conn:
+        token = {}
+        for sym in (old, new):
+            r = conn.execute("""SELECT instrument_token FROM mcx_contracts WHERE tradingsymbol = ?
+                                UNION SELECT instrument_token FROM instruments
+                                WHERE segment = 'MCX-FUT' AND tradingsymbol = ? LIMIT 1""", (sym, sym)).fetchone()
+            token[sym] = r[0] if r else None
+        r = conn.execute("""SELECT b.close - a.close FROM candles a JOIN candles b ON b.ts = a.ts
+                            WHERE a.instrument_token = ? AND b.instrument_token = ? AND a.interval = '60minute'
+                              AND b.interval = '60minute' AND a.ts <= ? ORDER BY a.ts DESC LIMIT 1""",
+                         (token[old], token[new], first["ts"])).fetchone()
+    return (float(r[0]), True) if r and r[0] is not None else (first["open"] - last["close"], False)
+
+
+def roll_adjust(rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """23 Dec 2026: the recorded series keeps each contract's own prices, so every roll looked like a price
+    jump (NATGASMINI Dec 335 → Jan 303 read as a 10% fall). Bars before a roll are moved by the difference
+    between the contracts; the latest contract's bars are never changed. Returns (bars, rolls)."""
+    rolls, shift, out = [], 0.0, []
+    for i in range(len(rows) - 1, -1, -1):
+        b = rows[i]
+        if i + 1 < len(rows) and b.get("contract") and rows[i + 1].get("contract") and \
+                b["contract"] != rows[i + 1]["contract"]:
+            step, measured = _roll_shift(b["contract"], rows[i + 1]["contract"], rows[i + 1], b)
+            shift += step
+            rolls.append({"ts": rows[i + 1]["ts"], "from": b["contract"], "to": rows[i + 1]["contract"],
+                          "shift": round(step, 4), "measured": measured})
+        out.append({**b, **{f: round(b[f] + shift, 4) for f in ("open", "high", "low", "close")}} if shift else b)
+    return out[::-1], rolls[::-1]
+
+
+def _recorded(symbol: str, limit: int) -> list[dict]:
+    ensure_table()
+    with get_db() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT ts, open, high, low, close, volume, contract FROM research_hourly_bars WHERE symbol = ? "
+            "ORDER BY ts DESC LIMIT ?", (symbol, limit))]
+    return rows[::-1]
+
+
 def hourly_bars(symbol: str, limit: int = 6000) -> list[dict]:
     from backend.marketdata.candles import get_candles
     from backend.marketdata.instruments import spot_instrument
     from backend.marketdata.store import MCX_UNDERLYINGS
     ensure_md_tables()
     if symbol in MCX_UNDERLYINGS:
-        ensure_table()
-        with get_db() as conn:
-            rows = [dict(r) for r in conn.execute(
-                "SELECT ts, open, high, low, close, volume FROM research_hourly_bars WHERE symbol = ? "
-                "ORDER BY ts DESC LIMIT ?", (symbol, limit))]
-        rows.reverse()
-        return rows
+        return roll_adjust(_recorded(symbol, limit))[0]
     spot = spot_instrument(symbol)
     return get_candles(spot["instrument_token"], "60minute", limit=limit) if spot else []
 
@@ -341,6 +378,12 @@ def run_symbol(key: str, symbol: str, p: dict, start: str | None = None, end: st
     else:
         fn = trend4h_signals(bars, exchange, p)
     trades = run_1h(bars, fn, p, symbol, _ctx(symbol), "1h" if key == "htf_pullback" else "4h", start, end)
+    if exchange == MCX and trades:       # a trade held over a roll: its levels are now the new contract's
+        rolls = roll_adjust(_recorded(symbol, 6000))[1]
+        for t in trades:
+            over = [r for r in rolls if t["entry_ts"] < r["ts"] <= (t.get("exit_ts") or "9999")]
+            if over:
+                t["extra"]["rolls"] = over
     open_t = next((t for t in trades if t["status"] == "open"), None)
     state["position"] = open_t["direction"] if open_t else "flat"
     if open_t:
