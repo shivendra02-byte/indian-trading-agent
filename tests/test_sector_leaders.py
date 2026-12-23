@@ -32,6 +32,15 @@ class SignalTests(unittest.TestCase):
         self.assertEqual(c["pattern"]["sector_index"], "NIFTY IT")
         self.assertEqual(sum(c["factors"].values()), c["score"])
 
+    def test_stop_goes_under_a_lower_low_on_the_signal_day(self):
+        from backend.signals import sector_leaders as sl
+        cfg, bars = sl.settings(), dip_bars()
+        low = sl.candidate(bars, cfg, context=ctx())["pattern"]["dip_low"] * 0.995
+        bars[-1] = {**bars[-1], "low": low}
+        c = sl.candidate(bars, cfg, context=ctx())
+        self.assertTrue(c["valid"], c.get("reject_reason"))
+        self.assertLess(c["stop"], low)
+
     def test_sector_rules(self):
         from backend.signals import sector_leaders as sl
         cfg, bars = sl.settings(), dip_bars()

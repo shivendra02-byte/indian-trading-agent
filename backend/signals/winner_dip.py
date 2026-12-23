@@ -196,7 +196,7 @@ def detect_at(bars: Sequence[dict], s: dict, t: int, cfg: dict, nifty: Sequence[
     avg = sum(vols[max(0, t - cfg["volume_avg_days"]):t]) / max(1, min(t, cfg["volume_avg_days"]))
     rng = bars[t]["high"] - bars[t]["low"]
     return {"found": True, "kind": "winner_dip", "momentum_pct": round(100 * mom, 1),
-            "rs_vs_nifty_pct": None if rs is None else round(rs, 2), "dip_low": round(dip_low, 2),
+            "rs_vs_nifty_pct": None if rs is None else round(rs, 2), "dip_low": round(dip_low, 2), "stop_low": round(min(dip_low, bars[t]["low"]), 2),
             "dip_bar": str(bars[lo_i]["ts"])[:10], "depth_atr": round(depth, 2), "ema": round(e, 2),
             "trigger_volume": round(vols[t] / avg, 2) if avg else None,
             "dip_volume": None if dip_volume is None else round(dip_volume, 2),
@@ -225,7 +225,8 @@ def _build(bars: Sequence[dict], s: dict, t: int, cfg: dict, regime: str | None,
     a = s["atr"][t]
     buy_stop = cfg.get("entry") == "buy_stop"
     entry = bars[t]["high"] + cfg.get("buy_stop_buffer_atr", 0.0) * a if buy_stop else bars[t]["close"]
-    risk = max(entry - (p["dip_low"] - cfg["stop_buffer_atr"] * a), cfg["min_stop_atr"] * a)
+    # 22 Dec 2026 (ABDL): the signal bar can make a lower low than the dip before it; the stop goes under both
+    risk = max(entry - (p["stop_low"] - cfg["stop_buffer_atr"] * a), cfg["min_stop_atr"] * a)
     why = None
     if risk > cfg["max_stop_atr"] * a:
         why = f"stop {risk / a:.1f} ATR away (max {cfg['max_stop_atr']:g})"
