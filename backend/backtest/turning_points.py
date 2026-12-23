@@ -243,8 +243,8 @@ def run(start: date, end: date, symbols: list[dict], nifty: list[dict],
     return trades
 
 
-def _block(rows: list[dict], by: int) -> dict:
-    """``margin_r``: two standard errors, with all trades of one period (month for daily, day for 1H:
+def _block(rows: list[dict], by: int, z: float = 2.0) -> dict:
+    """``margin_r``: ``z`` (two) standard errors, with all trades of one period (month for daily, day for 1H:
     ``by`` characters of the timestamp) counted as one bet, because stocks turn together."""
     done = [t for t in rows if t.get("status") == "closed" and t.get("pnl_r") is not None]
     if not done:
@@ -257,7 +257,7 @@ def _block(rows: list[dict], by: int) -> dict:
         k = t["signal_ts"][:by]
         bets[k] = bets.get(k, 0.0) + t["pnl_r"] - avg
     g = len(bets)
-    margin = 2 * math.sqrt(g / (g - 1) * sum(x * x for x in bets.values())) / n if g > 1 else None
+    margin = z * math.sqrt(g / (g - 1) * sum(x * x for x in bets.values())) / n if g > 1 else None
     return {"trades": n, "win_rate": round(100 * sum(1 for r in rs if r > 0) / n, 1), "avg_r": round(avg, 3),
             "margin_r": round(margin, 3) if margin is not None else None,
             "profit_factor": round(won / lost, 2) if lost > 0 else None, "total_r": round(sum(rs), 1),

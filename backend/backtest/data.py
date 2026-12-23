@@ -179,3 +179,56 @@ def backfill_for_backtests(client, daily_years: float = HISTORY_DAILY_YEARS,
     _set_progress(status="done", current=None,
                   finished_at=datetime.now(IST).replace(tzinfo=None).isoformat(timespec="seconds"))
     return {"series": len(tokens), "candles_saved": saved, "errors": errors[:20]}
+
+
+def download_older_daily(client, now: datetime | None = None, sleep: Callable[[float], None] = _time.sleep) -> dict:
+    """Daily prices from ``bottoms_round2.history_from`` for NIFTY and the F&O stocks (23 Dec 2026), stored under
+    their own interval ``day_long``: no live scan or other backtest reads them. The whole series is fetched afresh,
+    never joined to the stored daily bars, because Kite adjusts past prices for splits on the day of the download.
+    A series already downloaded in the last three days is skipped, so pressing the button again resumes."""
+    from backend.backtest.bottoms_round2 import INTERVAL, settings
+    from backend.brokers.kite import KiteAuthExpired, _is_auth_error
+    from backend.marketdata.candles import last_stored
+    now = _naive_ist(now or datetime.now(IST))
+    begin = datetime.fromisoformat(settings()["history_from"])
+    nifty = spot_instrument("NIFTY")
+    tokens = [("NIFTY", nifty["instrument_token"])] if nifty else []
+    tokens += [(s["symbol"], s["spot_token"]) for s in fno_universe() if s["spot_token"]]
+    chunk = timedelta(days=INTERVALS["day"][1])
+    saved, skipped, errors = 0, 0, []
+    _set_progress(status="running", started_at=now.isoformat(timespec="seconds"), finished_at=None, done=0,
+                  total=len(tokens), current=None, candles_saved=0, errors=[], message=None)
+
+    def finished(**kw) -> None:
+        _set_progress(finished_at=datetime.now(IST).replace(tzinfo=None).isoformat(timespec="seconds"), **kw)
+    try:
+        for i, (name, token) in enumerate(tokens, 1):
+            _set_progress(current=name)
+            last = last_stored(token, INTERVAL)
+            if last and now - last < timedelta(days=4):
+                skipped += 1
+            else:
+                try:
+                    rows, cursor = {}, begin
+                    while cursor < now:
+                        stop = min(cursor + chunk, now)
+                        for r in client.historical_data(token, cursor, stop, "day", continuous=False, oi=False) or []:
+                            rows[_naive_ist(r["date"])] = r
+                        cursor = stop
+                        sleep(REQUEST_GAP_SECONDS)
+                    done = completed(rows.values(), "day", NSE, now)
+                    if done:      # replace the series only once all of it has arrived
+                        with get_db() as conn:
+                            conn.execute("DELETE FROM candles WHERE instrument_token = ? AND interval = ?",
+                                         (int(token), INTERVAL))
+                        saved += save_candles(token, INTERVAL, done)
+                except Exception as exc:
+                    if _is_auth_error(exc):
+                        raise KiteAuthExpired("Kite session expired. Please connect Kite again.") from exc
+                    errors.append(f"{name}: {type(exc).__name__}")
+            _set_progress(done=i, candles_saved=saved, errors=errors[-20:])
+    except Exception as exc:
+        finished(status="error", message=str(exc)[:200])
+        raise
+    finished(status="done", current=None)
+    return {"series": len(tokens), "already_there": skipped, "candles_saved": saved, "errors": errors[:20]}

@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/rule-backtests", tags=["rule-backtests"])
 class RunRequest(BaseModel):
     # 14 Dec 2026: only the live and shadow books (engine.SEGMENTS); retired ones are refused
     segment: Literal["winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_leaders", "sweep_proxy",
-                     "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points",
+                     "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2",
                      "nifty_options_proxy"]   # = engine.SEGMENTS (22 Dec 2026: four more retired)
     rule_set: str = Field(max_length=60, pattern=r"^[A-Za-z0-9_\-]+$")
     start_date: date
@@ -53,14 +53,15 @@ def history_progress():
 
 
 @router.post("/history")
-def download_history():
-    """Start the history download in the background; poll GET /history for progress."""
+def download_history(kind: Literal["standard", "older_daily"] = "standard"):
+    """Start a history download in the background; poll GET /history for progress. ``older_daily``: daily prices
+    from 2015, kept apart from the live ones (daily bottoms, round 2)."""
     from backend.backtest.data import PROGRESS
     if jobs._job_lock.locked():
         return {"status": "busy"}
 
     def run():
-        result = jobs.history_backfill()
+        result = jobs.history_backfill() if kind == "standard" else jobs.older_daily_history()
         if result.get("status") in ("error", "skipped", "busy") and PROGRESS.get("status") not in ("done", "error"):
             PROGRESS.update(status="error", message=result.get("reason") or "history download failed")
 

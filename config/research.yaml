@@ -106,6 +106,22 @@ turning_points:
   1h: {max_hold_bars: 35, control_every: 60, split_date: "2026-06-01"}   # 35 bars = 5 sessions; ~1 year of history
   pass_bar: {min_trades: 50}       # in each period; and positive after costs and better than ordinary days in both, and above the luck margin
 
+# Daily bottoms, round 2 (asked 23 Dec 2026; backend/backtest/bottoms_round2.py, Rule Backtest segment
+# "bottoms_round2"). BACKTEST ONLY. Round 1's best rule and five single changes to it, judged on 2016-2023, which no
+# version had been tested on. Everything not listed here comes from turning_points above. The dates, the list and
+# the pass bar were fixed before the first run: don't change them on its result.
+bottoms_round2:
+  history_from: "2015-01-01"       # a year of warm-up for the 200-day average
+  start: "2016-01-01"
+  split: "2020-01-01"              # the two halves of the older period
+  recent: "2024-01-01"             # from here on: already seen in round 1, only has to be profitable
+  min_end: "2026-12-22"
+  adx_min: 25                      # version adx25
+  rsi_max: 30                      # version rsi30
+  trail_exit: {mode: breakeven_trail, breakeven_at_r: 1.0, breakeven_lock_r: 0.0, trail_start_r: 1.0, trail_atr: 2.0}   # version trail; 2 ATR as the cash books
+  hold_days: 40                    # version hold40
+  pass_bar: {min_trades: 50, luck_z: 2.64}   # 2.64 standard errors, not 2: six versions share one 5% chance of a lucky pass
+
 strategies:
   # Sepp & Lucic (2026) "American" trend system: EWMA crossover with an ATR buffer to enter,
   # an ATR trailing stop, and an exit only when the stop is hit AND the signal is off.
