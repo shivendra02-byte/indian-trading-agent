@@ -154,6 +154,50 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class CarriedTradeTests(IsolatedStateTestCase):
+    """23 Dec 2026: a trade entered before the journal starts made the market look flat, so
+    "enter at the next open" was sent every day and never filled."""
+
+    def bars(self):
+        return bars_from([100 * math.exp(0.003 * i) for i in range(400)])
+
+    def test_old_trade_is_found_and_silences_the_entry_alert(self):
+        from unittest import mock
+        from backend.research import alerts, journal, trend
+        bars, sent = self.bars(), []
+        p = {**rcfg.strategy("trend_ewma"), "instruments": ["GOLDM"], "target_r": 1000,
+             "alerts": {"enabled": True, "from": "2000-01-01", "stop_move_r": 0.25}}
+        after_entry = bars[-20]["ts"][:10]             # the rules entered long before the journal starts
+        with mock.patch.object(rcfg, "strategy", return_value=p), \
+                mock.patch.object(rcfg, "versions", return_value=[(None, p)]), \
+                mock.patch.object(rcfg, "live_start", return_value=after_entry), \
+                mock.patch.object(trend, "bars_with_today", lambda s: bars), \
+                mock.patch.object(trend, "daily_bars", lambda s: bars), \
+                mock.patch.object(alerts, "_send", side_effect=lambda t: sent.append(t) or "sent"):
+            self.assertEqual(trend.live("trend_ewma", group="mcx")["status"], "ok")
+            self.assertEqual(journal.list_trades("trend_ewma"), [])
+            self.assertEqual(sent, [])
+            note = trend.status("trend_ewma")["states"]["GOLDM"]["old_trade"]
+        self.assertIn("long since", note)
+
+    def test_a_flat_market_still_gets_its_alert(self):
+        from backend.research import alerts
+        p = {**rcfg.strategy("trend_ewma"), "instruments": ["GOLDM"],
+             "alerts": {"enabled": True, "from": "2000-01-01"}}
+        for carried, n in (({"GOLDM": "long"}, 0), ({}, 1)):
+            sent = []
+            alerts.notify("trend_ewma", p, trades=[], bars_for=lambda s: self.bars(), ctx_for=lambda s: CTX,
+                          send=lambda t: sent.append(t) or "sent", open_elsewhere=[], carried=carried)
+            self.assertEqual(len(sent), n)
+
+    def test_the_other_side_is_not_called_the_same_bet(self):
+        from backend.research.alerts import also_held
+        rows = [{"strategy": "tsmom", "symbol": "BANKNIFTY", "direction": "short", "status": "open"}]
+        self.assertIn("Opposite side in", also_held("trend_ewma", "BANKNIFTY", rows, "long"))
+        self.assertNotIn("same bet", also_held("trend_ewma", "BANKNIFTY", rows, "long"))
+        self.assertIn("same bet", also_held("trend_ewma", "BANKNIFTY", rows, "short"))
+
+
 class EwmaAlertTests(IsolatedStateTestCase):
     """14 Dec 2026: the EWMA trend book is live with Telegram alerts (entries the evening a signal appears)."""
 
