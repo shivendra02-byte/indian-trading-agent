@@ -21,6 +21,7 @@ stocks (NSE spot hourly bars — no contract rolls; ₹ from today's futures lot
 from __future__ import annotations
 
 import bisect
+import logging
 from datetime import date, datetime, timedelta
 from typing import Callable
 
@@ -30,6 +31,8 @@ from backend.research.data import daily_bars, ensure_tables as ensure_md_tables,
 from backend.research.trend import _close_trade, _excursion, _mark_open, _open_trade, ewma, ewma_signal
 from backend.signals.indicators import atr as wilder_atr, ema
 from tradingagents.utils.market_calendar import MCX, NSE, session_windows
+
+log = logging.getLogger(__name__)
 
 HOURLY_KEYS = ("htf_pullback", "trend_4h")
 
@@ -374,6 +377,22 @@ def apply_position_cap(trades: list[dict], cap: int | None, held: list[dict] | N
     return out, dropped
 
 
+def follow_left_behind(key: str, p: dict, held: list[dict], start: str) -> list[dict]:
+    """Re-simulate the journal's open trades on instruments no longer in the strategy's list; only those
+    same trades are returned. One that can't be simulated keeps its stored row."""
+    from backend.research import journal
+    keys = {t["trade_key"] for t in held}
+    out = []
+    for sym in sorted({t["symbol"] for t in held}):
+        try:
+            trades, _ = run_symbol(key, sym, p, start=start)
+        except Exception:
+            log.exception("%s: could not follow the open trade on %s", key, sym)
+            continue
+        out += [t for t in trades if journal.trade_key(t) in keys]
+    return out
+
+
 def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     from backend.research import journal
     p = rcfg.strategy(key)
@@ -387,10 +406,20 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
         trades += t
         states[sym] = st
     mine = set(symbols)
+    # 23 Dec 2026: a stock that left the most-liquid list while its trade was open (POWERINDIA, 14 Dec)
+    # was never simulated again: old price, stop never checked. Such trades are followed to their exit;
+    # the stock gives no new signals.
     held = [t for t in journal.list_trades(key, status="open") if t["symbol"] not in mine]
+    followed = follow_left_behind(key, p, [t for t in held if group in (None, group_of(t["symbol"]))], warm)
+    done = {journal.trade_key(t) for t in followed}
+    held = [t for t in held if t["trade_key"] not in done] + followed
     trades, capped = apply_position_cap(trades, p.get("max_open_positions"), held)
     synced = journal.sync(key, trades, rcfg.live_start(), symbols=symbols)
-    out = {"status": "ok", **synced, "symbols": len(symbols), "states": states, "capped": capped}
+    if followed:
+        journal.update(key, followed)
+    symbols = symbols + sorted({t["symbol"] for t in followed})      # their exits are alerted too
+    out = {"status": "ok", **synced, "symbols": len(mine), "states": states, "capped": capped,
+           "followed_outside_list": [t["symbol"] for t in followed]}
     if (p.get("alerts") or {}).get("enabled"):     # 21 Dec 2026: trend_4h is live with Telegram
         from backend.research import alerts
         try:

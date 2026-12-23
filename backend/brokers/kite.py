@@ -270,7 +270,42 @@ def get_authenticated_client():
         raise KiteConfigError("Kite login is required for today")
     client = _new_client()
     client.set_access_token(access_token)
+    if hasattr(client, "set_session_expiry_hook"):      # called by kiteconnect on a TokenException
+        client.set_session_expiry_hook(lambda: session_rejected(access_token))
     return client
+
+
+def session_rejected(access_token: str) -> bool:
+    """Kite refused ``access_token`` (23 Dec 2026: every call failed while the app still said "connected
+    today", so no login button showed). Checked once more; if refused again the saved session is cleared,
+    so the app asks for a login, and one Telegram message goes out. Never raises. A newer login is kept."""
+    try:
+        if _access_token() != access_token:
+            return False
+        client = _new_client()
+        client.set_access_token(access_token)
+        try:
+            client.profile()
+            return False                                 # a passing fault: the session still works
+        except Exception as exc:
+            if type(exc).__name__ != "TokenException":   # network fault, permission …: not a dead login
+                return False
+        if _access_token() != access_token:              # logged in again meanwhile
+            return False
+        clear_kite_access_token()
+        if get_setting(KITE_ACCESS_TOKEN):
+            return False
+    except Exception:
+        return False
+    try:
+        from datetime import date
+        from backend.journal.panel import send_once
+        send_once(date.today(), "kite_session_rejected",
+                  "<b>⚠️ Kite login no longer works</b>\nKite is refusing today's session: no new bars, scans, "
+                  "trailing stops or live prices until you log in to Kite again on the dashboard.")
+    except Exception:
+        pass
+    return True
 
 
 def _is_auth_error(exc: Exception) -> bool:
