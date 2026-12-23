@@ -209,6 +209,8 @@ export const markJournalAction = (
 export const runAiPanel = () => fetchAPI(`/api/journal/panel/run`, { method: "POST" });
 export const listPostmortems = () => fetchAPI(`/api/journal/postmortem`);
 export const getPostmortem = (weekStart: string) => fetchAPI(`/api/journal/postmortem/${weekStart}`);
+// 23 Dec 2026: trade, option-spread and research journals in one Excel file
+export const journalsFileUrl = () => `${getApiBase()}/api/journal/export/file`;
 // 10 Dec 2026: the stored weekly post-mortem as an Excel file
 export const postmortemFileUrl = (weekStart: string) => `${getApiBase()}/api/journal/postmortem/${weekStart}/file`;
 export const runPostmortem = (data: { week_start?: string; with_ai?: boolean }) =>

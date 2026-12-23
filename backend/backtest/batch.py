@@ -587,7 +587,7 @@ def _cell(ref: str, v, header: bool) -> str:
     return f'<c r="{ref}" t="inlineStr"{style}><is><t xml:space="preserve">{text}</t></is></c>'
 
 
-def _sheet_xml(rows: list[list]) -> str:
+def _sheet_xml(rows: list[list], autofilter: bool = False) -> str:
     width = max((len(r) for r in rows), default=1)
     widths = []
     for c in range(width):
@@ -602,11 +602,13 @@ def _sheet_xml(rows: list[list]) -> str:
             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
             '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
             f'state="frozen"/></sheetView></sheetViews><cols>{cols}</cols><sheetData>{"".join(body)}</sheetData>'
-            '</worksheet>')
+            + (f'<autoFilter ref="A1:{_col(width - 1)}{len(rows)}"/>' if autofilter and len(rows) > 1 else "")
+            + '</worksheet>')
 
 
-def write_workbook(path: str, sheets: list[tuple[str, list[list]]]) -> None:
-    """A plain .xlsx (no extra dependency): inline strings, bold header row, frozen header."""
+def write_workbook(path: str, sheets: list[tuple[str, list[list]]], autofilter: bool = False) -> None:
+    """A plain .xlsx (no extra dependency): inline strings, bold header row, frozen header
+    (``autofilter``: with filter buttons on it)."""
     names = [escape(n[:31]) for n, _ in sheets]
     ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
           '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -654,5 +656,5 @@ def write_workbook(path: str, sheets: list[tuple[str, list[list]]]) -> None:
         z.writestr("xl/_rels/workbook.xml.rels", wb_rels)
         z.writestr("xl/styles.xml", styles)
         for i, (_, rows) in enumerate(sheets, 1):
-            z.writestr(f"xl/worksheets/sheet{i}.xml", _sheet_xml(rows))
+            z.writestr(f"xl/worksheets/sheet{i}.xml", _sheet_xml(rows, autofilter))
     os.replace(tmp, path)

@@ -7,6 +7,7 @@ import { getResearchJournal, getResearchOverview } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/utils";
+import { DownloadJournals } from "@/components/journal/DownloadJournals";
 import { ExposureCard, type Exposure } from "@/components/research/ExposureCard";
 import {
   ShadowNote, StatsTable, TradesTable, num, tone, type RStats, type ResearchSummary, type ResearchTrade,
@@ -73,6 +74,7 @@ export default function ResearchJournalPage() {
           Kept apart from the live Trade Journal.
         </p>
         <ShadowNote />
+        <div className="mt-3"><DownloadJournals /></div>
       </div>
 
       <ExposureCard exposure={exposure} />

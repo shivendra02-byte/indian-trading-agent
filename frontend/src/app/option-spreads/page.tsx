@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/utils";
+import { DownloadJournals } from "@/components/journal/DownloadJournals";
 import { SpreadResearch } from "@/components/spreads/SpreadResearch";
 import { CreditCompare } from "@/components/spreads/CreditCompare";
 import { WidthCompare } from "@/components/spreads/WidthCompare";
@@ -375,7 +376,8 @@ export default function OptionSpreadsPage() {
             sideways · exits on 1H closes · AI-reviewed, paper
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <DownloadJournals />
           <Button variant="outline" size="sm" onClick={fetchData}>
             <RefreshCw className="mr-1 h-4 w-4" /> Refresh
           </Button>

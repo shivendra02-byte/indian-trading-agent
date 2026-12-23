@@ -875,13 +875,13 @@ def evaluations_today(today: date) -> int:
             "AND substr(json_extract(panel, '$.evaluated_at'), 1, 10) = ?", (today.isoformat(),)).fetchone()[0]
 
 
-def spreads(status: str | None = None) -> list[dict]:
+def spreads(status: str | None = None, limit: int = 200) -> list[dict]:
     ensure_table()
     q, args = "SELECT * FROM option_spreads", ()
     if status:
         q, args = q + " WHERE status = ?", (status,)
     with get_db() as conn:
-        rows = conn.execute(q + " ORDER BY id DESC LIMIT 200", args).fetchall()
+        rows = conn.execute(q + " ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
     out = []
     for r in rows:
         item = dict(r)

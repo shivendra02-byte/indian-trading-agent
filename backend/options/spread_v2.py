@@ -830,13 +830,13 @@ def book_name(variant: str) -> str:
     return variant if variant.startswith("v3") or is_mr(variant) else f"v2_{variant}"
 
 
-def spreads(status: str | None = None) -> list[dict]:
+def spreads(status: str | None = None, limit: int = 300) -> list[dict]:
     ensure_table()
     q, args = "SELECT * FROM option_spreads_shadow", ()
     if status:
         q, args = q + " WHERE status = ?", (status,)
     with get_db() as conn:
-        rows = conn.execute(q + " ORDER BY id DESC LIMIT 300", args).fetchall()
+        rows = conn.execute(q + " ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
     out = []
     for r in rows:
         item = dict(r)
