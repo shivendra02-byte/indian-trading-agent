@@ -71,12 +71,12 @@ function Cells({ s }: { s?: S }) {
 }
 
 const HEAD = ["Trades", "Separate signals", "Per week", "Win %", "Avg R", "PF", "Max DD R", "Total ₹"];
-type Preset = "pullback" | "research" | "trade_count" | "h4_check" | "condor_entry";
+type Preset = "pullback" | "research" | "trade_count" | "h4_check" | "condor_entry" | "more_trades";
 
 export function TriggerBacktest() {
   const [form, setForm] = useState({ start_date: "2025-01-01", end_date: "2026-12-15", split_date: "2026-01-01" });
   const [job, setJob] = useState<Job | null>(null);
-  const [preset, setPreset] = useState<Preset>("h4_check");
+  const [preset, setPreset] = useState<Preset>("more_trades");
 
   const fetchJob = useCallback(() => {
     getSpreadTriggerBacktest()
@@ -136,6 +136,7 @@ export function TriggerBacktest() {
               value={preset}
               onChange={(e) => setPreset(e.target.value as Preset)}
             >
+              <option value="more_trades">More trades: UNSTABLE and high-volatility days, next to the live rules</option>
               <option value="condor_entry">Iron condor entry: live range rejection or any sideways day</option>
               <option value="h4_check">4H check: 4H, no higher lows, 2H or 1H (at 10% and 15% credit)</option>
               <option value="trade_count">Trade count: NIFTY/SENSEX 2–6 days to expiry, 1H trend, 1H trigger, HIGH_VOL rules</option>

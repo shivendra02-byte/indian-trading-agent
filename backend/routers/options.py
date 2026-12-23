@@ -157,6 +157,7 @@ def spreads_v2_status():
     last scan."""
     from backend.options import spread_v2
     cfg = spread_v2.settings()
+    spread_v2.restate_after_costs()
     try:
         align = spread_v2.alignment()
     except Exception as exc:   # no bars yet etc.: still show the book
@@ -294,7 +295,7 @@ class TriggerVariant(BaseModel):
     # 10 Dec 2026 (trade count preset)
     expiry_days: list[int] | None = Field(default=None, min_length=2, max_length=2)
     h4_check: bool = True
-    h4_structure: bool = True
+    h4_structure: bool | None = None   # None = the live setting
     h1_trend_check: bool = False
     trigger_tf: Literal["15m", "1h"] = "15m"
     high_vol: bool = False
@@ -305,7 +306,7 @@ class TriggerBacktestRequest(BaseModel):
     end_date: date
     split_date: date | None = None
     variants: list[TriggerVariant] | None = Field(default=None, max_length=6)
-    preset: Literal["pullback", "research", "trade_count", "h4_check", "condor_entry"] = "pullback"   # used when no variants are given
+    preset: Literal["pullback", "research", "trade_count", "h4_check", "condor_entry", "more_trades"] = "pullback"   # used when no variants are given
 
 
 @router.post("/spreads/trigger-backtest")
