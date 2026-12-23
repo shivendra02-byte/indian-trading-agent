@@ -21,6 +21,13 @@ def _live_books() -> set[str]:
         return set()
 
 
+def comparison_copies() -> set[str]:
+    """Strategies that repeat another book's rules for comparison (``compare_to`` in research.yaml):
+    the same bet on paper, so they don't count as another book holding the market."""
+    from backend.research import config as rcfg
+    return {k for k, s in (rcfg.load().get("strategies") or {}).items() if (s or {}).get("compare_to")}
+
+
 def market_of(trade: dict) -> str:
     """The market a trade is on (its symbol; legs of a spread / pair are listed separately)."""
     return str(trade.get("symbol") or "?").strip().upper()
@@ -71,5 +78,6 @@ def current() -> dict:
     """Exposure of the enabled research strategies right now."""
     from backend.research.journal import list_trades
     from backend.research.registry import all_entries
-    enabled = {k for k, e in all_entries().items() if e["enabled"]}
+    copies = comparison_copies()   # 22 Dec 2026: ewma_long would double every EWMA long
+    enabled = {k for k, e in all_entries().items() if e["enabled"] and k not in copies}
     return by_market(list_trades(status="open", limit=100_000), enabled)
