@@ -434,7 +434,10 @@ class MarketDataScheduler:
                 _, exchange, interval = job.split(":")
                 bar = latest_sync_bar(exchange, interval, now)
                 result = jobs.candle_sync(intervals=(interval,), exchanges=(exchange,), now=now)
-                if result.get("status") != "busy":
+                # a sync that never ran (Kite refused the login) is tried again, not marked done: on
+                # 23 Dec 2026 MCX's daily bars would have waited a whole session for the next try
+                refused = result.get("status") == "error" and "series_synced" not in result
+                if result.get("status") != "busy" and not refused:
                     self.done[job] = bar
                     if exchange == MCX and interval == "day":
                         self._divergence("mcx", now)   # MCX daily bars are complete after the evening close

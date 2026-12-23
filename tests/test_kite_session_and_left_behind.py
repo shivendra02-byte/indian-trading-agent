@@ -79,6 +79,32 @@ class RefusedSessionTests(Base):
         self.assertTrue(self.kite.get_kite_status()["connected_today"])
 
 
+class RefusedSyncTests(Base):
+    def run_job(self, result):
+        from datetime import datetime
+        from backend import scheduler as m
+        from backend.marketdata import jobs
+        sched, now = m.MarketDataScheduler(), datetime(2026, 12, 23, 9, 10)
+        quiet = {n: mock.patch.object(sched, n, return_value=[]) for n in
+                 ("_research_postmortem", "_option_data", "_premium_recording", "_weekly_backup", "_autotune_shadow",
+                  "_divergence", "_research", "_watchdog")}
+        for x in quiet.values():
+            x.start()
+            self.addCleanup(x.stop)
+        with mock.patch.object(sched, "_state", return_value={"paused": False, "kite_connected": True, "instruments_fresh": True}), \
+                mock.patch.object(sched, "_postmortem_week", return_value=None), \
+                mock.patch.object(m, "due_jobs", return_value=["candles:MCX:day"]), \
+                mock.patch.object(jobs, "candle_sync", return_value=result):
+            sched.tick(now)
+        return sched.done
+
+    def test_a_refused_sync_is_tried_again(self):
+        self.assertNotIn("candles:MCX:day", self.run_job({"status": "error", "reason": "Kite session expired."}))
+
+    def test_a_sync_with_one_failed_contract_is_done(self):
+        self.assertIn("candles:MCX:day", self.run_job({"status": "error", "series_synced": 9, "errors": ["X: Error"]}))
+
+
 def trade(symbol, day, status="open", **kw):
     return {"symbol": symbol, "direction": "long", "entry_date": day, "entry_ts": f"{day}T10:15:00",
             "entry_price": 100.0, "stop": 90.0, "status": status, "pnl_r": 0.0, "timeframe": "60minute",
