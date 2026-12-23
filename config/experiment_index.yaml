@@ -7,21 +7,6 @@
 # Move a rule set to `archived` once its question is answered.
 
 testing:
-  sweep_vol_none:
-    segments: [sweep_proxy]
-    note: "Liquidity sweep: no volume check (does volume add anything?)"
-  sweep_vol_2x:
-    segments: [sweep_proxy]
-    note: "Liquidity sweep: sweep-bar volume at 2x instead of 1.5x"
-  sweep_vol_reclaim:
-    segments: [sweep_proxy]
-    note: "Liquidity sweep: volume checked on the reclaim bar instead of the sweep bar"
-  sweep_confirm_entry:
-    segments: [sweep_proxy]
-    note: "Liquidity sweep: enter after the next 1H bar confirms (close beyond the reclaim bar's high/low)"
-  sweep_target_1_5r:
-    segments: [sweep_proxy]
-    note: "Liquidity sweep: target 1.5R instead of 2R"
   futures_stop_floor_050:
     segments: [stock_futures_proxy, index_futures_proxy]
     note: "No stop closer than 0.5 daily ATR (gap stops)"
@@ -81,6 +66,11 @@ testing:
     note: "20-day average must be rising into the dip"
 
 archived:
+  - sweep_vol_none   # liquidity sweep retired 23 Dec 2026
+  - sweep_vol_2x   # liquidity sweep retired 23 Dec 2026
+  - sweep_vol_reclaim   # liquidity sweep retired 23 Dec 2026
+  - sweep_confirm_entry   # liquidity sweep retired 23 Dec 2026
+  - sweep_target_1_5r   # liquidity sweep retired 23 Dec 2026
   - weekly_trend_penalty             # cash swing retired 22 Dec 2026
   - pullback_near_ema                # cash swing retired 22 Dec 2026
   - orb_no_short_strong_up        # ORB retired 14 Dec 2026

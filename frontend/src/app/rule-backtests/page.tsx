@@ -158,7 +158,6 @@ const SEGMENT_LABEL: Record<string, string> = {
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
   stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — shadow (pullback wide retired)",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — shadow",
-  sweep_proxy: "Liquidity sweep + reclaim, range only (stock futures 1H; MCX in the MCX replay) — live",
   trend_day_proxy: "Trend-day futures (NIFTY/BANKNIFTY + 3 stocks, 10-min, out by 15:15) — backtest only",
   orb15_proxy: "Opening range 30 min, 15-min entry: first breakout vs retest — backtest only",
   volume_reclaim: "High-volume candle reclaim (daily, cash) vs normal volume — backtest only",
@@ -168,7 +167,7 @@ const SEGMENT_LABEL: Record<string, string> = {
 };
 
 // Rule sets that only ever tested a retired strategy.
-const RETIRED_RULE_SET = /^(vcp|reversal|orb)_/;
+const RETIRED_RULE_SET = /^(vcp|reversal|orb|sweep)_/;
 
 function formatEta(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return "";

@@ -113,8 +113,10 @@ def trade(symbol, day, status="open", **kw):
 
 class LeftBehindTests(Base):
     def run_live(self, sims):
-        from backend.research import alerts, intraday
-        with mock.patch.object(intraday, "record_mcx_hourly"), \
+        from backend.research import alerts, config as rcfg, intraday
+        p = rcfg.strategy("trend_4h")          # its alerts are off since 23 Dec 2026: on here to see the symbols
+        with mock.patch.object(rcfg, "strategy", return_value={**p, "alerts": {**p["alerts"], "enabled": True}}), \
+                mock.patch.object(intraday, "record_mcx_hourly"), \
                 mock.patch.object(intraday, "universe", return_value=["RELIANCE"]), \
                 mock.patch.object(intraday, "run_symbol", side_effect=lambda k, sym, p, start=None: (sims.get(sym, []), {})), \
                 mock.patch.object(alerts, "notify", return_value={"sent": 0}) as self.notify:

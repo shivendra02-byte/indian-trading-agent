@@ -1,5 +1,5 @@
 """Live line-up of 21 Dec 2026: EWMA trend, gold/silver momentum, option spreads, dip in a winner,
-the 4H trend crossover and the range liquidity sweep are live; everything else is tracked as shadow,
+and the 4H trend crossover are live (the range liquidity sweep was too, until 23 Dec 2026); everything else is tracked as shadow,
 without AI review or Telegram. Auto-Tune runs the live books only."""
 
 import unittest
@@ -11,12 +11,12 @@ from backend.decision.config import get_config
 class ShadowRuleTests(unittest.TestCase):
     def test_only_the_listed_books_and_setups_are_live(self):
         g = get_config().global_
-        live = [("option_spreads", None), ("winner_dip", "winner_dip"), ("stock_futures", "sweep_range"),
-                ("mcx", "sweep_range")]
+        live = [("option_spreads", None), ("winner_dip", "winner_dip")]
         shadow = [("stock_futures", "pullback"), ("stock_futures", "breakout"), ("index_futures", "pullback"),
                   ("mcx", "breakout"), ("mcx", "mcx_trend"), ("mcx", "expansion_breakout"), ("mcx", "rsi14_fade"),
                   ("momentum", None), ("cash_swing", "pullback"), ("sector_leaders", "sector_leaders"),
-                  ("lowvol_mom", "lowvol_mom"), ("mcx", "fhm")]
+                  ("lowvol_mom", "lowvol_mom"), ("mcx", "fhm"),
+                  ("stock_futures", "sweep_range"), ("mcx", "sweep_range")]   # retired 23 Dec 2026
         for seg, setup in live:
             self.assertFalse(g.is_shadow(seg, setup), (seg, setup))
         for seg, setup in shadow:
@@ -71,15 +71,31 @@ class ResearchBooksTests(unittest.TestCase):
     def test_live_research_books(self):
         from backend.research import config as rcfg
         from backend.research.live_book import LABELS, live_from
-        self.assertEqual(set(LABELS), {"trend_ewma", "tsmom_metals", "trend_4h"})
+        self.assertEqual(set(LABELS), {"trend_ewma", "tsmom_metals"})
         for key in LABELS:
             self.assertTrue(live_from(key), key)
             self.assertTrue(rcfg.strategy(key)["alerts"]["enabled"], key)
-        for key in ("tsmom", "donchian_squeeze", "trend_portfolio", "ewma_micro", "ewma_long", "ma_cross_1h", "donchian_1h"):
+        for key in ("tsmom", "donchian_squeeze", "trend_portfolio", "ewma_micro", "ewma_long", "ma_cross_1h", "donchian_1h",
+                    "trend_4h"):       # research only again since 23 Dec 2026
             self.assertFalse((rcfg.strategy(key).get("alerts") or {}).get("enabled"), key)
             self.assertIsNone(live_from(key), key)
 
-    def test_hourly_book_sends_its_alerts(self):
+    def test_trend_4h_is_research_only_again(self):
+        from backend.research import config as rcfg
+        self.assertTrue(rcfg.strategy("trend_4h")["enabled"])      # still runs and is journaled
+        out, notify = self.run_hourly()
+        self.assertNotIn("alerts", out)
+        notify.assert_not_called()
+
+    def test_hourly_book_sends_its_alerts_when_switched_on(self):
+        from backend.research import config as rcfg
+        p = rcfg.strategy("trend_4h")
+        with mock.patch.object(rcfg, "strategy", return_value={**p, "alerts": {**p["alerts"], "enabled": True}}):
+            out, notify = self.run_hourly()
+        self.assertEqual(out["alerts"], {"sent": 0})
+        self.assertEqual(notify.call_args[0][1]["instruments"], ["GOLDM"])
+
+    def run_hourly(self):
         from backend.research import alerts, intraday, journal
         with mock.patch.object(intraday, "record_mcx_hourly"), \
                 mock.patch.object(intraday, "universe", return_value=["GOLDM"]), \
@@ -87,9 +103,7 @@ class ResearchBooksTests(unittest.TestCase):
                 mock.patch.object(journal, "list_trades", return_value=[]), \
                 mock.patch.object(journal, "sync", return_value={"added": 0}), \
                 mock.patch.object(alerts, "notify", return_value={"sent": 0}) as notify:
-            out = intraday.live("trend_4h", group="mcx")
-        self.assertEqual(out["alerts"], {"sent": 0})
-        self.assertEqual(notify.call_args[0][1]["instruments"], ["GOLDM"])
+            return intraday.live("trend_4h", group="mcx"), notify
 
 
 class AutoTuneTests(unittest.TestCase):

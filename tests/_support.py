@@ -181,6 +181,17 @@ class RelativeStrengthOff:
         self.addCleanup(p.stop)
 
 
+class SweepOn:
+    """23 Dec 2026: the liquidity sweep was retired on stock futures and MCX. Tests of it switch it back on."""
+    def setUp(self):
+        super().setUp()
+        from backend.decision.config import get_config
+        for name in ("stock_futures", "mcx"):
+            block = get_config().instruments[name].model_extra["liquidity_sweep"]
+            self.addCleanup(block.__setitem__, "enabled", block["enabled"])
+            block["enabled"] = True
+
+
 class LineUpBeforeDec21:
     """21 Dec 2026: only six books stay live (``global.live_only``); futures and MCX setups, the momentum
     book and the cash books went to shadow, and shadow ideas and near-miss alerts were switched off.

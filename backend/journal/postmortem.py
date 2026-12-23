@@ -692,7 +692,7 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         f"when 'evidence' is true (at least {MIN_SAMPLE} trades on at least {MIN_DAYS} days); otherwise say 'too few "
         "trades or days'. Sharpe/Sortino/Calmar are null until a group is evidence: don't mention them then. "
         "'other_books' = the live books kept outside the journal, so not in 'books': option_spreads, momentum and "
-        "trend_ewma, tsmom_metals and trend_4h (live research books, the owner was told), *_tracked and *_trial "
+        "trend_ewma and tsmom_metals (live research books, the owner was told), *_tracked and *_trial "
         "(never alerted), and live_total = paper + all the live ones ('week' and 'rolling'). Always say how option spreads, momentum and trend_ewma did, and give live_total "
         "in rupees, not R (1R is a different amount in each book; spreads and momentum are before costs). trend_ewma "
         "holds trades for weeks and wins under half of them, so a losing week is normal. The evidence rule applies. "

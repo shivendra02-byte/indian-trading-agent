@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/rule-backtests", tags=["rule-backtests"])
 
 class RunRequest(BaseModel):
     # 14 Dec 2026: only the live and shadow books (engine.SEGMENTS); retired ones are refused
-    segment: Literal["winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_leaders", "sweep_proxy",
+    segment: Literal["winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_leaders",
                      "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2",
                      "nifty_options_proxy"]   # = engine.SEGMENTS (22 Dec 2026: four more retired)
     rule_set: str = Field(max_length=60, pattern=r"^[A-Za-z0-9_\-]+$")

@@ -11,7 +11,7 @@ setup, run one after another in a background thread, then **one Excel file** wit
 
 Setups (``JOBS``): the rule-engine segments of the live and shadow books (dip in a winner, low-vol
 momentum, cash swing, sector leaders, stock futures, index futures, first-half-hour momentum, RSI
-fade, liquidity sweep — retired books were removed on 14 Dec 2026) — shortlisted trades = what the live book would
+fade — retired books are removed) — shortlisted trades = what the live book would
 take, all through ``engine.run_backtest`` with the live rule set ``current``, so each also
 appears in the Rule Backtest run list), the MCX replay (live rules), live option spreads,
 shadow spreads v2/v3 and the momentum book. Research books are not included. Nothing here
@@ -40,12 +40,11 @@ RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say 
     ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range / 10-bar breakout live; "
                             "trend pullback shadow; pullback wide retired 18 Dec)"),
     ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY, same setups)"),
-    ("sweep_proxy", "Liquidity sweep + reclaim, stock futures (1H, range, shadow; trend retired)"),
     ("trend_day_proxy", "Trend-day futures (NIFTY / BANKNIFTY + 3 stocks, 10-min, backtest only)"),
 ]
 OTHER_JOBS = [
     ("mcx", "MCX futures (replay, live rules incl. pullback wide / 10-bar breakout)"),
-    ("rsi_fade_mcx", "MCX setups outside the live line-up (replay: RSI fade, liquidity sweep)"),
+    ("rsi_fade_mcx", "MCX setups outside the live line-up (replay: RSI fade)"),
     ("option_spreads", "Option spreads (live rules)"),
     ("spreads_v2", "Shadow option spreads v2 / v3"),
     ("momentum", "Momentum book (stock futures, live at half risk)"),
@@ -60,10 +59,11 @@ LABELS = dict(JOBS)
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
 # (their batch jobs removed; the MCX replay still runs the RSI fade on MCX).
 RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy",
-           "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy"}   # 22 Dec 2026: four more retired
+           "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",   # 22 Dec 2026: four more retired
+           "sweep_proxy"}                                            # 23 Dec 2026: liquidity sweep
 # Left out of the "every setup" run because it takes too long (16 Dec 2026, every F&O stock on 1H bars);
 # the books are unchanged and still backtest on their own (Rule Backtest page, or ``only``).
-TOO_SLOW = {"stock_futures_proxy", "sweep_proxy"}
+TOO_SLOW = {"stock_futures_proxy"}
 # Costs per side in basis points of the traded value, from config/research.yaml ``cost_bps``
 # (the spread books already include their own cost model; NIFTY option buying is index R only).
 COST_KIND = {"high52": "cash", "winner_dip": "cash", "sector_leaders": "cash", "lowvol_mom": "cash", "fhm_proxy": "index_futures", "cash_swing": "cash", "vcp": "cash", "cash_reversal": "cash", "stock_futures_proxy": "stock_futures",

@@ -52,6 +52,12 @@ def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
         block = ((inst.model_extra or {}).get("rsi_extreme") if inst else None) or {}
         if inst is not None and name not in segments and not block.get("enabled"):
             setups.update((name, s) for s in RSI_SETUPS)
+    # liquidity sweep switched off on stock futures and MCX (23 Dec 2026)
+    for name in ("stock_futures", "mcx"):
+        inst = get_config().instruments.get(name)
+        block = ((inst.model_extra or {}).get("liquidity_sweep") if inst else None) or {}
+        if inst is not None and name not in segments and not block.get("enabled"):
+            setups.update((name, s) for s in ("sweep_range", "sweep_trend"))
     # old NIFTY option books taken out of instruments.nifty_options.setups (22 Dec 2026)
     opt = get_config().instruments.get("nifty_options")
     if opt is not None and "nifty_options" not in segments:

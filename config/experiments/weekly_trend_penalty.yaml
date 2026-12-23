@@ -175,9 +175,7 @@ global:
     books:                         # journal segment (or momentum / option_spreads) -> live setups ([] = all)
       option_spreads: []
       winner_dip: []
-      stock_futures: [sweep_range]
-      mcx: [sweep_range]
-                                   # live research books (config/research.yaml): trend_ewma, tsmom_metals, trend_4h
+                                   # live research books (config/research.yaml): trend_ewma, tsmom_metals
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
     interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
     atr_period: 14
@@ -380,8 +378,8 @@ instruments:
       min_rr: 1.0                  # target = the daily mean (target_ema); rejected when it is under 1R away
       max_rr: 3.0
       min_daily_bars: 210          # the 200-day average needs them
-    liquidity_sweep: &liquidity_sweep   # liquidity sweep + reclaim + volume (asked 14 Dec 2026; backend/signals/liquidity_sweep.py), SHADOW
-      enabled: true                # stock futures + MCX minis only (no index futures); journal-tracked, no AI review, no alert
+    liquidity_sweep: &liquidity_sweep   # liquidity sweep + reclaim + volume (asked 14 Dec 2026; backend/signals/liquidity_sweep.py): RETIRED 23 Dec 2026 on stock futures and MCX (after costs −0.04R over 1,149, −0.06R over 1,075; MCX +0.25R over only 17)
+      enabled: false               # the alias below switches MCX off too
       setups: [sweep_range]        # 14 Dec 2026: sweep_trend retired (batch #3: stock futures 1,420 trades -0.16R, MCX 30 -0.09R);
                                    # sweep_trend = sweep against the daily trend, reclaim with it (still a known setup for rule sets);
                                    # range = fade a range edge while the instrument's own regime is SIDEWAYS
@@ -490,7 +488,7 @@ instruments:
       long_regimes: [STRONG_UP, MODERATE_UP, HIGH_VOL]        # moderate uptrend allowed since 27 Nov 2026
     reversal: *reversal_intraday     # each commodity's own daily stage (continuous daily bars)
     rsi_extreme: {<<: *rsi_extreme, enabled: true}   # RSI fade on each commodity's continuous daily + stitched 1H (6 Dec 2026); stays on MCX after the stock-futures retirement (22 Dec 2026)
-    liquidity_sweep: *liquidity_sweep   # liquidity sweep on each commodity's stitched 1H (shadow, 14 Dec 2026)
+    liquidity_sweep: *liquidity_sweep   # liquidity sweep on each commodity's stitched 1H (retired 23 Dec 2026)
     expansion_breakout: {enabled: true, regimes: [UNSTABLE], box_bars: 4, box_max_atr: 2.0, breakout_lookback: 10, max_extension_atr: 1.0, volume_mult: 1.5, volume_lookback: 20, close_position: 0.75, stop_buffer_atr: 0.25, min_stop_atr: 1.0, max_stop_atr: 3.0, target_r: 2.0, max_hold_trading_days: 3}   # 18 Dec 2026 (live): 4-bar 1H coil, close beyond the 10-bar high/low on 1.5x same-hour volume, in the outer quarter of the bar; only in an UNSTABLE 4H regime (backend/signals/expansion.py)
   fhm:                             # first-half-hour momentum (asked 7 Dec 2026; backend/signals/fhm.py), RETIRED 22 Dec 2026 (shadow since 9 Dec) — journal segments index_futures / mcx
     enabled: false                 # Gao, Han, Li & Zhou (JFE 2018): the first half hour's move from the previous close predicts the last half hour

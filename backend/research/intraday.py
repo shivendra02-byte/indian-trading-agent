@@ -463,7 +463,7 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     symbols = symbols + sorted({t["symbol"] for t in followed})      # their exits are alerted too
     out = {"status": "ok", **synced, "symbols": len(mine), "states": states, "capped": capped,
            "followed_outside_list": [t["symbol"] for t in followed]}
-    if (p.get("alerts") or {}).get("enabled"):     # 21 Dec 2026: trend_4h is live with Telegram
+    if (p.get("alerts") or {}).get("enabled"):     # off for every hourly book since 23 Dec 2026
         from backend.research import alerts
         try:
             out["alerts"] = alerts.notify(key, {**p, "instruments": symbols}, today=today)

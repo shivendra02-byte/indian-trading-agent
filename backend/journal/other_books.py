@@ -35,10 +35,9 @@ LABELS = {
     "momentum_trial": "Momentum book (on trial, before 11 Dec)",
     "trend_ewma": "EWMA 20/250 trend (live)",
     "tsmom_metals": "Time-series momentum, gold + silver (live from 21 Dec)",
-    "trend_4h": "4H trend crossover (live from 21 Dec)",
     "live_total": "All live books together",
 }
-LIVE = ("option_spreads", "momentum", "trend_ewma", "tsmom_metals", "trend_4h")
+LIVE = ("option_spreads", "momentum", "trend_ewma", "tsmom_metals")
 NOTE = ("Option spreads and momentum are before costs; the other books are after charges. EWMA rupees are at 1% "
         "risk, not one lot. 1R is a different "
         "amount in each book, so compare the total in rupees.")
