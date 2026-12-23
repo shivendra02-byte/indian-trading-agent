@@ -1,5 +1,5 @@
 """Live line-up of 21 Dec 2026: EWMA trend, gold/silver momentum, option spreads, dip in a winner,
-the 4H trend crossover and the range liquidity sweep are live; everything else is tracked as shadow,
+and the 4H trend crossover are live (the range liquidity sweep was too, until 23 Dec 2026); everything else is tracked as shadow,
 without AI review or Telegram. Auto-Tune runs the live books only."""
 
 import unittest
@@ -11,12 +11,12 @@ from backend.decision.config import get_config
 class ShadowRuleTests(unittest.TestCase):
     def test_only_the_listed_books_and_setups_are_live(self):
         g = get_config().global_
-        live = [("option_spreads", None), ("winner_dip", "winner_dip"), ("stock_futures", "sweep_range"),
-                ("mcx", "sweep_range")]
+        live = [("option_spreads", None), ("winner_dip", "winner_dip")]
         shadow = [("stock_futures", "pullback"), ("stock_futures", "breakout"), ("index_futures", "pullback"),
                   ("mcx", "breakout"), ("mcx", "mcx_trend"), ("mcx", "expansion_breakout"), ("mcx", "rsi14_fade"),
                   ("momentum", None), ("cash_swing", "pullback"), ("sector_leaders", "sector_leaders"),
-                  ("lowvol_mom", "lowvol_mom"), ("mcx", "fhm")]
+                  ("lowvol_mom", "lowvol_mom"), ("mcx", "fhm"),
+                  ("stock_futures", "sweep_range"), ("mcx", "sweep_range")]   # retired 23 Dec 2026
         for seg, setup in live:
             self.assertFalse(g.is_shadow(seg, setup), (seg, setup))
         for seg, setup in shadow:

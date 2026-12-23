@@ -1,7 +1,7 @@
 """Liquidity sweep + reclaim + volume (asked 14 Dec 2026): a level swept by 0.1–0.5 ATR and closed
 back within 3 bars, with volume; trend and range setups; shadow on stock futures and MCX only."""
 
-from tests._support import LineUpBeforeDec21
+from tests._support import IsolatedStateTestCase, LineUpBeforeDec21, SweepOn
 import unittest
 from datetime import date, timedelta
 from unittest import mock
@@ -145,7 +145,7 @@ class SweepTests(unittest.TestCase):
                 ls.params(bad)
 
 
-class LiveConfigTests(LineUpBeforeDec21, unittest.TestCase):
+class LiveConfigTests(SweepOn, LineUpBeforeDec21, unittest.TestCase):
     def test_shadow_on_stock_futures_and_mcx_not_index_futures(self):
         from backend.decision.config import get_config
         cfg = get_config()
@@ -158,7 +158,7 @@ class LiveConfigTests(LineUpBeforeDec21, unittest.TestCase):
             self.assertIn(setup, cfg.global_.ai_panel.shadow_ideas.exclude)   # quiet: no Telegram ideas
 
 
-class BacktestTests(unittest.TestCase):
+class BacktestTests(SweepOn, unittest.TestCase):
     def test_runner_trades_the_sweep_one_book_per_setup(self):
         from backend.backtest import engine
         daily, hourly, _ = scenario()
@@ -185,11 +185,10 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(t["status"], "closed")
         self.assertGreater(t["pnl_r"], 0)
 
-    def test_segment_is_offered_and_retired_ones_are_not(self):
+    def test_only_current_segments_are_offered(self):
         from backend.backtest import batch, engine
         from backend.routers.rule_backtests import RunRequest
-        self.assertIn("sweep_proxy", engine.SEGMENTS)
-        self.assertIn("sweep_proxy", dict(batch.JOBS))
+        self.assertIn("sweep_proxy", engine.RETIRED_SEGMENTS)
         offered = set(RunRequest.model_fields["segment"].annotation.__args__)
         self.assertEqual(offered, set(engine.SEGMENTS))
         for seg in engine.RETIRED_SEGMENTS:
@@ -201,6 +200,33 @@ class BacktestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SweepRetiredTests(IsolatedStateTestCase, unittest.TestCase):
+    """Liquidity sweep retired 23 Dec 2026: not scanned, not live, open trades closed, dip in a winner kept."""
+
+    def test_off_in_the_live_config(self):
+        from backend.decision.config import get_config
+        from backend.retire import retired_books
+        cfg, setups = get_config(), retired_books()[1]
+        for seg in ("stock_futures", "mcx"):
+            self.assertIsNone(ls.config_for(cfg.instrument(seg).model_extra), seg)
+            self.assertTrue(cfg.global_.is_shadow(seg, "sweep_range"), seg)
+            self.assertIn((seg, "sweep_range"), setups)
+        self.assertNotIn(("mcx", "rsi14_fade"), setups)
+        self.assertFalse(cfg.global_.is_shadow("winner_dip", "winner_dip"))
+
+    def test_waiting_trades_are_cancelled_and_others_kept(self):
+        from backend.journal.store import add_records, list_records
+        from backend.retire import close_retired_journal
+        from tests.test_retire_dec22 import CloseTests
+        rec = lambda seg, setup: CloseTests._rec(self, seg, setup)
+        add_records([rec("stock_futures", "sweep_range"), rec("mcx", "sweep_range"), rec("mcx", "breakout"),
+                     rec("winner_dip", "winner_dip")])
+        close_retired_journal()
+        got = {(r["segment"], r["setup"]): r["track_status"] for r in list_records("1 = 1")}
+        self.assertEqual(got, {("stock_futures", "sweep_range"): "no_fill", ("mcx", "sweep_range"): "no_fill",
+                               ("mcx", "breakout"): "pending", ("winner_dip", "winner_dip"): "pending"})
 
 
 class OrbRetiredTests(unittest.TestCase):

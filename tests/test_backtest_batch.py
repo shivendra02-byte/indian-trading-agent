@@ -65,7 +65,7 @@ class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
 
         def rule(key, start, end, split, progress):
             calls.append(key)
-            if key == "sweep_proxy":
+            if key == "sector_leaders":
                 raise RuntimeError("not enough history")
             return [_trade(key, 1.0, "2026-02-02"), _trade(key, -1.0, "2026-04-02", shortlisted=False)], {"run_id": 3}
 
@@ -93,7 +93,7 @@ class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(cash["headline"]["trades"], 1)            # shortlisted only
         self.assertEqual(cash["all_signals"]["trades"], 2)
         self.assertEqual(cash["period"]["train"]["trades"], 1)
-        self.assertEqual(next(j for j in got["jobs"] if j["key"] == "sweep_proxy")["status"], "error")
+        self.assertEqual(next(j for j in got["jobs"] if j["key"] == "sector_leaders")["status"], "error")
 
     def test_validation_and_restart_recovery(self):
         from backend.backtest import batch
@@ -112,14 +112,14 @@ class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_covers_every_trading_setup(self):
         from backend.backtest import batch
         keys = {k for k, _ in batch.JOBS}
-        self.assertTrue({"winner_dip", "stock_futures_proxy", "index_futures_proxy", "sweep_proxy", "mcx",
+        self.assertTrue({"winner_dip", "stock_futures_proxy", "index_futures_proxy", "mcx",
                          "option_spreads", "spreads_v2", "momentum"} <= keys)
         # 14 Dec 2026: retired books are no longer in the batch
         self.assertFalse(keys & batch.RETIRED)
 
     def test_stock_futures_setups_are_left_out_unless_asked_for(self):
         """16 Dec 2026: the setups on every F&O stock's 1H bars take too long for the every-setup run."""
-        slow = {"stock_futures_proxy", "sweep_proxy"}   # 22 Dec 2026: the stock-futures RSI fade retired
+        slow = {"stock_futures_proxy"}   # the RSI fade (22 Dec) and the sweep (23 Dec 2026) are retired
         from backend.backtest import batch, engine
         started = []
         with mock.patch.object(batch, "threading") as th:
@@ -134,7 +134,7 @@ class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(started[1], {"stock_futures_proxy"})
         self.assertTrue(slow <= set(engine.SEGMENTS))                  # still offered on their own
         notes = dict(batch.build_sheets([], [], {}, date(2026, 1, 1), date(2026, 6, 1), None))["Notes"]
-        self.assertTrue(any("take too long: Stock futures 1H" in str(r[1]) and "Liquidity sweep" in str(r[1]) for r in notes))
+        self.assertTrue(any("take too long: Stock futures 1H" in str(r[1]) for r in notes))
 
 
 class Nr7BacktestTests(IsolatedStateTestCase, unittest.TestCase):
