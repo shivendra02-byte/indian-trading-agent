@@ -1214,19 +1214,38 @@ def _before_break(day: date) -> bool:
     return not is_trading_day(day + timedelta(days=1))
 
 
-def _mr_net(sp: dict, val: float, prices: dict | None, p: dict, cfg: dict) -> tuple[dict, dict]:
-    """(result, extra): the mean-reversion books are judged after costs (the research cost model, as
-    in the backtest), so their stored points / R / ₹ are net; gross and cost are kept in ``extra``."""
-    if not is_mr(sp["variant"]):
-        return p, sp.get("extra")
+def _net(sp: dict, val: float, prices: dict | None, p: dict, cfg: dict) -> tuple[dict, dict]:
+    """(result, extra): shadow results are stored after costs (the research cost model, as in the
+    backtest): the mean-reversion books from the start, every book since 23 Dec 2026. Gross points and
+    the cost are kept in ``extra``. Without exit prices per leg the legs are scaled to the exit value
+    (only the small turnover charges depend on it)."""
     from backend.options import spreads as live
     from backend.options.spread_research import cost_points, settings as research_settings
+    extra = dict(sp.get("extra") or {})
+    if prices is None:
+        k = val / sp["credit"] if sp.get("credit") else 1.0
+        prices = {(leg["strike"], leg["type"]): (leg.get("price") or 0.0) * k for leg in sp["legs"]}
+        extra["cost_estimated"] = True
     cost = cost_points(sp, prices, research_settings()["costs"])
     one_r = live.one_r_points(sp, cfg)
     net = p["pnl_points"] - cost
     res = {"pnl_points": round(net, 2), "pnl_r": round(net / one_r, 3) if one_r else 0.0,
            "pnl_inr": round(net * sp["lot_size"] * sp["lots"], 2)}
-    return res, {**(sp.get("extra") or {}), "cost_points": cost, "gross_points": p["pnl_points"]}
+    return res, {**extra, "cost_points": cost, "gross_points": p["pnl_points"]}
+
+
+def restate_after_costs() -> int:
+    """Closed shadow spreads stored before costs (until 23 Dec 2026) → after costs, once each."""
+    cfg, done = settings(), 0
+    for sp in spreads("closed"):
+        if "cost_points" in (sp.get("extra") or {}) or sp.get("pnl_points") is None or sp.get("exit_value") is None:
+            continue
+        res, extra = _net(sp, sp["exit_value"], None, {"pnl_points": sp["pnl_points"]}, cfg)
+        with get_db() as conn:
+            conn.execute("UPDATE option_spreads_shadow SET pnl_points=?, pnl_r=?, pnl_inr=?, extra=? WHERE id=?",
+                         (res["pnl_points"], res["pnl_r"], res["pnl_inr"], json.dumps(extra), sp["id"]))
+        done += 1
+    return done
 
 
 def close_retired_books(now: datetime | None = None) -> list[dict]:
@@ -1245,11 +1264,14 @@ def close_retired_books(now: datetime | None = None) -> list[dict]:
         if val is None:
             val = sp.get("credit")
         p = live.pnl(sp, val, cfg) if val is not None else {"pnl_points": 0.0, "pnl_r": 0.0, "pnl_inr": 0.0}
+        extra = sp.get("extra")
+        if val is not None:
+            p, extra = _net(sp, val, None, p, cfg)
         with get_db() as conn:
             conn.execute("UPDATE option_spreads_shadow SET status='closed', exit_date=?, exit_value=?, exit_reason='retired', "
-                         "pnl_points=?, pnl_r=?, pnl_inr=?, last_check_at=? WHERE id=? AND status='open'",
+                         "pnl_points=?, pnl_r=?, pnl_inr=?, last_check_at=?, extra=? WHERE id=? AND status='open'",
                          (now.date().isoformat(), val, p["pnl_points"], p["pnl_r"], p["pnl_inr"],
-                          now.isoformat(timespec="seconds"), sp["id"]))
+                          now.isoformat(timespec="seconds"), json.dumps(extra) if extra else None, sp["id"]))
         closed.append({"book": sp["book"], "symbol": sp["symbol"], "reason": "retired"})
     return closed
 
@@ -1266,6 +1288,7 @@ def follow(now: datetime | None = None, client=None) -> dict:
     cfg = settings()
     now = now or datetime.now()
     iso = now.date().isoformat()
+    restate_after_costs()
     retired = close_retired_books(now)   # 22 Dec 2026: books switched off close at their last value
     if not cfg["enabled"]:
         return {"status": "skipped", "reason": "v2 spreads disabled", **({"retired": retired} if retired else {})}
@@ -1314,7 +1337,7 @@ def follow(now: datetime | None = None, client=None) -> dict:
                 reason = "regime_flip"
         with get_db() as conn:
             if reason:
-                p, extra = _mr_net(sp, val, prices, live.pnl(sp, val, cfg), cfg)
+                p, extra = _net(sp, val, prices, live.pnl(sp, val, cfg), cfg)
                 conn.execute("UPDATE option_spreads_shadow SET status='closed', last_value=?, exit_date=?, exit_value=?, "
                              "exit_reason=?, pnl_points=?, pnl_r=?, pnl_inr=?, last_check_at=?, extra=? WHERE id=?",
                              (round(val, 2), iso, round(val, 2), reason, p["pnl_points"], p["pnl_r"], p["pnl_inr"],

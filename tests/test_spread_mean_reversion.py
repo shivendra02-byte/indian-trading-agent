@@ -3,6 +3,7 @@ their after-costs result. Synthetic data, no network."""
 
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import date, datetime, timedelta
 
@@ -74,12 +75,30 @@ class ResultTests(IsolatedStateTestCase, unittest.TestCase):
               "width": 200.0, "lot_size": 65, "lots": 1, "signal_date": "2026-12-22", "extra": {"stretch_atr": 2.0}}
         prices = {(25300.0, "CE"): 20.0, (25500.0, "CE"): 6.0}
         gross = {"pnl_points": 14.0, "pnl_r": 1.0, "pnl_inr": 910.0}
-        net, extra = v2._mr_net(sp, 14.0, prices, gross, cfg)
+        net, extra = v2._net(sp, 14.0, prices, gross, cfg)
         self.assertLess(net["pnl_points"], 14.0)
         self.assertAlmostEqual(net["pnl_points"], 14.0 - extra["cost_points"], places=2)
         self.assertEqual((extra["gross_points"], extra["stretch_atr"]), (14.0, 2.0))
-        other, _ = v2._mr_net({**sp, "variant": "2h_daily"}, 14.0, prices, gross, cfg)
-        self.assertEqual(other, gross)
+        other, _ = v2._net({**sp, "variant": "2h_daily"}, 14.0, prices, gross, cfg)     # 23 Dec 2026: every book
+        self.assertEqual(other, net)
+
+    def test_old_results_are_restated_once(self):
+        from backend.db import get_db
+        v2.ensure_table()
+        legs = [{"strike": s, "type": t, "side": side, "price": pr} for s, t, side, pr in (
+            (25800.0, "PE", "short", 60.0), (25600.0, "PE", "long", 32.0), (26600.0, "CE", "short", 55.0), (26800.0, "CE", "long", 27.42))]
+        with get_db() as conn:
+            conn.execute("INSERT INTO option_spreads_shadow (book, variant, symbol, signal_date, signal_ts, expiry, strategy, legs, "
+                         "credit, width, lot_size, lots, status, exit_value, pnl_points, pnl_r, pnl_inr) VALUES "
+                         "('v2_2h_daily','2h_daily','NIFTY','2026-12-21','2026-12-21T10:15','2027-01-05','iron_condor',?,"
+                         "55.58,200,65,3,'closed',49.35,6.23,0.224,1214.85)", (json.dumps(legs),))
+        self.assertEqual(v2.restate_after_costs(), 1)
+        row = v2.spreads("closed")[0]
+        self.assertEqual(row["extra"]["gross_points"], 6.23)
+        self.assertAlmostEqual(row["pnl_points"], 6.23 - row["extra"]["cost_points"], places=2)
+        self.assertGreater(row["extra"]["cost_points"], 4.0)      # 8 orders at 0.5 points slippage alone
+        self.assertEqual(v2.restate_after_costs(), 0)
+        self.assertEqual(v2.spreads("closed")[0]["pnl_points"], row["pnl_points"])
 
     def test_not_in_the_backtest(self):
         self.assertFalse([v for v in v2.ABLATION if v2.is_mr(v)])

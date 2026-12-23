@@ -60,10 +60,11 @@ _SPREAD_RULES = (
     "or a close through the last swing, then the first 15-minute close beyond the last 3 bars. Condor entry: a 1H rejection "
     "at the edge of the range. 1R = the loss at the stop. ")
 _SPREAD_ENTRIES = [
-    {"key": "h4_loose", "label": "4H trend without the higher-lows check", "set": {"intraday.h4_structure": False},
+    # 23 Dec 2026: the live rules dropped the higher-lows check, so the test now puts it back
+    {"key": "h4_strict", "label": "4H trend with the higher-lows check", "set": {"intraday.h4_structure": True},
      "neighbour": "h1_trend"},
     {"key": "h1_trend", "label": "1H trend check instead of 4H",
-     "set": {"intraday.h4_check": False, "intraday.h1_trend_check": True}, "neighbour": "h4_loose"},
+     "set": {"intraday.h4_check": False, "intraday.h1_trend_check": True}, "neighbour": "h4_strict"},
 ]
 _SPREAD_KNOBS = {"intraday.h4_structure": [True, False], "intraday.h4_check": [True, False],
                  "intraday.h1_trend_check": [True, False], "intraday.trigger_tf": ["15m", "1h"],

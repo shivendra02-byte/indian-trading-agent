@@ -38,7 +38,7 @@ type S = { trades: number; win_rate?: number; avg_r?: number; profit_factor?: nu
 type Status = {
   enabled: boolean;
   ai_reviews_today: number;
-  settings: { ai_reviews_per_day: number; min_dte: number; max_dte: number };
+  settings: { variants: string[]; ai_reviews_per_day: number; min_dte: number; max_dte: number };
   alignment: { variants: Record<string, Record<string, Ev>>; error?: string };
   open: Row[];
   closed: Row[];
@@ -157,6 +157,7 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
   const [st, setSt] = useState<Status | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [running, setRunning] = useState(false);
+  const [showRetired, setShowRetired] = useState(false);
   const [form, setForm] = useState({ start_date: "2025-06-01", end_date: "2026-12-03", split_date: "2026-06-01" });
   const [ablation, setAblation] = useState(true);
   const [minCredit, setMinCredit] = useState("15");
@@ -212,7 +213,11 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
     }
   };
 
-  const rows = st ? [...st.open, ...st.closed] : [];
+  // Books no longer running (2H, 1H, v3) are hidden until asked for
+  const isRunning = (book: string) => !st?.settings.variants || st.settings.variants.includes(book.replace(/^v2_/, ""));
+  const allRows = st ? [...st.open, ...st.closed] : [];
+  const rows = showRetired ? allRows : allRows.filter((r) => isRunning(r.book));
+  const hiddenTrades = allRows.filter((r) => !isRunning(r.book)).length;
   const btRunning = job?.status === "running";
   if (part === "backtest") {
     return (
@@ -322,15 +327,12 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
               Shadow spreads v2 <Badge variant="outline" className="ml-1">shadow</Badge>
             </CardTitle>
             <CardDescription>
-              NIFTY and SENSEX weeklies, books side by side: 2H regime → 1H confirmation → 15m entry; 1H regime
-              (2-bar buffer) → 15m → 5m; 2H + a daily-regime veto (no condor when the index is HIGH_VOL / UNSTABLE on
-              the daily chart, trend spreads only with the daily trend); and v3 = 2H + daily veto + the filters set in the config (now: premium — IV ≥
-              1.2× realised — and half size when the premium is thin; rules only, no AI). MR-A / MR-B (from 22 Dec 2026, recorded
-              only, no backtest): the previous 1H close at least 1.5 ATR from the 1H EMA20, then a 1H close back inside with a candle
-              against the stretch → bear call after a rise, bull put after a fall; MR-B also needs Bollinger %B ≥ 0.95 / ≤ 0.05 on the
-              stretched bar; invalid on a 1H close beyond the stretch extreme; no regime filter; rules only. Trend → bull put / bear call (debit spread when IV is low), range → iron condor,
-              volatile or unclear → nothing. Expiry {st?.settings.min_dte ?? 2}–{st?.settings.max_dte ?? 13} trading days
-              out. Tracked only: no Telegram, not in the live limits or Today&apos;s P&amp;L. AI reviews today:{" "}
+              NIFTY and SENSEX weeklies, recorded side by side. 2H + daily veto: 2H regime → 1H confirmation → 15m entry,
+              only with the daily trend, and no condor when the daily regime is HIGH_VOL or UNSTABLE. MR-A / MR-B (since 22
+              Dec 2026, rules only): the previous 1H close at least 1.5 ATR from the 1H EMA20, then a 1H close back inside →
+              bear call after a rise, bull put after a fall; MR-B also needs the stretched bar at its Bollinger band. Expiry{" "}
+              {st?.settings.min_dte ?? 2}–{st?.settings.max_dte ?? 13} trading days out. Results are after estimated costs.
+              Tracked only: no Telegram, not in the live limits or Today&apos;s P&amp;L. AI reviews today:{" "}
               {st ? `${st.ai_reviews_today}/${st.settings.ai_reviews_per_day}` : "—"} (own budget).
             </CardDescription>
           </div>
@@ -376,10 +378,10 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
               </table>
             </div>
             {st.last_scan.at && <p className="text-muted-foreground">Last scan {st.last_scan.at.replace("T", " ")}.</p>}
-            {Object.entries(st.record).some(([k, v]) => k !== "all" && isBook(v)) && (
+            {Object.entries(st.record).some(([k, v]) => k !== "all" && isBook(v) && (showRetired || isRunning(k))) && (
               <StatTable
                 rows={Object.entries(st.record)
-                  .filter(([k, v]) => k !== "all" && isBook(v))
+                  .filter(([k, v]) => k !== "all" && isBook(v) && (showRetired || isRunning(k)))
                   .flatMap(([k, v]) => {
                     const b = v as { all: S; condor?: S; directional?: S };
                     const name = VARIANT_LABEL[k.replace(/^v2_/, "")] ?? k;
@@ -392,6 +394,11 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
               />
             )}
 
+            {hiddenTrades > 0 && (
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setShowRetired(!showRetired)}>
+                {showRetired ? "Hide retired books" : `Show retired books (${hiddenTrades} trades)`}
+              </Button>
+            )}
             <div className="overflow-x-auto rounded-md border">
               <table className="w-full">
                 <thead className="bg-muted/50 text-left">

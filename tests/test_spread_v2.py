@@ -278,7 +278,8 @@ class ShadowBookTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
         out = self.follow(25790.0, "TRANSITION", datetime(2026, 12, 4, 13, 17))   # 1H close below the 2H swing
         self.assertEqual({c["reason"] for c in out["closed"]}, {"invalidated"})
         done = [r for r in v2.spreads("closed") if r["symbol"] == "NIFTY"][0]
-        self.assertAlmostEqual(done["pnl_points"], 33.0 - 29.0)
+        self.assertAlmostEqual(done["extra"]["gross_points"], 33.0 - 29.0)
+        self.assertAlmostEqual(done["pnl_points"], 4.0 - done["extra"]["cost_points"], places=2)   # 23 Dec 2026: after costs
 
     def test_follow_closes_on_regime_flip(self):
         v2.scan(self.NOW, client=object(), llm_call=self.llm)

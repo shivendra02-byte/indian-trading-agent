@@ -630,7 +630,7 @@ instruments:
       last_signal: "14:45"         # ...and the last one
       ema_fast: 20                 # EMAs on 4H / 1H / 15m closes
       ema_slow: 50
-      h4_structure: true           # 4H: last two confirmed swing lows rising (highs falling for bearish)
+      h4_structure: false          # 23 Dec 2026, live off (was true): the last two 4H swing lows had to rise, which a pullback breaks. Auto-Tune run 3 without it: 151 trades +0.232R vs 138 +0.206R, better before and after the split, but max drawdown 13.2R vs 7.3R
       h4_check: true               # 10 Dec 2026: false = no 4H check at all (daily regime + 1H setup only); Entry trigger test "trade count" preset
       h1_trend_check: false        # 10 Dec 2026: true = the 1H EMA20 must be beyond the 1H EMA50 in the trade's direction (used with h4_check: false)
       trigger_tf: "15m"            # 10 Dec 2026: "1h" = trigger on 1H closes instead of 15-minute ones (same rule: close beyond the last 3 bars)

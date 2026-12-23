@@ -57,11 +57,13 @@ VARIANTS_RESEARCH = [
 ]
 # Trade count preset (10 Dec 2026): NIFTY / SENSEX held from a few hours up to ~6 days. Variant 1 is
 # live; the rest enter 2–6 calendar days before the weekly expiry (any weekday) and change one thing
-# at a time: the 4H higher-lows rule off, the 1H trend in place of the 4H check, a 1H trigger, HIGH_VOL rules.
+# at a time (1 is the live rules of that day, still with the higher-lows check): the 4H higher-lows rule off, the 1H trend in place of the 4H check, a 1H trigger, HIGH_VOL rules.
 NEAR = [2, 6]
 VARIANTS_TRADE_COUNT = [
-    {"name": "1 live (4H, 15m, 7–13 days)", "pullback_touch_atr": 0.25, "pullback_bars": 6},
-    {"name": "2 live rules, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6, "expiry_days": NEAR},
+    {"name": "1 4H with higher-lows, 15m, 7–13 days", "pullback_touch_atr": 0.25, "pullback_bars": 6,
+     "h4_structure": True},
+    {"name": "2 same rules, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6, "expiry_days": NEAR,
+     "h4_structure": True},
     {"name": "3 4H without higher-lows, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6,
      "expiry_days": NEAR, "h4_structure": False},
     {"name": "4 1H trend instead of 4H, 2–6 days", "pullback_touch_atr": 0.25, "pullback_bars": 6,
@@ -76,9 +78,9 @@ VARIANTS_TRADE_COUNT = [
 # version runs at two minimum credits, because more signals mean nothing if the credit rule then drops
 # them. Trend spreads only (``trend_only``): the 4H check never applies to iron condors.
 _TREND_CHECKS = [
-    ("1 4H check (live)", {}),
-    ("2 4H without higher lows", {"h4_structure": False}),
-    ("3 2H instead of 4H", {"confirm_tf": "2h"}),
+    ("1 4H check with higher lows (live until 23 Dec 2026)", {"h4_structure": True}),
+    ("2 4H without higher lows (live)", {"h4_structure": False}),
+    ("3 2H instead of 4H", {"confirm_tf": "2h", "h4_structure": True}),
     ("4 1H trend instead of 4H", {"h4_check": False, "h1_trend_check": True}),
 ]
 VARIANTS_H4_CHECK = [
@@ -102,12 +104,25 @@ VARIANTS_CONDOR = [
      "use_invalidation": False},
 ]
 CONDOR_ENTRY_TIME = time(15, 15)
+# More trades preset (23 Dec 2026): what trading on the days that are skipped today would add. The daily
+# regime is UNSTABLE for one of two reasons: the label flipped 3+ times in 10 days ("flips": the day's own
+# label is used instead), or no label fits ("mixed": an iron condor on a range rejection, as SIDEWAYS).
+_LIVE = {"pullback_touch_atr": 0.25, "pullback_bars": 6}
+VARIANTS_MORE_TRADES = [
+    {"name": "1 with the 4H higher-lows check (live until 23 Dec 2026)", **_LIVE, "h4_structure": True},
+    {"name": "2 live", **_LIVE, "h4_structure": False},
+    {"name": "3 live + UNSTABLE days after flips use that day's label", **_LIVE, "h4_structure": False,
+     "unstable": "flips"},
+    {"name": "4 live + iron condors on mixed UNSTABLE days", **_LIVE, "h4_structure": False, "unstable": "mixed"},
+    {"name": "5 live + HIGH_VOL rules (half size, further out)", **_LIVE, "h4_structure": False, "high_vol": True},
+]
 PRESETS = {"pullback": VARIANTS_DEFAULT, "research": VARIANTS_RESEARCH, "trade_count": VARIANTS_TRADE_COUNT,
-           "h4_check": VARIANTS_H4_CHECK, "condor_entry": VARIANTS_CONDOR}
+           "h4_check": VARIANTS_H4_CHECK, "condor_entry": VARIANTS_CONDOR,
+           "more_trades": VARIANTS_MORE_TRADES}
 PRESET_SYMBOLS = {"trade_count": ["NIFTY", "SENSEX"]}
 MTF_KEYS = ("h4_check", "h4_structure", "h1_trend_check", "trigger_tf")   # variant keys passed to spread_mtf
 OPTION_KEYS = ("regime_confirm_days", "adx_trend_exit", "slow_trend_filter", "use_invalidation", "expiry_days",
-               "high_vol", "confirm_tf", "min_credit", "trend_only", "condor_entry", *MTF_KEYS)
+               "high_vol", "confirm_tf", "min_credit", "trend_only", "condor_entry", "unstable", *MTF_KEYS)
 
 
 def variant_cfg(cfg: dict, var: dict, symbols: list[str]) -> dict:
@@ -234,14 +249,29 @@ class _View:
         return self.bars[max(0, k - keep):k]
 
 
-def _regime_before(daily: list[dict], day: str, var: dict | None = None) -> str:
+def _regime_info_before(daily: list[dict], day: str, var: dict | None = None) -> dict:
     from backend.signals.regime import current_regime
     var = var or {}
     i = bisect.bisect_left([b["ts"][:10] for b in daily], day)
     if not i:
-        return "UNSTABLE"
+        return {"regime": "UNSTABLE"}
     return current_regime(daily[max(0, i - 300):i], confirm_days=var.get("regime_confirm_days"),
-                          adx_trend_exit=var.get("adx_trend_exit"))["regime"]
+                          adx_trend_exit=var.get("adx_trend_exit"))
+
+
+def _regime_before(daily: list[dict], day: str, var: dict | None = None) -> str:
+    return _regime_info_before(daily, day, var)["regime"]
+
+
+def unstable_regime(info: dict, mode: str | None) -> str:
+    """The regime to trade on an UNSTABLE day (``VARIANTS_MORE_TRADES``). ``raw`` (set by
+    ``current_regime``) is the day's own label; it is missing when there isn't enough history."""
+    raw = info.get("raw")
+    if mode == "flips" and raw and raw != "UNSTABLE":
+        return raw
+    if mode == "mixed" and raw == "UNSTABLE":
+        return "SIDEWAYS"
+    return "UNSTABLE"
 
 
 def _slow_trend_before(daily: list[dict], day: str, fast: int = 20, slow: int = 250) -> str | None:
@@ -422,6 +452,10 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                     d += timedelta(days=1)
                     continue
                 regime = _regime_before(data[src]["daily"], iso, var)
+                label = regime
+                if regime == "UNSTABLE" and var.get("unstable"):
+                    regime = unstable_regime(_regime_info_before(data[src]["daily"], iso, var), var["unstable"])
+                    label = regime if regime == "UNSTABLE" else f"UNSTABLE → {regime}"
                 if var.get("trend_only") and regime == "SIDEWAYS":
                     d += timedelta(days=1)
                     continue
@@ -508,7 +542,7 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
                 book = {k: c[k] for k in ("symbol", "signal_date", "expiry", "strategy", "legs", "credit", "width",
                                           "lot_size", "lots", "regime", "vix", "exit_by")}
                 book.update(direction=fired["direction"], invalid=fired.get("invalid"), signal_ts=fired["signal_ts"],
-                            regime=f"HIGH_VOL {hv_state.replace('_', ' ')}" if hv_state else regime,
+                            regime=f"HIGH_VOL {hv_state.replace('_', ' ')}" if hv_state else label,
                             days_to_expiry=(date.fromisoformat(c["expiry"]) - d).days, entry_pricing=pricing,
                             entry_at=fired_at.isoformat(timespec="minutes"))
                 book["_entry_at"] = fired_at
@@ -576,6 +610,10 @@ def run(start: date, end: date, variants: list[dict] | None = None, split_date: 
             cut = split_date.isoformat()
             row["by_period"] = {"train": stats([x for x in t if x["signal_date"] < cut]),
                                 "test": stats([x for x in t if x["signal_date"] >= cut])}
+            if r["variant"].get("unstable") or r["variant"].get("high_vol"):   # the extra days on their own
+                extra = [x for x in t if (x.get("regime") or "").startswith(("UNSTABLE", "HIGH_VOL"))]
+                row["by_regime"][f"extra days · before {cut}"] = stats([x for x in extra if x["signal_date"] < cut])
+                row["by_regime"][f"extra days · from {cut}"] = stats([x for x in extra if x["signal_date"] >= cut])
         out_rows.append(row)
     return {"status": "ok", "start": start.isoformat(), "end": end.isoformat(),
             "split_date": split_date.isoformat() if split_date else None, "coverage": coverage,

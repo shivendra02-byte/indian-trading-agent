@@ -373,6 +373,40 @@ class LongerHistoryTests(unittest.TestCase):
         self.assertEqual(row["by_period"]["train"]["bets"], 1)
 
 
+class MoreTradesPresetTests(unittest.TestCase):
+    """23 Dec 2026: UNSTABLE days by their reason, next to the live rules."""
+
+    def test_unstable_day_by_its_reason(self):
+        f = mtf_backtest.unstable_regime
+        flips, mixed, short = {"regime": "UNSTABLE", "raw": "STRONG_DOWN"}, {"regime": "UNSTABLE", "raw": "UNSTABLE"}, \
+            {"regime": "UNSTABLE"}
+        self.assertEqual([f(x, "flips") for x in (flips, mixed, short)], ["STRONG_DOWN", "UNSTABLE", "UNSTABLE"])
+        self.assertEqual([f(x, "mixed") for x in (flips, mixed, short)], ["UNSTABLE", "SIDEWAYS", "UNSTABLE"])
+
+    def test_the_replaced_regime_reaches_the_entry_check(self):
+        days = ["2026-11-23", "2026-11-25"]
+        data = {"h1": hourly(days), "h4": [], "m15": mtf_backtest.resample_15(five_min(days[0]) + five_min(days[1])),
+                "daily": [{"ts": "2026-11-20T00:00:00", "close": 1}], "m15_source": "5minute resampled"}
+        seen = {}
+        for var in mtf_backtest.VARIANTS_MORE_TRADES:
+            regimes = set()
+
+            def evaluate(reg, h1, h4, m15, now, cfg, _r=regimes, _v=var):
+                _r.add(reg)
+                assert cfg["h4_structure"] is _v["h4_structure"]
+                return {"signal": None}
+            with mock.patch.object(mtf_backtest, "_bars", return_value=data), \
+                    mock.patch.object(mtf_backtest, "_regime_info_before",
+                                      return_value={"regime": "UNSTABLE", "raw": "STRONG_DOWN"}), \
+                    mock.patch("backend.options.spread_mtf.evaluate", side_effect=evaluate), \
+                    mock.patch("backend.options.store.vix_on", return_value=12.0):
+                mtf_backtest.run(date(2026, 11, 23), date(2026, 11, 25), symbols=["NIFTY"], variants=[var])
+            seen[var["name"][0]] = regimes
+        self.assertEqual(seen["2"], {"UNSTABLE"})
+        self.assertEqual(seen["3"], {"STRONG_DOWN"})
+        self.assertEqual(seen["4"], {"UNSTABLE"})          # flips are not "mixed"
+
+
 class SpreadMtfSwitchTests(unittest.TestCase):
     """The new live switches (default off): no 4H check / 1H trend / 1H trigger."""
 
@@ -416,7 +450,7 @@ class SpreadMtfSwitchTests(unittest.TestCase):
         from backend.options.spreads import settings
         intra = settings()["intraday"]
         self.assertEqual((intra["h4_check"], intra["h1_trend_check"], intra["trigger_tf"], intra["h4_structure"]),
-                         (True, False, "15m", True))
+                         (True, False, "15m", False))   # 23 Dec 2026: no higher-lows check
 
 
 if __name__ == "__main__":
