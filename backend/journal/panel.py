@@ -176,7 +176,7 @@ def _extra(segment: str) -> dict:
 def is_rules_only(segment: str, setup: str | None = None) -> bool:
     """Approved by its rules without an AI call: a whole book (``rules_only: true``; low-vol
     momentum, 8 Dec 2026) or a setup in ``ai_panel.rules_only_setups`` (first-half-hour
-    momentum, 9 Dec 2026)."""
+    momentum, 9 Dec 2026; liquidity sweep, 23 Dec 2026)."""
     g = get_config().global_
     if g.is_shadow(segment, setup):     # a shadow strategy is never approved, by rules or by the AI
         return False

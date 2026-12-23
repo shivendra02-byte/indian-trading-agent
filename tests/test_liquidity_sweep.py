@@ -202,21 +202,51 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class SweepRetiredTests(IsolatedStateTestCase, unittest.TestCase):
-    """Liquidity sweep retired 23 Dec 2026: not scanned, not live, open trades closed, dip in a winner kept."""
+class SweepRulesOnlyTests(IsolatedStateTestCase, unittest.TestCase):
+    """23 Dec 2026: the range sweep stays live with Telegram alerts but never goes to the AI."""
 
-    def test_off_in_the_live_config(self):
+    def rec(self, seg, symbol, score):
+        from tests.test_retire_dec22 import CloseTests
+        return {**CloseTests._rec(self, seg, "sweep_range"), "symbol": symbol, "score": score,
+                "signal_date": "2026-12-28", "signal_ts": "2026-12-28T10:15:00", "fill_until": "2026-12-28T12:15:00",
+                "decision": "shortlisted", "panel_decision": None}
+
+    def test_live_and_rules_only(self):
         from backend.decision.config import get_config
+        from backend.journal.panel import is_rules_only
         from backend.retire import retired_books
         cfg, setups = get_config(), retired_books()[1]
         for seg in ("stock_futures", "mcx"):
-            self.assertIsNone(ls.config_for(cfg.instrument(seg).model_extra), seg)
-            self.assertTrue(cfg.global_.is_shadow(seg, "sweep_range"), seg)
-            self.assertIn((seg, "sweep_range"), setups)
-        self.assertNotIn(("mcx", "rsi14_fade"), setups)
-        self.assertFalse(cfg.global_.is_shadow("winner_dip", "winner_dip"))
+            self.assertTrue(ls.config_for(cfg.instrument(seg).model_extra), seg)
+            self.assertFalse(cfg.global_.is_shadow(seg, "sweep_range"), seg)
+            self.assertTrue(is_rules_only(seg, "sweep_range"), seg)
+            self.assertNotIn((seg, "sweep_range"), setups)
+        self.assertFalse(is_rules_only("winner_dip", "winner_dip"))
 
-    def test_waiting_trades_are_cancelled_and_others_kept(self):
+    def test_alerted_without_an_ai_call_up_to_the_daily_cap(self):
+        from datetime import datetime
+        from backend.journal import panel
+        from backend.journal.store import add_records, list_records
+        add_records([self.rec("stock_futures", "AAA", 70), self.rec("stock_futures", "BBB", 90),
+                     self.rec("mcx", "GOLDM", 80), self.rec("mcx", "SILVERM", 65)])
+        llm = mock.Mock(side_effect=AssertionError("no AI call for the sweep"))
+        now = datetime(2026, 12, 28, 10, 20)
+        with mock.patch.object(panel, "_notify", return_value="sent") as notify, \
+                mock.patch.object(panel, "_record_risk_pct", return_value=1.0):
+            panel.review_pending(now=now, llm_call=llm)
+            panel.shadow_reviews(now, llm_call=llm)
+        llm.assert_not_called()
+        self.assertEqual([c[0][0]["symbol"] for c in notify.call_args_list], ["BBB", "GOLDM", "AAA"])
+        got = {r["symbol"]: r["panel_decision"] for r in list_records("1 = 1")}
+        self.assertEqual(got, {"AAA": "rules", "BBB": "rules", "GOLDM": "rules", "SILVERM": "not_sent"})
+        self.assertEqual(panel.evaluations_today(now.date()), 0)
+
+    def test_switching_it_off_cancels_waiting_trades(self):
+        from backend.decision.config import get_config
+        for name in ("stock_futures", "mcx"):
+            block = get_config().instruments[name].model_extra["liquidity_sweep"]
+            self.addCleanup(block.__setitem__, "enabled", block["enabled"])
+            block["enabled"] = False
         from backend.journal.store import add_records, list_records
         from backend.retire import close_retired_journal
         from tests.test_retire_dec22 import CloseTests
