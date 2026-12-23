@@ -171,7 +171,7 @@ global:
     books:                         # journal segment (or momentum / option_spreads) -> live setups ([] = all)
       option_spreads: []
       winner_dip: []
-                                   # live research books (config/research.yaml): trend_ewma, tsmom_metals, trend_4h
+                                   # live research books (config/research.yaml): trend_ewma, tsmom_metals
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)
     interval: 60minute             # bars the stop is trailed on (60minute | 10minute)
     atr_period: 14
