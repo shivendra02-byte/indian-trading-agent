@@ -323,6 +323,7 @@ function EquityPortfolioAnalysisContent() {
   const [running, setRunning] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
+  const [editKey, setEditKey] = useState(false);
   const [botToken, setBotToken] = useState("");
   const [chatId, setChatId] = useState("");
   const [savingTelegram, setSavingTelegram] = useState(false);
@@ -369,6 +370,7 @@ function EquityPortfolioAnalysisContent() {
       setStatus(result);
       setApiKey("");
       setApiSecret("");
+      setEditKey(false);
       toast.success("Kite credentials saved");
     } catch (e: unknown) {
       toast.error(errorMessage(e, "Failed to save Kite credentials"));
@@ -489,7 +491,28 @@ function EquityPortfolioAnalysisContent() {
         </div>
       </div>
 
-      {!status?.connected_today && (
+      {status?.configured && !status?.connected_today && (
+        <Card className="border-blue-100 dark:border-blue-800">
+          <CardContent className="p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="font-medium">Kite login required for today</p>
+              <p className="text-sm text-muted-foreground">
+                Your API key ({status.masked_api_key || "saved"}) and secret are saved on the server. No need to paste them again: just log in.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={connectKite}>
+                <ExternalLink className="h-3 w-3 mr-1" /> Log in to Kite for today
+              </Button>
+              <Button variant="ghost" onClick={() => setEditKey((v) => !v)}>
+                {editKey ? "Cancel" : "Change API key"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {!loading && !status?.connected_today && (!status?.configured || editKey) && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">
@@ -507,22 +530,6 @@ function EquityPortfolioAnalysisContent() {
             <Button onClick={saveCredentials} disabled={saving || !apiKey || !apiSecret}>
               {saving ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : null}
               {status?.configured ? "Update Credentials" : "Save Credentials"}
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-
-      {status?.configured && !status?.connected_today && (
-        <Card className="border-blue-100 dark:border-blue-800">
-          <CardContent className="p-5 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="font-medium">Kite login required for today</p>
-              <p className="text-sm text-muted-foreground">
-                API key {status.masked_api_key || "saved"} is configured. Complete Kite login to fetch holdings.
-              </p>
-            </div>
-            <Button onClick={connectKite}>
-              <ExternalLink className="h-3 w-3 mr-1" /> Connect Kite for Today
             </Button>
           </CardContent>
         </Card>

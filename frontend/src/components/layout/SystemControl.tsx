@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Pause, Play } from "lucide-react";
+import { ExternalLink, Pause, Play } from "lucide-react";
 import { toast } from "sonner";
-import { getMarketCalendarStatus, getPauseState, getSchedulerStatus, setPauseState } from "@/lib/api";
+import { getKiteLoginUrl, getMarketCalendarStatus, getPauseState, getSchedulerStatus, setPauseState } from "@/lib/api";
 import { errorMessage } from "@/lib/utils";
 
 type PauseState = { paused: boolean; since: string | null; reason: string | null };
@@ -22,9 +22,11 @@ type SchedulerStatus = {
   last_results: Record<string, { status?: string }>;
 };
 
+const KITE_WAIT = "Kite login for today";
+
 function dataLine(s: SchedulerStatus): { text: string; warn: boolean } {
   if (!s.enabled || !s.running) return { text: "Data scheduler off", warn: true };
-  if (s.waiting_for === "Kite login for today") return { text: "Waiting for today's Kite login", warn: true };
+  if (s.waiting_for === KITE_WAIT) return { text: "Waiting for today's Kite login", warn: true };
   if (s.waiting_for) return { text: `Data: waiting (${s.waiting_for})`, warn: false };
   const failed = Object.values(s.last_results).some((r) => r.status === "error");
   const latest = Object.values(s.last_bar_synced).sort().at(-1);
@@ -74,8 +76,27 @@ export function SystemControl() {
     }
   };
 
+  const kiteLogin = async () => {
+    try {
+      const { login_url } = (await getKiteLoginUrl()) as { login_url: string };
+      window.location.href = login_url;
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not open the Kite login"));
+    }
+  };
+
   return (
     <div className="space-y-2">
+      {scheduler?.waiting_for === KITE_WAIT && (
+        <button
+          type="button"
+          onClick={kiteLogin}
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-blue-700"
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+          Log in to Kite for today
+        </button>
+      )}
       {pause?.paused && (
         <div className="rounded-md bg-red-600 px-2 py-1 text-center text-xs font-bold text-white">
           PAUSED{pause.since ? ` since ${pause.since.slice(11, 16)}` : ""}
