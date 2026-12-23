@@ -368,3 +368,15 @@ def history_backfill(client=None) -> dict:
             refreshed = refresh_instruments(c)
         return {**backfill_for_backtests(c), "instruments_refreshed": refreshed}
     return _run("history_backfill", body, client)
+
+
+def older_daily_history(client=None) -> dict:
+    """Daily prices from 2015 for the F&O stocks and NIFTY, in their own store (daily bottoms, round 2)."""
+    from backend.backtest.data import download_older_daily
+    from backend.marketdata.instruments import fno_universe
+
+    def body(c):
+        if not fno_universe():
+            refresh_instruments(c)
+        return download_older_daily(c)
+    return _run("older_daily_history", body, client)

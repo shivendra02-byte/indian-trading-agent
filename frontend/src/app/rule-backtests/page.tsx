@@ -97,6 +97,11 @@ type TurnBlock = { trades: number; win_rate?: number; avg_r?: number; margin_r?:
 type TurningPoints = {
   rows: { name: string; split: string | null; control: boolean; passed: boolean | null; failed: string[]; all: TurnBlock; before?: TurnBlock; after?: TurnBlock }[];
 };
+type Round2 = {
+  split: string;
+  recent: string;
+  rows: { name: string; control: boolean; passed: boolean | null; failed: string[]; old: TurnBlock; first: TurnBlock; second: TurnBlock; recent: TurnBlock }[];
+};
 type PeriodStats = { all: Stats; before?: Stats; after?: Stats };
 type EarlyPair = { n: number; with_avg_r: number | null; without_avg_r: number | null; closed_early: number };
 type EarlyPeriods = { all: EarlyPair; before?: EarlyPair; after?: EarlyPair };
@@ -123,6 +128,7 @@ type Summary = {
   orb15_days?: Record<string, TrendDays>;
   volume_reclaim?: Reclaim;
   turning_points?: TurningPoints;
+  bottoms_round2?: Round2;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -157,6 +163,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   orb15_proxy: "Opening range 30 min, 15-min entry: first breakout vs retest — backtest only",
   volume_reclaim: "High-volume candle reclaim (daily, cash) vs normal volume — backtest only",
   turning_points: "Tops and bottoms: RSI divergence with / without ADX (daily + 1H) — backtest only",
+  bottoms_round2: "Daily bottoms, round 2: six versions on 2016–2026 — backtest only",
   nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums — shadow",
 };
 
@@ -475,6 +482,47 @@ function TurningPointsTable({ v }: { v: TurningPoints }) {
   );
 }
 
+function Round2Table({ v }: { v: Round2 }) {
+  const r = (b: TurnBlock) => (b.avg_r == null ? "—" : `${b.avg_r > 0 ? "+" : ""}${b.avg_r} (${b.trades})`);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium">Daily bottoms, round 2: average R a trade after costs (trades)</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              {["Version", "2016–2023", "± luck", "Win rate", "Profit factor", "Total R", "2016–2019", "2020–2023", "2024 on", "Verdict"].map((h) => (
+                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {v.rows.map((x) => (
+              <tr key={x.name} className={`border-t align-top ${x.control ? "text-muted-foreground" : ""}`}>
+                <td className="py-1 pr-3">{x.name}</td>
+                <td className="py-1 pr-3 font-medium">{r(x.old)}</td>
+                <td className="py-1 pr-3">{x.old.margin_r == null ? "—" : `±${x.old.margin_r}`}</td>
+                <td className="py-1 pr-3">{x.old.win_rate == null ? "—" : `${x.old.win_rate}%`}</td>
+                <td className="py-1 pr-3">{x.old.profit_factor ?? "—"}</td>
+                <td className="py-1 pr-3">{x.old.total_r ?? "—"}</td>
+                <td className="py-1 pr-3">{r(x.first)}</td>
+                <td className="py-1 pr-3">{r(x.second)}</td>
+                <td className="py-1 pr-3">{r(x.recent)}</td>
+                <td className={`py-1 pr-3 ${x.passed ? "text-emerald-600" : x.passed === false ? "text-red-600" : ""}`}>
+                  {x.control ? "—" : x.passed ? "passes" : `fails: ${x.failed.join("; ")}`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        2016–2023 decides; 2024 on only has to be profitable. The luck margin is wider than usual because six versions are tested together.
+      </p>
+    </div>
+  );
+}
+
 function ReclaimTable({ v }: { v: Reclaim }) {
   const r = (x: number | null | undefined) => (x == null ? "—" : `${x > 0 ? "+" : ""}${x}`);
   return (
@@ -602,6 +650,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
           />
         )}
         {s.turning_points && <TurningPointsTable v={s.turning_points} />}
+        {s.bottoms_round2 && <Round2Table v={s.bottoms_round2} />}
         {s.volume_reclaim && <ReclaimTable v={s.volume_reclaim} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
@@ -796,9 +845,18 @@ export default function RuleBacktestsPage() {
     }
   };
 
-  const download = async () => {
+  const chooseSegment = (s: string) => {
+    setSegment(s);
+    if (s === "bottoms_round2") {   // fixed dates, set before the first run
+      setStart("2016-01-01");
+      setEnd("2026-12-22");
+      setSplitDate("2020-01-01");
+    }
+  };
+
+  const download = async (kind: "standard" | "older_daily" = "standard") => {
     try {
-      const r = (await downloadBacktestHistory()) as { status: string };
+      const r = (await downloadBacktestHistory(kind)) as { status: string };
       if (r.status === "busy") {
         toast.message("Another data job is running; try again shortly");
       } else {
@@ -856,7 +914,7 @@ export default function RuleBacktestsPage() {
             Replays a rule set over stored history and compares versions. Results only inform decisions; rules change only through a reviewed config PR.
           </p>
         </div>
-        <Button className="ml-auto" variant="outline" size="sm" onClick={download} disabled={downloading}>
+        <Button className="ml-auto" variant="outline" size="sm" onClick={() => download()} disabled={downloading}>
           <Download className="mr-1 h-4 w-4" /> Download history
         </Button>
         <Button variant="outline" size="sm" onClick={() => { setLoading(true); fetchData(); }} disabled={loading}>
@@ -872,7 +930,7 @@ export default function RuleBacktestsPage() {
         <CardContent className="flex flex-wrap items-end gap-3 pt-6 text-sm">
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">Segment</span>
-            <select className="rounded border bg-background px-2 py-1" value={segment} onChange={(e) => setSegment(e.target.value)}>
+            <select className="rounded border bg-background px-2 py-1" value={segment} onChange={(e) => chooseSegment(e.target.value)}>
               {segments.map((s) => (
                 <option key={s} value={s}>{SEGMENT_LABEL[s] ?? s}</option>
               ))}
@@ -922,6 +980,16 @@ export default function RuleBacktestsPage() {
           <Button size="sm" onClick={() => run(chosen)} disabled={busy || running}>
             <Play className="mr-1 h-4 w-4" /> Run
           </Button>
+          {segment === "bottoms_round2" && (
+            <div className="flex w-full flex-wrap items-center gap-2 rounded border p-2 text-xs">
+              <Button size="sm" variant="outline" onClick={() => download("older_daily")} disabled={downloading}>
+                <Download className="mr-1 h-4 w-4" /> Download older daily prices
+              </Button>
+              <span className="text-muted-foreground">
+                Needed once, with Kite logged in. The dates are fixed for this test: leave them as they are, then press Run.
+              </span>
+            </div>
+          )}
           <p className="w-full text-xs text-muted-foreground">
             One run at a time. To compare, run each rule set on the same segment and dates, then tick both below. Stock futures runs take longer (hourly bars).
             A split date reports the rules&apos; results before it (train) and from it (test) side by side: set rules on the train half, trust only what holds in the test half.

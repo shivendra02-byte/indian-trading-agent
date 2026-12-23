@@ -43,7 +43,7 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # 14 Dec 2026 ("remove from rule backtest all the retired strategy"): retired books are off the menu and
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_leaders", "sweep_proxy",
-            "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points",
+            "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2",
             "nifty_options_proxy")   # NIFTY option buying back as shadow, 21 Dec 2026
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nr7_proxy",
@@ -171,6 +171,17 @@ LIMITATIONS = {
         "The daily divergence rule was first found on this same history (Nov 2026), so its result here is a stricter "
         "re-measurement, not unseen data. Twelve versions are compared: one can look good by luck.",
         "1H history covers about 12 months and has its own split date (2026-06-01)."],
+    "bottoms_round2": [
+        "Backtest only: nothing live trades this. Settings: bottoms_round2 in config/research.yaml (the rule set "
+        "chosen here only changes NIFTY's regime label).",
+        "The headline counts only the current rules; read the round 2 table for the rest.",
+        "Fixed dates: 2016-2019 and 2020-2023 decide, 2024 onwards only has to be profitable (round 1 already used it).",
+        "R is after costs (stock futures, 4 bps a side, plus one roll when a trade runs into the next month; a trade "
+        "held for 40 days can need a second roll, which is not counted).",
+        "Universe is today's F&O list over ten years: stocks that failed or left are missing, and that flatters buying "
+        "falling stocks more the further back it goes. Compare with ordinary days, which have the same flaw.",
+        "Many of these stocks had no futures in 2016: the test uses share prices, with a turnover floor of Rs 50 crore a day.",
+        "No bid-ask spreads, F&O ban list, lot sizing or results dates."],
     "volume_reclaim": [
         "Backtest only: nothing live trades this. Settings: volume_reclaim in config/research.yaml (the rule set "
         "chosen here only changes NIFTY's regime label).",
@@ -1651,6 +1662,7 @@ _SHORTLIST = {
     "orb15_proxy": ("stock_futures", "ts"),
     "volume_reclaim": ("cash_swing", "ts"),
     "turning_points": ("stock_futures", "ts"),
+    "bottoms_round2": ("stock_futures", "ts"),
 }
 OPEN_FOREVER = "9999-12-31"
 
@@ -2109,6 +2121,7 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"orb15_days": orb15_summary(trades, split_date)} if segment == "orb15_proxy" else {}),
         **({"volume_reclaim": volume_reclaim_summary(trades, split_date)} if segment == "volume_reclaim" else {}),
         **({"turning_points": turning_points_summary(trades, split_date)} if segment == "turning_points" else {}),
+        **({"bottoms_round2": bottoms_round2_summary(trades)} if segment == "bottoms_round2" else {}),
         **({"premium": premium_summary([t for t in closed if not t.get("premium_book")]),
             "option_buying_v2": _v2_summary(closed_all, split_date)} if segment == "nifty_options_proxy" else {}),
         **({"after_costs": after_costs(closed, segment, split_date),
@@ -2268,6 +2281,17 @@ def run_turning_points(*args, **kw) -> list[dict]:
     return run(*args, **kw)
 
 
+def bottoms_round2_summary(trades: list[dict]) -> dict:
+    from backend.backtest.bottoms_round2 import summary
+    return summary(trades)
+
+
+def run_bottoms_round2(*args, **kw) -> list[dict]:
+    """Daily bottoms, round 2, on 2016-2026 (23 Dec 2026): ``backend/backtest/bottoms_round2.py``."""
+    from backend.backtest.bottoms_round2 import run
+    return run(*args, **kw)
+
+
 def _v2_summary(closed: list[dict], split_date: str | None) -> dict:
     from backend.backtest.option_pullback import summary
     return summary(closed, split_date)
@@ -2333,6 +2357,9 @@ def start_backtest(segment: str, rule_set: str, start: date, end: date, max_symb
         raise ValueError(f"rule set must be one of {', '.join(sorted(sets))}")
     if end < start:
         raise ValueError("end date is before start date")
+    if segment == "bottoms_round2":     # fixed dates: say so at once, not after the run started
+        from backend.backtest.bottoms_round2 import check_dates, settings as round2_settings
+        check_dates(start, end, round2_settings())
     if split_date and not (start < split_date <= end):
         raise ValueError("split date must be after the start date and on/before the end date")
     if _run_lock.locked():
@@ -2397,6 +2424,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm,
                       "sweep_proxy": run_sweep, "trend_day_proxy": run_trend_day, "orb15_proxy": run_orb15,
                       "volume_reclaim": run_volume_reclaim, "turning_points": run_turning_points,
+                      "bottoms_round2": run_bottoms_round2,
                       "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom,
                       "sector_leaders": run_sector_leaders}[segment]
             funnel = Funnel()
@@ -2410,7 +2438,8 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
                             else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "trend_day_proxy",
-                                                                  "orb15_proxy", "volume_reclaim", "turning_points")
+                                                                  "orb15_proxy", "volume_reclaim", "turning_points",
+                                                                  "bottoms_round2")
                             # every NIFTY option signal is a trade (one book per setup); the option
                             # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
                             else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"
@@ -2420,7 +2449,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
             if segment == "volume_reclaim":     # its own exit, from config/research.yaml
                 from backend.backtest.volume_reclaim import settings as reclaim_settings
                 exit_mode = reclaim_settings()["exit"].get("mode", "fixed")
-            elif segment == "turning_points":
+            elif segment in ("turning_points", "bottoms_round2"):
                 exit_mode = "fixed"
             else:
                 exit_mode = exit_rule_for(SEGMENT_INSTRUMENT.get(segment, segment))["mode"]
