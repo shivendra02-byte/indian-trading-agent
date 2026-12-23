@@ -326,15 +326,21 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
             stop_now = (t.get("extra") or {}).get("stop_now")
             if stop_now is not None:
                 sign = 1 if t["direction"] == "long" else -1
-                last = (sent.get((ref, "stop")) or sent.get((ref, "open")) or {}).get("level")
-                base = float(last) if last is not None else float(t["stop"])
+                was = sent.get((ref, "stop")) or sent.get((ref, "open")) or {}
+                last = was.get("level")
+                rolls = (t.get("extra") or {}).get("rolls") or []
+                # a level sent before a contract roll is in the old contract's prices
+                moved = sum(r["shift"] for r in rolls if r["ts"].replace("T", " ") > str(was.get("sent_at") or ""))
+                base = float(last) + moved if last is not None else float(t["stop"])
                 if (float(stop_now) - base) * sign >= move_r * risk - 1e-9:
                     locked = (float(stop_now) - float(t["entry_price"])) * sign / risk
                     go(ref, "stop", "\n".join([
                         _head(label), f"{t['symbol']} {t['direction']}: move your stop-loss",
                         f"Stop {base:,.2f} → {float(stop_now):,.2f} ({locked:+.2f}R locked)"
                         + (" · 2H trail" if (t.get("extra") or {}).get("stop_by") == "2h_trail" else ""),
-                        f"Last close {(t.get('extra') or {}).get('last_close', '—')}"]), float(stop_now))
+                        f"Last close {(t.get('extra') or {}).get('last_close', '—')}",
+                        *([f"Prices are for {rolls[-1]['to']} (rolled from {rolls[-1]['from']})"] if rolls else [])]),
+                       float(stop_now))
         if t.get("status") == "closed" and str(t.get("exit_date") or "") >= start and (ref, "exit") not in sent:
             rupees = f" · ₹{t['pnl_rupees']:,.0f}" if t.get("pnl_rupees") is not None else ""
             lots = t.get("lots")
