@@ -11,6 +11,7 @@ import {
   DEFAULT_PERIOD, PeriodFilter, describeRange, loadPeriod, periodRange, savePeriod, type Period, type Range,
 } from "@/components/PeriodFilter";
 import { WhyNoTrade, type Funnel } from "@/components/journal/WhyNoTrade";
+import { DownloadJournals } from "@/components/journal/DownloadJournals";
 import { AiComparison } from "@/components/journal/AiComparison";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -449,6 +450,7 @@ export default function JournalPage() {
         <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
           <RefreshCw className="mr-1 h-4 w-4" /> Update outcomes
         </Button>
+        <DownloadJournals />
       </div>
 
       {loading && !report ? (

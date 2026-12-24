@@ -97,6 +97,17 @@ def funnel(date_from: str = Query(..., pattern=DATE), date_to: str = Query(..., 
     return build(date_from, date_to)
 
 
+@router.get("/export/file")
+def journals_file():
+    """Trade journal, option spreads (live + shadow) and research journal as one Excel file (23 Dec 2026)."""
+    import os
+    from fastapi.responses import FileResponse
+    from backend.journal.export_file import write_journals
+    path = write_journals()
+    return FileResponse(path, filename=os.path.basename(path),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @router.get("/ai-today")
 def ai_today():
     """Today's AI-approved trades for the Today page: trade journal + option spreads."""
