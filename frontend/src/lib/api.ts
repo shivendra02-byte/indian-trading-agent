@@ -206,6 +206,9 @@ export const markJournalAction = (
   id: number,
   data: { action: "taken" | "skipped" | null; fill_price?: number | null; exit_price?: number | null; note?: string | null },
 ) => fetchAPI(`/api/journal/${id}/action`, { method: "PUT", body: JSON.stringify(data) });
+// 24 Dec 2026: shares / lots you really bought; null = back to the rules' size
+export const setJournalQuantity = (id: number, qty: number | null) =>
+  fetchAPI(`/api/journal/${id}/quantity`, { method: "PUT", body: JSON.stringify({ qty }) });
 export const runAiPanel = () => fetchAPI(`/api/journal/panel/run`, { method: "POST" });
 export const listPostmortems = () => fetchAPI(`/api/journal/postmortem`);
 export const getPostmortem = (weekStart: string) => fetchAPI(`/api/journal/postmortem/${weekStart}`);
