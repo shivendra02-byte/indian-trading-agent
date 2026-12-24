@@ -43,12 +43,14 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # 14 Dec 2026 ("remove from rule backtest all the retired strategy"): retired books are off the menu and
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_leaders",
-            "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2",
+            "triangles",
             "nifty_options_proxy")   # NIFTY option buying back as shadow, 21 Dec 2026
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nr7_proxy",
                     "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",
-                    "sweep_proxy")   # liquidity sweep: off the menu 23 Dec 2026 (the book itself is live, rules only)
+                    "sweep_proxy",   # liquidity sweep: off the menu 23 Dec 2026 (the book itself is live, rules only)
+                    # 24 Dec 2026 ("remove all not required options"): the finished one-off tests
+                    "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2")
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -57,7 +59,7 @@ _SURVIVORSHIP = "Universe is today's F&O list: stocks removed from F&O in the pa
 _SURVIVORSHIP_CASH = ("Universe is today's F&O list plus today's NIFTY 500: stocks that left either list in the past "
                       "are missing, so results look better than they really were (survivorship bias).")
 CASH_BACKTESTS = ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders",
-                  "volume_reclaim")
+                  "volume_reclaim", "triangles")
 
 
 def _daily_atr_of(daily: list[dict] | None) -> float | None:
@@ -183,6 +185,19 @@ LIMITATIONS = {
         "falling stocks more the further back it goes. Compare with ordinary days, which have the same flaw.",
         "Many of these stocks had no futures in 2016: the test uses share prices, with a turnover floor of Rs 50 crore a day.",
         "No bid-ask spreads, F&O ban list, lot sizing or results dates."],
+    "triangles": [
+        "Same signals, levels and exit as the evening scan (instruments.triangle); on trial, nothing here is live.",
+        "The headline counts the breakout entry, both sides together; the return-to-the-line entry and the ordinary "
+        "breakouts (no triangle) are shown under shadow setups and in the triangle table.",
+        "R is after costs: 12 bps a side for shares, 4 bps a side for futures shorts.",
+        _SURVIVORSHIP_CASH,
+        "Shorts use the share's price in place of its future, and only in today's F&O stocks: no lot sizes, ban list, "
+        "roll cost or contract expiry.",
+        "Daily bars only: a day that touches both the stop and the target counts as a stop.",
+        "No results dates, bid-ask spreads or limit on how many trades are open at once; live gives at most 3 trades "
+        "a side an evening.",
+        "Daily history is about 3 years on a fresh download: a stock without enough bars before the start date is "
+        "tested from a later date (the funnel counts them)."],
     "volume_reclaim": [
         "Backtest only: nothing live trades this. Settings: volume_reclaim in config/research.yaml (the rule set "
         "chosen here only changes NIFTY's regime label).",
@@ -533,7 +548,7 @@ SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_pro
                       "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options",
                       "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures", "fhm_proxy": "index_futures",
                       "sweep_proxy": "stock_futures", "trend_day_proxy": "stock_futures",
-                      "orb15_proxy": "stock_futures"}
+                      "orb15_proxy": "stock_futures", "triangles": "triangle"}
 
 
 # Auto-Tune (17 Dec 2026): other exit rules {name: rule} tried on every trade in the same pass over the
@@ -1662,6 +1677,7 @@ _SHORTLIST = {
     "trend_day_proxy": ("stock_futures", "ts"),
     "orb15_proxy": ("stock_futures", "ts"),
     "volume_reclaim": ("cash_swing", "ts"),
+    "triangles": ("triangle", "ts"),
     "turning_points": ("stock_futures", "ts"),
     "bottoms_round2": ("stock_futures", "ts"),
 }
@@ -2121,6 +2137,7 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"trend_days": trend_day_summary(trades, split_date)} if segment == "trend_day_proxy" else {}),
         **({"orb15_days": orb15_summary(trades, split_date)} if segment == "orb15_proxy" else {}),
         **({"volume_reclaim": volume_reclaim_summary(trades, split_date)} if segment == "volume_reclaim" else {}),
+        **({"triangles": triangles_summary(trades, split_date)} if segment == "triangles" else {}),
         **({"turning_points": turning_points_summary(trades, split_date)} if segment == "turning_points" else {}),
         **({"bottoms_round2": bottoms_round2_summary(trades)} if segment == "bottoms_round2" else {}),
         **({"premium": premium_summary([t for t in closed if not t.get("premium_book")]),
@@ -2268,6 +2285,17 @@ def volume_reclaim_summary(trades: list[dict], split_date: str | None) -> dict:
 def run_volume_reclaim(*args, **kw) -> list[dict]:
     """High-volume candle reclaim, daily cash bars (17 Dec 2026): ``backend/backtest/volume_reclaim.py``."""
     from backend.backtest.volume_reclaim import run
+    return run(*args, **kw)
+
+
+def triangles_summary(trades: list[dict], split_date: str | None) -> dict:
+    from backend.backtest.triangles import summary
+    return summary(trades, split_date)
+
+
+def run_triangles(*args, **kw) -> list[dict]:
+    """Ascending / descending triangle breakouts (24 Dec 2026): ``backend/backtest/triangles.py``."""
+    from backend.backtest.triangles import run
     return run(*args, **kw)
 
 
@@ -2425,7 +2453,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm,
                       "sweep_proxy": run_sweep, "trend_day_proxy": run_trend_day, "orb15_proxy": run_orb15,
                       "volume_reclaim": run_volume_reclaim, "turning_points": run_turning_points,
-                      "bottoms_round2": run_bottoms_round2,
+                      "bottoms_round2": run_bottoms_round2, "triangles": run_triangles,
                       "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom,
                       "sector_leaders": run_sector_leaders}[segment]
             funnel = Funnel()
@@ -2440,7 +2468,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
                             else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "trend_day_proxy",
                                                                   "orb15_proxy", "volume_reclaim", "turning_points",
-                                                                  "bottoms_round2")
+                                                                  "bottoms_round2", "triangles")
                             # every NIFTY option signal is a trade (one book per setup); the option
                             # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
                             else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"

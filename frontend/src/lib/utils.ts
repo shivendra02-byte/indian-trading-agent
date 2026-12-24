@@ -23,6 +23,8 @@ export function setupName(setup: string | null | undefined, direction?: string |
   if (setup === "winner_dip") return "dip in a winner";
   if (setup === "lowvol_mom") return "low-vol momentum";
   if (setup === "sector_leaders") return "sector leader";
+  if (setup === "asc_triangle") return "ascending triangle";
+  if (setup === "desc_triangle") return "descending triangle";
   if (setup === "orb") return "ORB (stock in play)";
   if (setup === "nr7") return "NR7 breakout";
   if (setup === "rsi14_fade") return "RSI 14 fade";

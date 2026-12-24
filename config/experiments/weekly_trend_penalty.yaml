@@ -118,9 +118,10 @@ global:
     prompt_daily_bars: 60          # 9 Dec 2026: price history the AI sees (was 20 daily / 12 intraday)
     prompt_intraday_bars: 30
     shadow_ideas:                  # 7 Dec 2026: shadow-strategy trades sent as labelled ideas (rules only, unproven; no limits, no stop-move messages)
-      enabled: false               # 21 Dec 2026: off — shadow books are tracked only, no Telegram
-      max_per_day: 4
-      max_per_scan: 1
+      enabled: true                # 24 Dec 2026: triangle breakouts only (setups below); every other shadow book stays silent
+      max_per_day: 6
+      max_per_scan: 6
+      setups: [asc_triangle, desc_triangle]
       exclude: [fhm, sweep_trend, sweep_range, winner_dip, lowvol_mom, pullback_wide, rsi14_fade, rsi2_fade]   # 9 Dec 2026: first-half-hour momentum is shadow but not sent as an idea; 14 Dec: nor the liquidity sweep (quiet shadow) nor the books moved to shadow after batch #3
   volatility:                      # 9 Dec 2026: volatility state per instrument + its market, separate from the direction regime (backend/signals/volatility.py). OFF live — rule sets vol_states*
     enabled: false
@@ -1085,6 +1086,43 @@ instruments:
         min_symbols: 90
         urls: ["https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap100list.csv",
                "https://niftyindices.com/IndexConstituent/ind_niftysmallcap100list.csv"]
+  triangle:                        # ascending / descending triangle breakouts, NIFTY 500, daily, own book, ON TRIAL (asked 24 Dec 2026)
+    enabled: true                  # backend/signals/triangles.py; shortlist + trades on the Today page
+    results_check: false           # results / RBI / Budget are named, not blocking
+    event_block: false
+    primary_tf: day
+    directions: [long, short]      # shorts: F&O stocks only, in the active future (journal book stock_futures)
+    shortlist_per_scan: 3          # best 3 breakouts a side per evening become trades
+    hold_trading_days: 10          # event window only
+    time_stop: false               # exit = stop or target ...
+    max_hold_trading_days: 60      # ... and out after 60 trading days at the latest
+    min_primary_bars: 200
+    entry_window: ["09:15", "15:30"]   # next session, limit up to entry_buffer_pct beyond the breakout close
+    min_turnover_cr: 50            # 20-day average (NIFTY 500 stocks outside F&O: ₹20 cr)
+    exit_management: {mode: fixed} # fixed stop and target
+    max_position_value: 200000
+    max_open_positions: 10
+    swing_bars: 3                  # a swing high = highest of the 3 bars each side
+    min_touches: 2                 # at least 2 highs on the flat line ...
+    flat_tol_pct: 1.5              # ... within 1.5% of the highest of them
+    min_lows: 2                    # at least 2 lows, each above the one before
+    min_pullback_atr: 1.0          # every pullback from the line at least 1 ATR deep
+    max_last_gap: 0.75             # narrowing: the last low at most 75% of the height below the line
+    min_bars: 20                   # 1 to 6 months long
+    max_bars: 126
+    prior_move_pct: 10             # after a rise (fall) of at least 10% in the 60 bars before it
+    prior_bars: 60
+    entry_buffer_pct: 0.5
+    stop_buffer_atr: 0.25          # stop beyond the last higher low (lower high)
+    max_stop_pct: 10
+    min_rr: 1.5                    # target = line + height of the triangle; skipped under 1.5R
+    short_max_hold_days: 20        # futures shorts: out after 20 days, or before the contract expires
+    volume_avg_days: 50            # breakout volume is recorded and scored, never required
+    watch_within_pct: 8            # shortlist: price within 8% of the line, nearest first
+    watch_max: 40
+    retest_bars: 15                # backtest only: entry on a return to the line
+    false_breakout_bars: 10        # backtest only: a close back inside within 10 days
+    plain_lookback: 40             # backtest only: the ordinary breakout it is compared with
   momentum:                        # momentum book on NSE stock futures (asked 23 Nov 2026) — paper, rules only, own book
     enabled: true
     long_enabled: true             # the long and short sides switch on separately

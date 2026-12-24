@@ -191,12 +191,10 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
 
 
 class WiringTests(unittest.TestCase):
-    def test_on_the_page_but_not_in_the_all_setups_batch(self):
+    def test_no_longer_offered(self):
         from backend.backtest import batch, engine
-        from backend.routers.rule_backtests import RunRequest
-        self.assertIn("orb15_proxy", engine.SEGMENTS)
+        self.assertIn("orb15_proxy", engine.RETIRED_SEGMENTS)     # off the menu 24 Dec 2026
         self.assertNotIn("orb15_proxy", dict(batch.JOBS))
-        RunRequest(segment="orb15_proxy", rule_set="current", start_date="2025-01-01", end_date="2026-12-15")
 
 
 if __name__ == "__main__":

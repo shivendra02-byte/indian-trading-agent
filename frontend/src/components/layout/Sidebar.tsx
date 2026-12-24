@@ -53,65 +53,65 @@ type NavGroup = {
   items: NavItem[];
 };
 
-// Frontend tidy-up (11 Dec 2026): grouped by the day — the live books first, then review and
-// research; shadow and rarely used pages sit under "More" (closed unless you are on one of them).
+// 24 Dec 2026 (asked): Today and the journal on top, then what is live, everything about options, the
+// research and shadow books together, the reviews, and the plain tools last. A book that goes live or to
+// shadow moves between LIVE and RESEARCH here (global.live_only in config/decision_engine.yaml).
 // The old upstream tools still open by URL: Top Picks, Market Scan, Strategies, News, Deep Analysis,
 // Performance, Top Picks Tracker, Learning Insights, Signal Performance, Confidence Calibration, Shadow
 // Trades, Memory Admin, AI Backtest. Pages of retired strategies were removed on 16 Dec 2026.
-type Status = "live" | "shadow" | "rules only";
+type Status = "live" | "shadow";
 
 const navGroups: NavGroup[] = [
   {
     items: [
-      { href: "/", label: "Today", icon: Home, hint: "P&L, regime, what happened today" },
+      { href: "/", label: "Today", icon: Home, hint: "P&L, triangles, what happened today" },
       { href: "/journal", label: "Trade Journal", icon: History, hint: "Every signal, AI decision, outcome" },
     ],
   },
   {
-    title: "TRADING",
+    title: "LIVE",
     items: [
-      { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Hourly futures and MCX" },
-      { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads" },
-      { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks, half risk" },
-      { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "EWMA 20/250 live; others research" },
+      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash: dips in 12-month winners" },
+      { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "EWMA and gold / silver live, rest research" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
+    ],
+  },
+  {
+    title: "OPTIONS",
+    items: [
+      { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads", status: "live" },
+      { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option buying (shadow), history, IV" },
+    ],
+  },
+  {
+    title: "RESEARCH",
+    collapsible: true,
+    items: [
+      { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "All research trades" },
+      { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Only the range sweep is live", status: "shadow" },
+      { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks", status: "shadow" },
+      { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Leaders of trending sectors", status: "shadow" },
+      { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "4H trend trades", status: "shadow" },
+      { href: "/research/cash-momentum", label: "Cash Momentum", icon: Coins, hint: "Clenow weekly momentum", status: "shadow" },
+      { href: "/research/chart-learning", label: "Chart Learning", icon: ImageIcon, hint: "Learn a rule from your marked charts" },
+      { href: "/research/risk-switch", label: "Risk Switch", icon: ShieldAlert, hint: "NIFTY drawdown-risk score" },
+      { href: "/research/lab", label: "Research Lab", icon: Beaker, hint: "Trend check, win model" },
     ],
   },
   {
     title: "REVIEW",
     items: [
       { href: "/postmortem", label: "Weekly Post-mortem", icon: ClipboardCheck, hint: "Saturday review of the week" },
+      { href: "/research/postmortem", label: "Research Post-mortem", icon: NotebookPen, hint: "Weekly AI review of research" },
       { href: "/rule-backtests", label: "Rule Backtest", icon: FlaskConical, hint: "Rule sets on history" },
       { href: "/auto-tune", label: "Auto-Tune", icon: SlidersHorizontal, hint: "Test small changes, approve the ones that hold up" },
     ],
   },
   {
-    // Research papers (27 Nov 2026): own journal, one AI post-mortem a week. The GOLDM + SILVERM
-    // time-series momentum book sends Telegram alerts (11 Dec 2026); the rest are shadow.
-    title: "RESEARCH",
+    title: "TOOLS",
     items: [
-      { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "All research trades" },
-      { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "4H trend trades", status: "shadow" },
-      { href: "/research/cash-momentum", label: "Cash Momentum", icon: Coins, hint: "Clenow weekly momentum", status: "shadow" },
-      { href: "/research/postmortem", label: "Research Post-mortem", icon: NotebookPen, hint: "Weekly AI review of research" },
-      { href: "/research/chart-learning", label: "Chart Learning", icon: ImageIcon, hint: "Learn a rule from your marked charts" },
-    ],
-  },
-  {
-    title: "MORE",
-    collapsible: true,
-    items: [
-      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash: dips in 12-month winners", status: "live" },
-      { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Leaders of trending sectors", status: "shadow" },
-      { href: "/research/risk-switch", label: "Risk Switch", icon: ShieldAlert, hint: "NIFTY drawdown-risk score" },
-      { href: "/research/lab", label: "Research Lab", icon: Beaker, hint: "Trend check, win model" },
-      { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option history, IV, delta" },
       { href: "/equity-portfolio-analysis", label: "Equity Portfolio", icon: PieChart, hint: "Kite holdings review" },
       { href: "/charts", label: "Charts", icon: CandlestickChart, hint: "Candlestick charts" },
-    ],
-  },
-  {
-    items: [
       { href: "/settings", label: "Settings", icon: Settings },
     ],
   },
@@ -120,9 +120,8 @@ const navGroups: NavGroup[] = [
 const STATUS_STYLE: Record<Status, string> = {
   live: "border-green-500/40 text-green-700 dark:text-green-400",
   shadow: "border-amber-500/40 text-amber-700 dark:text-amber-400",
-  "rules only": "border-sky-500/40 text-sky-700 dark:text-sky-400",
 };
-const MORE_KEY = "sidebar.more";
+const RESEARCH_KEY = "sidebar.research";
 
 const isActiveHref = (pathname: string, href: string) =>
   pathname === href || (href !== "/" && pathname.startsWith(href));
@@ -132,9 +131,9 @@ export function Sidebar() {
   const router = useRouter();
   // Phones and portrait tablets: the sidebar is a drawer opened from the top bar.
   const [open, setOpen] = useState(false);
-  const [moreStored, setMoreStored] = useStoredValue(MORE_KEY, "0");
-  const moreOpen = moreStored === "1";
-  const toggleMore = () => setMoreStored(moreOpen ? "0" : "1");
+  const [researchStored, setResearchStored] = useStoredValue(RESEARCH_KEY, "1");
+  const researchOpen = researchStored === "1";
+  const toggleResearch = () => setResearchStored(researchOpen ? "0" : "1");
   const current = navGroups.flatMap((g) => g.items).find((i) => isActiveHref(pathname, i.href));
 
   const signOut = async () => {
@@ -192,14 +191,14 @@ export function Sidebar() {
 
       <nav className="flex-1 p-3 space-y-4 lg:overflow-y-auto">
         {navGroups.map((group, gi) => {
-          // "More" opens on click, and is always open while you are on one of its pages.
-          const shown = !group.collapsible || moreOpen || group.items.some((i) => isActiveHref(pathname, i.href));
+          // Research folds away on click, and is always open while you are on one of its pages.
+          const shown = !group.collapsible || researchOpen || group.items.some((i) => isActiveHref(pathname, i.href));
           return (
           <div key={gi}>
             {group.title && (group.collapsible ? (
               <button
                 type="button"
-                onClick={toggleMore}
+                onClick={toggleResearch}
                 className="flex w-full items-center justify-between px-3 mb-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider hover:text-foreground"
               >
                 <span>{group.title} ({group.items.length})</span>

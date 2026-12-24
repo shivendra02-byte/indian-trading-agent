@@ -749,7 +749,7 @@ def without_early_exit(rule: dict | None) -> dict | None:
     return {k: v for k, v in rule.items() if not k.startswith("early_exit_")} if rule else rule
 
 
-LIVE_ONLY_BOOKS = ("cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders")
+LIVE_ONLY_BOOKS = ("cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders", "triangle")
 
 
 def get_config() -> DecisionConfig:

@@ -157,6 +157,20 @@ def sector_leaders_run():
     return run_scan(force=True)
 
 
+@router.get("/api/scans/triangles")
+def triangles_today():
+    """Today page: forming triangles (shortlist) and the open triangle trades (24 Dec 2026, on trial)."""
+    from backend.signals.triangles import today_view
+    return today_view()
+
+
+@router.post("/api/scans/triangles/run")
+def triangles_run():
+    """Run the triangle scan now on the latest completed daily bars."""
+    from backend.signals.triangles import run_scan
+    return run_scan(force=True)
+
+
 @router.get("/api/sectors/status")
 def sectors_status():
     """Which industry maps to which index, the names not found in the instrument master, and the

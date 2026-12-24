@@ -202,9 +202,14 @@ class LineUpBeforeDec21:
         cfg = get_config()
         g = cfg.global_
         saved = [(g.live_only, "enabled", g.live_only.enabled),
-                 (g.ai_panel.shadow_ideas, "enabled", g.ai_panel.shadow_ideas.enabled)]
+                 (g.ai_panel.shadow_ideas, "enabled", g.ai_panel.shadow_ideas.enabled),
+                 (g.ai_panel.shadow_ideas, "setups", g.ai_panel.shadow_ideas.setups),
+                 (g.ai_panel.shadow_ideas, "max_per_day", g.ai_panel.shadow_ideas.max_per_day),
+                 (g.ai_panel.shadow_ideas, "max_per_scan", g.ai_panel.shadow_ideas.max_per_scan)]
         g.live_only.enabled = False
         g.ai_panel.shadow_ideas.enabled = True
+        g.ai_panel.shadow_ideas.setups = []             # 24 Dec 2026: live only sends the triangle breakouts
+        g.ai_panel.shadow_ideas.max_per_day, g.ai_panel.shadow_ideas.max_per_scan = 4, 1
         for name in ("stock_futures", "index_futures", "mcx"):
             near = getattr(cfg.instruments[name], "near_miss", None)
             if isinstance(near, dict):

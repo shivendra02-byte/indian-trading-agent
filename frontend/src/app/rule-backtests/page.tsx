@@ -66,18 +66,7 @@ type PeriodBlock = {
   by_setup: Record<string, Stats>;
   by_score_band: Record<string, Stats>;
 };
-type TrendDays = {
-  days: number;
-  trades?: number;
-  winning_days_pct?: number;
-  avg_r_per_trade?: number;
-  margin_r?: number | null;
-  avg_r_per_day?: number;
-  total_r?: number;
-  worst_day_r?: number;
-  best_day_r?: number;
-};
-type ReclaimBlock = {
+type GroupStats = {
   trades: number;
   still_open: number;
   months?: number;
@@ -88,19 +77,11 @@ type ReclaimBlock = {
   total_r?: number;
   avg_cost_r?: number;
 };
-type Reclaim = {
-  groups: Record<string, ReclaimBlock>;
+type TriangleSide = {
+  groups: Record<string, GroupStats>;
   checks: { check: string; result: string; ok: boolean }[];
-  passed: boolean | null;
-};
-type TurnBlock = { trades: number; win_rate?: number; avg_r?: number; margin_r?: number | null; profit_factor?: number | null; total_r?: number; avg_cost_r?: number };
-type TurningPoints = {
-  rows: { name: string; split: string | null; control: boolean; passed: boolean | null; failed: string[]; all: TurnBlock; before?: TurnBlock; after?: TurnBlock }[];
-};
-type Round2 = {
-  split: string;
-  recent: string;
-  rows: { name: string; control: boolean; passed: boolean | null; failed: string[]; old: TurnBlock; first: TurnBlock; second: TurnBlock; recent: TurnBlock }[];
+  verdicts: Record<string, boolean>;
+  notes: string[];
 };
 type PeriodStats = { all: Stats; before?: Stats; after?: Stats };
 type EarlyPair = { n: number; with_avg_r: number | null; without_avg_r: number | null; closed_early: number };
@@ -124,11 +105,7 @@ type Summary = {
   by_stop_type?: Record<string, Stats>;
   by_vol_state?: Record<string, Stats>;
   gap_stops_by_setup?: Record<string, Stats>;
-  trend_days?: Record<string, TrendDays>;
-  orb15_days?: Record<string, TrendDays>;
-  volume_reclaim?: Reclaim;
-  turning_points?: TurningPoints;
-  bottoms_round2?: Round2;
+  triangles?: Record<"ascending" | "descending", TriangleSide>;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -158,16 +135,10 @@ const SEGMENT_LABEL: Record<string, string> = {
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
   stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — shadow (pullback wide retired)",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — shadow",
-  trend_day_proxy: "Trend-day futures (NIFTY/BANKNIFTY + 3 stocks, 10-min, out by 15:15) — backtest only",
-  orb15_proxy: "Opening range 30 min, 15-min entry: first breakout vs retest — backtest only",
-  volume_reclaim: "High-volume candle reclaim (daily, cash) vs normal volume — backtest only",
-  turning_points: "Tops and bottoms: RSI divergence with / without ADX (daily + 1H) — backtest only",
-  bottoms_round2: "Daily bottoms, round 2: six versions on 2016–2026 — backtest only",
+  triangles: "Ascending / descending triangle breakouts (daily, NIFTY 500) — on trial",
   nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums — shadow",
 };
 
-// Rule sets that only ever tested a retired strategy.
-const RETIRED_RULE_SET = /^(vcp|reversal|orb|sweep)_/;
 
 function formatEta(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return "";
@@ -402,173 +373,73 @@ function PeriodView({ p }: { p: { train: PeriodBlock; test: PeriodBlock; split_d
   );
 }
 
-function DaysTable({ rows, title, note }: { rows: Record<string, TrendDays>; title: string; note: string }) {
-  const withMargin = Object.values(rows).some((d) => d.margin_r !== undefined);
-  const r = (v: number | undefined) => (v === undefined ? "—" : `${v > 0 ? "+" : ""}${v}`);
-  return (
-    <div>
-      <p className="mb-1 text-xs font-medium">{title}</p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-left text-muted-foreground">
-              {["Group", "Days", "Trades", "Winning days", "Avg R a trade", ...(withMargin ? ["± luck"] : []), "Avg R a day", "Total R", "Worst day", "Best day"].map((h) => (
-                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {Object.entries(rows).map(([name, d]) => (
-              <tr key={name} className="border-t">
-                <td className="py-1 pr-3">{name}</td>
-                <td className="py-1 pr-3">{d.days}</td>
-                <td className="py-1 pr-3">{d.trades ?? "—"}</td>
-                <td className="py-1 pr-3">{d.winning_days_pct === undefined ? "—" : `${d.winning_days_pct}%`}</td>
-                <td className="py-1 pr-3">{r(d.avg_r_per_trade)}</td>
-                {withMargin && <td className="py-1 pr-3">{d.margin_r == null ? "—" : `±${d.margin_r}`}</td>}
-                <td className="py-1 pr-3">{r(d.avg_r_per_day)}</td>
-                <td className="py-1 pr-3">{r(d.total_r)}</td>
-                <td className="py-1 pr-3">{r(d.worst_day_r)}</td>
-                <td className="py-1 pr-3">{r(d.best_day_r)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        {note}
-      </p>
-    </div>
-  );
-}
-
-function TurningPointsTable({ v }: { v: TurningPoints }) {
-  const r = (b?: TurnBlock) => (b?.avg_r == null ? "—" : `${b.avg_r > 0 ? "+" : ""}${b.avg_r} (${b.trades})`);
-  return (
-    <div className="space-y-2">
-      <p className="text-xs font-medium">Tops and bottoms: average R a trade after costs (trades)</p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-left text-muted-foreground">
-              {["Version", "Whole period", "± luck", "Win rate", "Profit factor", "Total R", "Costs a trade", "Before split", "After split", "Verdict"].map((h) => (
-                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {v.rows.map((x) => (
-              <tr key={x.name} className={`border-t align-top ${x.control ? "text-muted-foreground" : ""}`}>
-                <td className="py-1 pr-3">{x.name}</td>
-                <td className="py-1 pr-3 font-medium">{r(x.all)}</td>
-                <td className="py-1 pr-3">{x.all.margin_r == null ? "—" : `±${x.all.margin_r}`}</td>
-                <td className="py-1 pr-3">{x.all.win_rate == null ? "—" : `${x.all.win_rate}%`}</td>
-                <td className="py-1 pr-3">{x.all.profit_factor ?? "—"}</td>
-                <td className="py-1 pr-3">{x.all.total_r ?? "—"}</td>
-                <td className="py-1 pr-3">{x.all.avg_cost_r == null ? "—" : `${x.all.avg_cost_r}R`}</td>
-                <td className="py-1 pr-3">{r(x.before)}</td>
-                <td className="py-1 pr-3">{r(x.after)}</td>
-                <td className={`py-1 pr-3 ${x.passed ? "text-emerald-600" : x.passed === false ? "text-red-600" : ""}`}>
-                  {x.control ? "—" : x.passed === null ? "set a split date" : x.passed ? "passes" : `fails: ${x.failed.join("; ")}`}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-muted-foreground">Daily splits on the run&apos;s split date (use 2025-06-01); 1H on 2026-06-01.</p>
-    </div>
-  );
-}
-
-function Round2Table({ v }: { v: Round2 }) {
-  const r = (b: TurnBlock) => (b.avg_r == null ? "—" : `${b.avg_r > 0 ? "+" : ""}${b.avg_r} (${b.trades})`);
-  return (
-    <div className="space-y-2">
-      <p className="text-xs font-medium">Daily bottoms, round 2: average R a trade after costs (trades)</p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-left text-muted-foreground">
-              {["Version", "2016–2023", "± luck", "Win rate", "Profit factor", "Total R", "2016–2019", "2020–2023", "2024 on", "Verdict"].map((h) => (
-                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {v.rows.map((x) => (
-              <tr key={x.name} className={`border-t align-top ${x.control ? "text-muted-foreground" : ""}`}>
-                <td className="py-1 pr-3">{x.name}</td>
-                <td className="py-1 pr-3 font-medium">{r(x.old)}</td>
-                <td className="py-1 pr-3">{x.old.margin_r == null ? "—" : `±${x.old.margin_r}`}</td>
-                <td className="py-1 pr-3">{x.old.win_rate == null ? "—" : `${x.old.win_rate}%`}</td>
-                <td className="py-1 pr-3">{x.old.profit_factor ?? "—"}</td>
-                <td className="py-1 pr-3">{x.old.total_r ?? "—"}</td>
-                <td className="py-1 pr-3">{r(x.first)}</td>
-                <td className="py-1 pr-3">{r(x.second)}</td>
-                <td className="py-1 pr-3">{r(x.recent)}</td>
-                <td className={`py-1 pr-3 ${x.passed ? "text-emerald-600" : x.passed === false ? "text-red-600" : ""}`}>
-                  {x.control ? "—" : x.passed ? "passes" : `fails: ${x.failed.join("; ")}`}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        2016–2023 decides; 2024 on only has to be profitable. The luck margin is wider than usual because six versions are tested together.
-      </p>
-    </div>
-  );
-}
-
-function ReclaimTable({ v }: { v: Reclaim }) {
+function GroupsTable({ groups }: { groups: Record<string, GroupStats> }) {
   const r = (x: number | null | undefined) => (x == null ? "—" : `${x > 0 ? "+" : ""}${x}`);
   return (
-    <div className="space-y-2">
-      <p className="text-xs font-medium">High-volume candle reclaim against its control, after costs</p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-left text-muted-foreground">
-              {["Group", "Trades", "Still open", "Win rate", "Avg R a trade", "± luck", "Profit factor", "Total R", "Costs a trade"].map((h) => (
-                <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
-              ))}
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-left text-muted-foreground">
+            {["Group", "Trades", "Still open", "Win rate", "Avg R a trade", "± luck", "Profit factor", "Total R", "Costs a trade"].map((h) => (
+              <th key={h} className="whitespace-nowrap py-1 pr-3 font-medium">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(groups).map(([name, b]) => (
+            <tr key={name} className="border-t">
+              <td className="py-1 pr-3">{name}</td>
+              <td className="py-1 pr-3">{b.trades}</td>
+              <td className="py-1 pr-3">{b.still_open}</td>
+              <td className="py-1 pr-3">{b.win_rate === undefined ? "—" : `${b.win_rate}%`}</td>
+              <td className="py-1 pr-3">{r(b.avg_r)}</td>
+              <td className="py-1 pr-3">{b.margin_r == null ? "—" : `±${b.margin_r}`}</td>
+              <td className="py-1 pr-3">{b.profit_factor ?? "—"}</td>
+              <td className="py-1 pr-3">{r(b.total_r)}</td>
+              <td className="py-1 pr-3">{b.avg_cost_r === undefined ? "—" : `${b.avg_cost_r}R`}</td>
             </tr>
-          </thead>
-          <tbody>
-            {Object.entries(v.groups).map(([name, b]) => (
-              <tr key={name} className="border-t">
-                <td className="py-1 pr-3">{name}</td>
-                <td className="py-1 pr-3">{b.trades}</td>
-                <td className="py-1 pr-3">{b.still_open}</td>
-                <td className="py-1 pr-3">{b.win_rate === undefined ? "—" : `${b.win_rate}%`}</td>
-                <td className="py-1 pr-3">{r(b.avg_r)}</td>
-                <td className="py-1 pr-3">{b.margin_r == null ? "—" : `±${b.margin_r}`}</td>
-                <td className="py-1 pr-3">{b.profit_factor ?? "—"}</td>
-                <td className="py-1 pr-3">{r(b.total_r)}</td>
-                <td className="py-1 pr-3">{b.avg_cost_r === undefined ? "—" : `${b.avg_cost_r}R`}</td>
-              </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TrianglesTable({ v }: { v: Record<"ascending" | "descending", TriangleSide> }) {
+  return (
+    <div className="space-y-4">
+      {(["ascending", "descending"] as const).map((k) => {
+        const side = v[k];
+        return (
+          <div key={k} className="space-y-2">
+            <p className="text-xs font-medium">
+              {k === "ascending" ? "Ascending triangles (buy)" : "Descending triangles (short, F&O stocks)"} against ordinary breakouts, after costs
+            </p>
+            <GroupsTable groups={side.groups} />
+            {side.checks.length === 0 ? (
+              <p className="text-xs text-amber-600">Set a split date to judge this: it has to work before and after it.</p>
+            ) : (
+              <div className="text-xs">
+                {Object.entries(side.verdicts).map(([name, ok]) => (
+                  <p key={name} className={ok ? "font-medium text-emerald-600" : "font-medium text-red-600"}>
+                    {name}: {ok ? "passes every check" : "does not pass"}
+                  </p>
+                ))}
+                <ul className="pl-4">
+                  {side.checks.map((c) => (
+                    <li key={c.check}>{c.ok ? "✓" : "✗"} {c.check}: {c.result}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {side.notes.map((n) => (
+              <p key={n} className="text-xs text-muted-foreground">{n}</p>
             ))}
-          </tbody>
-        </table>
-      </div>
-      {v.passed === null ? (
-        <p className="text-xs text-amber-600">Set a split date (2025-01-01) to judge this: the pass bar only counts signals after it.</p>
-      ) : (
-        <div className="text-xs">
-          <p className={v.passed ? "font-medium text-emerald-600" : "font-medium text-red-600"}>
-            {v.passed ? "Passes every check after the split" : "Does not pass after the split"}
-          </p>
-          <ul className="pl-4">
-            {v.checks.map((c) => (
-              <li key={c.check}>{c.ok ? "✓" : "✗"} {c.check}: {c.result}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+          </div>
+        );
+      })}
       <p className="text-xs text-muted-foreground">
-        “± luck” is how far the average could move by chance alone, counting each month&apos;s signals as one bet. A lead over the control smaller than that proves little.
+        “Breakout” buys (shorts) the session after the first close beyond the line, as the evening scan does. “Return to the line” waits for price to come back to it first. “± luck” is how far an average could move by chance alone.
       </p>
     </div>
   );
@@ -634,23 +505,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             <EarlyExitTable rows={s.early_exit} />
           </div>
         )}
-        {s.trend_days && (
-          <DaysTable
-            rows={s.trend_days}
-            title="By trend day, after costs (the trades of one day are one bet)"
-            note="Worth a live trial only if the test half is positive after costs on at least 30 trend days and beats the control."
-          />
-        )}
-        {s.orb15_days && (
-          <DaysTable
-            rows={s.orb15_days}
-            title="Opening range by version and side, after costs (each day counts once)"
-            note="A version and side passes only if it makes money in both periods and, after the split, averages at least +0.05R a trade on 30 or more days. “± luck” is how far the average could move by chance alone."
-          />
-        )}
-        {s.turning_points && <TurningPointsTable v={s.turning_points} />}
-        {s.bottoms_round2 && <Round2Table v={s.bottoms_round2} />}
-        {s.volume_reclaim && <ReclaimTable v={s.volume_reclaim} />}
+        {s.triangles && <TrianglesTable v={s.triangles} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
         {s.by_score_band && Object.keys(s.by_score_band).length > 0 && (
@@ -739,9 +594,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
 type TestingSet = { name: string; segments: string[]; note: string };
 
 export default function RuleBacktestsPage() {
-  const [ruleSets, setRuleSets] = useState<string[]>([]);
   const [testing, setTesting] = useState<TestingSet[]>([]);
-  const [showArchived, setShowArchived] = useState(false);
   const [segments, setSegments] = useState<string[]>([]);
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [hiddenRuns, setHiddenRuns] = useState(0);
@@ -750,7 +603,6 @@ export default function RuleBacktestsPage() {
   const [ruleSet, setRuleSet] = useState("current");
   const [start, setStart] = useState(isoDaysAgo(365));
   const [end, setEnd] = useState(isoDaysAgo(10));
-  const [dailyOnly, setDailyOnly] = useState(false);
   const [splitDate, setSplitDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -781,10 +633,9 @@ export default function RuleBacktestsPage() {
     Promise.all([getRuleSets(), listRuleBacktests(r)])
       .then((res) => {
         const [sets, list] = res as [
-          { rule_sets: string[]; testing?: TestingSet[]; segments: string[] },
+          { testing?: TestingSet[]; segments: string[] },
           { runs: RunRow[] },
         ];
-        setRuleSets(sets.rule_sets);
         setTesting(sets.testing ?? []);
         setSegments(sets.segments);
         const shownRuns = list.runs.filter((r) => sets.segments.includes(r.segment));   // no retired strategies
@@ -821,18 +672,17 @@ export default function RuleBacktestsPage() {
   }, [running, fetchData]);
 
   // Rule-set list (11 Dec 2026): `current` + the experiments still being tested for this segment;
-  // the rest (decided, baselines) only with "Show archived".
+  // decided ones and baselines are not offered (24 Dec 2026).
   const forSegment = testing.filter((t) => t.segments.length === 0 || t.segments.includes(segment));
   const shown = new Set(["current", ...forSegment.map((t) => t.name)]);
-  const archivedSets = ruleSets.filter((s) => !shown.has(s) && !RETIRED_RULE_SET.test(s));
-  const chosen = shown.has(ruleSet) || (showArchived && archivedSets.includes(ruleSet)) ? ruleSet : "current";
+  const chosen = shown.has(ruleSet) ? ruleSet : "current";
   const chosenNote = testing.find((t) => t.name === chosen)?.note;
 
   const run = async (rs: string) => {
     setBusy(true);
     try {
       await startRuleBacktest({
-        segment, rule_set: rs, start_date: start, end_date: end, daily_only: dailyOnly,
+        segment, rule_set: rs, start_date: start, end_date: end,
         split_date: splitDate || undefined,
       });
       toast.success(`Backtest started (${rs})`);
@@ -844,18 +694,9 @@ export default function RuleBacktestsPage() {
     }
   };
 
-  const chooseSegment = (s: string) => {
-    setSegment(s);
-    if (s === "bottoms_round2") {   // fixed dates, set before the first run
-      setStart("2016-01-01");
-      setEnd("2026-12-22");
-      setSplitDate("2020-01-01");
-    }
-  };
-
-  const download = async (kind: "standard" | "older_daily" = "standard") => {
+  const download = async () => {
     try {
-      const r = (await downloadBacktestHistory(kind)) as { status: string };
+      const r = (await downloadBacktestHistory()) as { status: string };
       if (r.status === "busy") {
         toast.message("Another data job is running; try again shortly");
       } else {
@@ -929,7 +770,7 @@ export default function RuleBacktestsPage() {
         <CardContent className="flex flex-wrap items-end gap-3 pt-6 text-sm">
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">Segment</span>
-            <select className="rounded border bg-background px-2 py-1" value={segment} onChange={(e) => chooseSegment(e.target.value)}>
+            <select className="rounded border bg-background px-2 py-1" value={segment} onChange={(e) => setSegment(e.target.value)}>
               {segments.map((s) => (
                 <option key={s} value={s}>{SEGMENT_LABEL[s] ?? s}</option>
               ))}
@@ -946,19 +787,8 @@ export default function RuleBacktestsPage() {
                   ))}
                 </optgroup>
               )}
-              {showArchived && archivedSets.length > 0 && (
-                <optgroup label="Archived">
-                  {archivedSets.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </optgroup>
-              )}
             </select>
             {chosenNote && <span className="max-w-56 text-[11px] text-muted-foreground">{chosenNote}</span>}
-          </label>
-          <label className="flex items-center gap-2 pb-1 text-xs">
-            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
-            Show archived ({archivedSets.length})
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">From</span>
@@ -972,27 +802,12 @@ export default function RuleBacktestsPage() {
             <span className="text-xs text-muted-foreground">Train/test split (optional)</span>
             <input type="date" className="rounded border bg-background px-2 py-1" value={splitDate} onChange={(e) => setSplitDate(e.target.value)} />
           </label>
-          <label className="flex items-center gap-2 pb-1 text-xs">
-            <input type="checkbox" checked={dailyOnly} onChange={(e) => setDailyOnly(e.target.checked)} />
-            Daily bars only
-          </label>
           <Button size="sm" onClick={() => run(chosen)} disabled={busy || running}>
             <Play className="mr-1 h-4 w-4" /> Run
           </Button>
-          {segment === "bottoms_round2" && (
-            <div className="flex w-full flex-wrap items-center gap-2 rounded border p-2 text-xs">
-              <Button size="sm" variant="outline" onClick={() => download("older_daily")} disabled={downloading}>
-                <Download className="mr-1 h-4 w-4" /> Download older daily prices
-              </Button>
-              <span className="text-muted-foreground">
-                Needed once, with Kite logged in. The dates are fixed for this test: leave them as they are, then press Run.
-              </span>
-            </div>
-          )}
           <p className="w-full text-xs text-muted-foreground">
             One run at a time. To compare, run each rule set on the same segment and dates, then tick both below. Stock futures runs take longer (hourly bars).
             A split date reports the rules&apos; results before it (train) and from it (test) side by side: set rules on the train half, trust only what holds in the test half.
-            &quot;Daily bars only&quot; models every entry on the next day&apos;s daily bar and skips the 4H check, the same way the years before the hourly history are tested, so periods can be compared on equal terms.
           </p>
         </CardContent>
       </Card>
@@ -1002,11 +817,11 @@ export default function RuleBacktestsPage() {
           <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
             Runs
             <PeriodFilter value={period} onChange={changePeriod} />
-            <span className="text-xs font-normal text-muted-foreground">{runs.length} · made {describeRange(range)}{hiddenRuns > 0 ? ` · ${hiddenRuns} of retired strategies not shown` : ""}</span>
+            <span className="text-xs font-normal text-muted-foreground">{runs.length} · made {describeRange(range)}{hiddenRuns > 0 ? ` · ${hiddenRuns} of finished or retired tests not shown` : ""}</span>
             {runs.some((r) => r.status !== "running") && (
               <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs text-red-600" onClick={() => remove("all")}>
                 <Trash2 className="mr-1 h-3 w-3" />
-                {armed === "all" ? "Click again to delete all finished runs (retired ones too)" : "Delete all finished"}
+                {armed === "all" ? "Click again to delete all finished runs (hidden ones too)" : "Delete all finished"}
               </Button>
             )}
           </CardTitle>
