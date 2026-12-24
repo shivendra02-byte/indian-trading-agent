@@ -9,7 +9,8 @@
 * Stocks: the spot daily bars the live scans already keep (F&O stocks + NIFTY 500).
 
 ``download_history()`` extends these daily series back ``history.daily_years`` years
-(button on the Research Lab page; the evening run also tops up a series that is too short).
+(button on the Research Lab page). ``ensure_long_history()`` does the same by itself for a market whose
+history is short, which is every MCX market after a contract change: the new contract is a new token.
 """
 
 from __future__ import annotations
@@ -149,6 +150,40 @@ def download_history(client, years: float | None = None, symbols: list[str] | No
     PROGRESS.update(status="done", current=None, finished_at=datetime.now(IST).replace(tzinfo=None)
                     .isoformat(timespec="seconds"))
     return {"symbols": len(names), "candles_saved": saved, "errors": errors}
+
+
+_LONG_TRIED: dict[int, object] = {}     # token → day its long history was last asked for
+LONG_SLACK_DAYS = 60                    # a history starting this much later than asked for is long enough
+
+
+def ensure_long_history(client, now: datetime | None = None, sleep: Callable[[float], None] = _time.sleep) -> dict:
+    """Long daily history of every research market that lacks it. The live sync gives a new MCX contract only
+    400 days (~280 bars) and the EWMA book needs 305, so the market silently dropped out of the book at each
+    contract change (NATGASMINI, 22 Dec 2026). Runs in the morning refresh and with every MCX candle sync; asks
+    once per token and day (some markets have no older prices), again when the download failed."""
+    from backend.research.config import load
+    now = _naive_ist(now or datetime.now(IST))
+    start = now - timedelta(days=int(float((load().get("history") or {}).get("daily_years", 10)) * 365))
+    out: dict = {"filled": {}, "errors": []}
+    for name in research_symbols():
+        token, continuous, exchange = series_token(name)
+        if not token or _LONG_TRIED.get(token) == now.date():
+            continue
+        first = first_stored(token)
+        if first and first <= start + timedelta(days=LONG_SLACK_DAYS):
+            continue
+        try:
+            saved = backfill_daily(client, token, start, continuous, exchange, now, sleep)
+        except Exception as exc:         # one market never stops the rest; tried again at the next sync
+            from backend.brokers.kite import KiteAuthExpired, _is_auth_error
+            if _is_auth_error(exc):
+                raise KiteAuthExpired("Kite session expired. Please connect Kite again.") from exc
+            out["errors"].append(f"{name}: {type(exc).__name__}")
+            continue
+        _LONG_TRIED[token] = now.date()
+        if saved:
+            out["filled"][name] = saved
+    return out
 
 
 def history_status() -> list[dict]:

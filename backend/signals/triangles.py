@@ -20,6 +20,9 @@ Descending triangles are the mirror image, for shorts. A share can't be held sho
 stocks get a trade (the active future, out before it expires); in others the pattern is shown as a warning.
 A broken ascending triangle is not a descending one: each needs its own shape.
 
+Since 24 Dec 2026 ``trades: false``: the evening scan only lists forming triangles and breakouts. Auto-Tune run 5
+lost money after costs with every version but one (that one on 48 later trades, and not without its best stock).
+
 ``signals()`` is pure and point in time; the backtest (``backend/backtest/triangles.py``) uses it too.
 """
 
@@ -41,7 +44,7 @@ def settings() -> dict:
     inst = instrument_or_live(SEGMENT)
     x = inst.model_extra or {}
     g = lambda k, d: type(d)(x.get(k, d))  # noqa: E731
-    return {"inst": inst, "enabled": inst.enabled, "per_scan": inst.shortlist_per_scan,
+    return {"inst": inst, "enabled": inst.enabled, "trades": bool(x.get("trades", True)), "per_scan": inst.shortlist_per_scan,
             "min_history": inst.min_primary_bars, "max_hold": inst.max_hold_trading_days,
             "swing_bars": g("swing_bars", 3), "min_touches": g("min_touches", 2), "min_lows": g("min_lows", 2),
             "flat_tol": g("flat_tol_pct", 1.5) / 100, "min_pullback_atr": g("min_pullback_atr", 1.0),
@@ -299,6 +302,9 @@ def run_scan(now: datetime | None = None, force: bool = False) -> dict:
     records, given = [], {s: 0 for s in SETUPS}
     for r in hits:
         r["regime"], r["valid"], r["reject_reason"] = regime, False, r.get("reject")
+        if not cfg["trades"]:               # 24 Dec 2026: shortlist only, no trades and no Telegram
+            r["reject_reason"] = r["reject_reason"] or "shortlist only"
+            continue
         if not r["reject_reason"] and not r["tradeable"]:
             r["reject_reason"] = "no futures in this stock: a short can't be held overnight"
         if not r["reject_reason"] and r["symbol"] in busy[r["setup"]]:
@@ -376,7 +382,7 @@ def today_view() -> dict:
                        "r": round(s * (price - fill) / risk, 2) if price is not None and fill and risk > 0 else None,
                        "line": (extra.get("pattern") or {}).get("line"), "user_action": r.get("user_action"),
                        "note": extra.get("event_note")})
-    return {"signal_date": detail.get("signal_date"), "stocks": detail.get("stocks"), "watch": detail.get("watch") or [],
+    return {"trades_on": settings()["trades"], "signal_date": detail.get("signal_date"), "stocks": detail.get("stocks"), "watch": detail.get("watch") or [],
             "forming": detail.get("forming", 0), "refused": detail.get("refused") or [], "trades": trades,
             "last_run": {"status": last["status"], "reason": last["detail"].get("reason"),
                          "at": last.get("started_at")} if last else None}

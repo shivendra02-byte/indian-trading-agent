@@ -671,7 +671,8 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         states = trend_portfolio.state(series, p)
         for sym, bars in series.items():
             if len(bars) < int(p.get("warmup_bars", 300)) + 5 and not (states.get(sym) or {}).get("no_prices"):
-                states.setdefault(sym, {})["note"] = f"{len(bars)} daily bars stored — download research history"
+                states.setdefault(sym, {}).update(
+                    note=f"{len(bars)} daily bars stored — download research history", short_history=True)
         if symbols is not None:
             trades = [t for t in trades if t["symbol"] in symbols]
         return trades, {**states, "_portfolio": report}
@@ -687,7 +688,7 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
         if len(parts) > 1 and len(parts[-1]) < need:
             states[symbol]["note"] = f"{len(parts[-1])} daily bars since the last hole in the history (need {need})"
         elif len(bars) < need:
-            states[symbol]["note"] = f"{len(bars)} daily bars stored — download research history"
+            states[symbol].update(note=f"{len(bars)} daily bars stored — download research history", short_history=True)
         if max((len(x) for x in parts), default=0) < need:
             continue
         ctx = _ctx(symbol)
@@ -782,6 +783,21 @@ def carried(trades: list[dict]) -> dict[str, dict]:
     return {t["symbol"]: t for t in trades if t.get("status") == "open" and str(t["entry_date"]) < since}
 
 
+def _warn_short_history(key: str, p: dict, short: list[str], states: dict, today: date | None) -> None:
+    """One Telegram message a day while a live book can't follow a market."""
+    from backend.journal.panel import send_once
+    label = p.get("label", key)
+    need = int(p.get("warmup_bars", 300)) + 5
+    names = ", ".join(f"{s} ({states[s].get('bars') or states[s]['note'].split()[0]} days of prices)" for s in short)
+    try:
+        send_once(today or date.today(), f"short_history:{key}",
+                  f"<b>{label}: market not followed</b>\n{names}. The rule needs {need}. No signals, stop moves or exits "
+                  "come from it until the older prices are downloaded. The app keeps trying; you can also press "
+                  "Download research history on Research Lab.")
+    except Exception:                       # an alert problem never stops the run
+        pass
+
+
 def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     """Re-run over stored daily bars (+ today's partial bar from hourly bars, so stops and targets
     are hit during the session). ``group`` ("nse" / "mcx") limits it to that exchange's instruments."""
@@ -790,8 +806,15 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     p = rcfg.strategy(key)
     symbols = [s for s in p["instruments"] if group is None or group_of(s) == group]
     trades, states = run_versions(key, bars_with_today, symbols)
-    synced = journal.sync(key, trades, rcfg.live_start(), symbols=symbols)
+    # 24 Dec 2026: a market without enough history was not simulated, which is not the same as "no trades":
+    # its journal rows stay as they are (an open trade used to disappear without an exit)
+    short = [s for s in symbols if (states.get(s) or {}).get("short_history")]
+    synced = journal.sync(key, trades, rcfg.live_start(), symbols=[s for s in symbols if s not in short])
     out = {"status": "ok", **synced, "states": states}
+    if short:
+        out["short_history"] = short
+        if (p.get("alerts") or {}).get("enabled"):
+            _warn_short_history(key, p, short, states, today)
     if (p.get("alerts") or {}).get("enabled"):
         from backend.research import alerts
         try:
