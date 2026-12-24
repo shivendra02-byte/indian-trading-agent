@@ -24,13 +24,18 @@ NAMES = {
     "strategies.breakout.volume_multiplier": ("Breakout volume at least", "× normal"),
     "exit.early_exit_bars": ("Early exit after", " bars"), "exit.early_exit_min_r": ("Early exit unless at least", "R"),
     "expansion_breakout.volume_mult": ("Expansion breakout volume at least", "× the same hour"),
+    "entry": ("Enter on", ""), "min_volume_ratio": ("Breakout volume at least", "× normal"),
+    "min_touches": ("Touches of the line at least", ""), "max_last_gap": ("Last low within (share of the height)", ""),
+    "min_bars": ("Pattern at least", " days long"), "stop_line_atr": ("Stop inside the line by", " ATR"),
+    "max_hold_trading_days": ("Out after", " trading days"), "short_max_hold_days": ("Shorts out after", " trading days"),
     "relative_strength_filter.enabled": ("Relative-strength filter", ""),
     "relative_strength_filter.top_n": ("Longs only in the strongest", ""),
     "relative_strength_filter.bottom_n": ("Shorts only in the weakest", ""),
     "relative_strength_filter.lookback_days": ("Strength measured over", " days"),
 }
 _WORDS = {"none": "no check", "reclaim": "the reclaim", "sweep": "the sweep bar", "confirm": "the next bar confirms",
-          "swing": "the last swing", "pullback_low": "the pullback's low"}
+          "swing": "the last swing", "pullback_low": "the pullback's low",
+          "breakout": "the breakout", "retest": "the return to the line"}
 _REPLACED_BY_STEP = {"exit.trail_atr", "exit.breakeven_at_r", "trail_atr"}
 
 
@@ -47,6 +52,8 @@ def live_value(key: str, name: str):
         at = strategy(spec["research_key"])
     elif name.startswith("exit."):
         at, name = exit_rule_for(spec["block"].split(".")[1]), name[5:]
+        if at.get("mode") == "fixed" and name in ("trail_atr", "breakeven_at_r"):
+            return None                      # a fixed stop: the stored numbers are not used
     else:
         at = get_config().model_dump(mode="json")
         name = name if name.startswith("strategies.") else f"{spec['block']}.{name}"

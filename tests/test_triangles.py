@@ -240,6 +240,54 @@ class ScanTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual((view["last_run"]["status"], view["signal_date"]), ("blocked", LAST.isoformat()))
 
 
+class AutoTuneTests(IsolatedStateTestCase, unittest.TestCase):
+    """Auto-Tune versions (24 Dec 2026)."""
+
+    def trade(self, **kw):
+        bars = bars_of(path(SHAPE) + [101.5])
+        return tr.check(bars, cfg(**kw))[0]
+
+    def test_the_settings_it_may_change(self):
+        live = self.trade()
+        self.assertIn("volume only 1.0x", self.trade(min_volume_ratio=1.5)["reject"])
+        near = self.trade(stop_line_atr=1.0)
+        self.assertGreater(near["stop"], live["stop"])
+        self.assertEqual((near["entry"], near["target"]), (live["entry"], live["target"]))
+        fixed = self.trade(target_r=2.0)
+        self.assertEqual((fixed["rr"], fixed["stop"]), (2.0, live["stop"]))
+        self.assertAlmostEqual(fixed["target"], fixed["entry"] + 2 * (fixed["entry"] - fixed["stop"]), delta=0.03)
+
+    def test_runner_sides_entry_and_holding_time(self):
+        import backend.backtest.engine  # noqa: F401  (imported first, so it keeps the real get_candles)
+        import backend.journal.tracker  # noqa: F401
+        from backend.autotune import runner, spec as S
+        up = bars_of(path(SHAPE) + [101.5, 102.5, 100.9, 103, 103, 103, 103, 103, 103, 103, 103, 103, 103, 115, 116])
+        candles = {1: up, 2: mirror(up), 9: bars_of(path([(0, 100), (len(up) + 60, 160)]))}
+        universe = [{"symbol": "UP", "spot_token": 1, "fno": True}, {"symbol": "DOWN", "spot_token": 2, "fno": True}]
+        versions = {v["key"]: v["set"] for v in S.STRATEGIES["triangles"]["variants"]}
+        keys = ("long_only", "short_only", "retest", "hold_10", "volume_150")
+        with mock.patch("backend.marketdata.candles.get_candles", side_effect=lambda token, *a, **k: candles[token]), \
+                mock.patch("backend.marketdata.cash_universe.cash_universe", return_value=universe), \
+                mock.patch("backend.marketdata.cash_universe.nifty500_symbols", return_value=["UP", "DOWN"]), \
+                mock.patch("backend.marketdata.instruments.spot_instrument", return_value={"instrument_token": 9}):
+            got = runner.run("triangles", [{}, *(versions[k] for k in keys)], date(2026, 6, 1), LAST)
+        for g in got:
+            self.assertNotIsInstance(g, Exception, g)
+        live, longs, shorts, retest, hold, volume = got
+        self.assertEqual({(r["symbol"], r["setup"], r["exit"]) for r in live},
+                         {("UP", tr.ASC, "target"), ("DOWN", tr.DESC, "target")})
+        self.assertEqual(([r["symbol"] for r in longs], [r["symbol"] for r in shorts]), (["UP"], ["DOWN"]))
+        self.assertGreater(min(r["date"] for r in retest), max(r["date"] for r in live))
+        self.assertEqual({r["exit"] for r in hold}, {"time_stop"})
+        self.assertEqual(volume, [])
+
+    def test_never_made_live_from_the_page(self):
+        from backend.autotune import spec as S
+        self.assertIn("on trial", S.step_is_test_only("triangles", {"min_touches": 3}))
+        self.assertEqual(S.check_change("triangles", {"min_bars": 30, "entry": "retest"}), {"min_bars": 30, "entry": "retest"})
+        self.assertIsInstance(S.check_change("triangles", {"max_hold_trading_days": 10.0})["max_hold_trading_days"], int)
+
+
 class WiringTests(unittest.TestCase):
     def test_on_trial_and_testable(self):
         from backend.backtest import batch, engine

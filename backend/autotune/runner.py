@@ -48,7 +48,8 @@ def _row(symbol, setup, direction, day, exit_day, r, first=True, regime=None, ex
 def run(key: str, changes: list[dict], start: date, end: date, progress: Progress = lambda m: None) -> list[list[dict] | Exception]:
     """Trades for every change in ``changes`` ({} = the live rules), in order. One failing version is
     returned as its exception and never stops the others."""
-    fn = {"trend": _trend, "momentum": _momentum, "spreads": _spreads, "mcx": _mcx, "proxy": _proxy}[S.STRATEGIES[key]["kind"]]
+    fn = {"trend": _trend, "momentum": _momentum, "spreads": _spreads, "mcx": _mcx, "proxy": _proxy,
+          "triangles": _triangles}[S.STRATEGIES[key]["kind"]]
     return fn(key, changes, start, end, progress)
 
 
@@ -169,6 +170,37 @@ def _mcx(key, changes, start, end, progress):
         gone = {b["symbol"] for b in ch["skip"]}
         out.append(base if isinstance(base, Exception) else [r for r in base if r["symbol"] not in gone])
     return out
+
+
+def _triangles(key, changes, start, end, progress):
+    from backend.backtest import triangles as bt
+    from backend.marketdata.candles import get_candles
+    from backend.marketdata.cash_universe import cash_universe
+    from backend.marketdata.instruments import spot_instrument
+    inst = spot_instrument("NIFTY")
+    nifty = get_candles(inst["instrument_token"], "day", limit=5000) if inst else []
+    symbols = [s for s in cash_universe() if s.get("spot_token")]
+    if len(nifty) < 300 or not symbols:
+        raise RuntimeError("not enough stock history stored; use 'Download history' first")
+    live = dconf.exit_rule_for("triangle")
+    cache: dict = {}
+
+    def bars(token):
+        if token not in cache:
+            cache[token] = get_candles(token, "day", limit=5000)
+        return cache[token]
+
+    def one(ch):
+        blocks = ch.get("skip") or []
+
+        def keep(direction, regime):
+            return not any(b.get("direction", direction) == direction and b.get("regime", regime) == regime for b in blocks)
+        with rules(S.overrides(key, {k: v for k, v in ch.items() if k != "skip"}, live)):
+            entry = bt.settings()["entry"]
+            trades = bt.run(start, end, symbols, nifty, progress, bars_for=bars, only=entry, keep=keep)
+        return [_row(t["symbol"], t["setup"].removesuffix("_retest"), t["direction"], t["signal_ts"], t["exit_ts"], t["pnl_r"],
+                     regime=t["regime"], exit=t["exit_reason"]) for t in trades if t["status"] == "closed"]
+    return _each(changes, progress, one)
 
 
 def _proxy(key, changes, start, end, progress):

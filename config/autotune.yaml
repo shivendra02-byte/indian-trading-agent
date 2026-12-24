@@ -36,6 +36,9 @@ strategies:
   trend_ewma: {start: "2018-01-01", split: "2023-01-01", train_months: 36, test_months: 24}
   option_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
   trend_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
+  # 24 Dec 2026 (asked): on trial, not live; a version that passes can be shadowed but not made live from the page.
+  # The owner had seen the first backtest by year (2024 +19R, 2025 -20R, 2026 -38R) before these dates were set.
+  triangles: {start: "2024-06-01", split: "2025-09-01", train_months: 9, test_months: 6}
   # 21 Dec 2026 (asked): only live books are tuned. Shadow now, so not run (versions kept in spec.py;
   # add the line back to tune one again):
   # momentum: {start: "2023-01-01", split: "2025-01-01", train_months: 12, test_months: 12}

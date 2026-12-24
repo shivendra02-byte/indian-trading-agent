@@ -42,8 +42,9 @@ def plain_breakout(side: Side, t: int) -> dict | None:
             "lows": 1, "bars": n}
 
 
-def find_signals(side: Side, start: int, end: int) -> list[dict]:
-    """Every signal with ``start`` <= bar <= ``end``, each using only bars up to its own."""
+def find_signals(side: Side, start: int, end: int, controls: bool = True) -> list[dict]:
+    """Every signal with ``start`` <= bar <= ``end``, each using only bars up to its own. ``controls`` False:
+    without the ordinary breakouts (Auto-Tune compares versions with each other)."""
     cfg, out = side.cfg, []
     name = ASC if side.long else DESC
     n = cfg["min_bars"]
@@ -53,7 +54,7 @@ def find_signals(side: Side, start: int, end: int) -> list[dict]:
         tri = side.triangle(t)
         tri = tri if tri and side.close[t] > tri["line"] else None
         if tri is None:
-            plain = plain_breakout(side, t)
+            plain = plain_breakout(side, t) if controls else None
             if plain and t >= start:
                 out.append({"setup": PLAIN, "t": t, "tri": plain})
             continue
@@ -80,7 +81,7 @@ def make_trade(symbol: str, side: Side, sig: dict, cost_bps_side: float, exit_ru
         return None, "hole_in_the_price_history"
     lv = side.trade(t, sig["tri"])
     if lv.get("reject"):
-        return None, "stop_too_wide" if lv["reject"].startswith("stop") else "target_too_close"
+        return None, {"stop": "stop_too_wide", "volu": "low_volume"}.get(lv["reject"][:4], "target_too_close")
     out = simulate(direction="long" if side.long else "short", entry=lv["entry"], stop=lv["stop"], target=lv["target"],
                    atr=lv["atr"], bars=path, fill_until=f"{path[0]['ts'][:10]}T23:59:59",
                    time_stop_date=path[-1]["ts"][:10] if len(path) == hold else NO_TIME_STOP, exit_rule=exit_rule)
@@ -102,8 +103,13 @@ def make_trade(symbol: str, side: Side, sig: dict, cost_bps_side: float, exit_ru
 
 
 def run(start: date, end: date, symbols: list[dict], nifty: list[dict],
-        progress: Callable[[str], None] = lambda m: None, daily_only: bool = False, funnel=None) -> list[dict]:
-    """Runner for backtest segment ``triangles`` (same signature as the engine's other runners)."""
+        progress: Callable[[str], None] = lambda m: None, daily_only: bool = False, funnel=None,
+        bars_for: Callable[[int], list[dict]] | None = None, only: str | None = None,
+        keep: Callable[[str, str | None], bool] | None = None) -> list[dict]:
+    """Runner for backtest segment ``triangles`` (same signature as the engine's other runners).
+
+    Auto-Tune passes ``only`` (one entry, "breakout" or "retest", no control group) and ``keep`` (side and NIFTY
+    regime of a signal → False leaves it out before it can hold the stock's place)."""
     from backend.marketdata.candles import get_candles
     from backend.marketdata.cash_universe import min_turnover_for, nifty500_symbols
     from backend.research.config import cost_bps
@@ -118,7 +124,7 @@ def run(start: date, end: date, symbols: list[dict], nifty: list[dict],
     symbols = [s for s in symbols if not members or s["symbol"] in members]
     trades: list[dict] = []
     for n, stock in enumerate(symbols, 1):
-        bars = get_candles(stock["spot_token"], "day", limit=5000)
+        bars = bars_for(stock["spot_token"]) if bars_for else get_candles(stock["spot_token"], "day", limit=5000)
         days = [b["ts"][:10] for b in bars]
         warm = cfg["max_bars"]
         lo, hi = bisect.bisect_left(days, start.isoformat()), bisect.bisect_right(days, end.isoformat()) - 1
@@ -132,8 +138,14 @@ def run(start: date, end: date, symbols: list[dict], nifty: list[dict],
                 continue
             cost = cost_bps("cash" if side.long else "stock_futures")
             busy: dict[str, str] = {}
-            for sig in find_signals(side, max(lo, warm), hi):
+            for sig in find_signals(side, max(lo, warm), hi, controls=only is None):
                 t, name = sig["t"], sig["setup"]
+                if only and name.endswith("_retest") != (only == "retest"):
+                    continue
+                i = bisect.bisect_right(ndates, bars[t]["ts"][:10])
+                regime = regime_at(labels, i - 1) if i else None
+                if keep and not keep("long" if side.long else "short", regime):
+                    continue
                 label = f"{name}_{'long' if side.long else 'short'}" if name == PLAIN else name
                 note(f"{label}_signals")
                 if avg_turnover(bars[:t + 1][-20:]) < floor:
@@ -148,9 +160,8 @@ def run(start: date, end: date, symbols: list[dict], nifty: list[dict],
                     continue
                 if trade["status"] in ("closed", "open"):
                     busy[name] = trade["exit_ts"] or NO_TIME_STOP
-                i = bisect.bisect_right(ndates, bars[t]["ts"][:10])
                 main = name in (ASC, DESC)
-                trade.update(regime=regime_at(labels, i - 1) if i else None, shadow_setup=not main, eligible=main,
+                trade.update(regime=regime, shadow_setup=not main, eligible=main,
                              shortlisted=main)
                 trades.append(trade)
         if n % 20 == 0 or n == len(symbols):
