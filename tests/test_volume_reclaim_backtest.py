@@ -238,11 +238,9 @@ class WiringTests(unittest.TestCase):
     def test_backtest_only(self):
         from backend.backtest import batch, engine
         from backend.decision.config import get_config
-        from backend.routers.rule_backtests import RunRequest
-        self.assertIn("volume_reclaim", engine.SEGMENTS)
+        self.assertIn("volume_reclaim", engine.RETIRED_SEGMENTS)     # off the menu 24 Dec 2026
         self.assertNotIn("volume_reclaim", dict(batch.JOBS))
         self.assertNotIn("volume_reclaim", get_config().instruments)
-        RunRequest(segment="volume_reclaim", rule_set="current", start_date="2023-01-01", end_date="2026-12-15")
 
 
 if __name__ == "__main__":

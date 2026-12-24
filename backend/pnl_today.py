@@ -37,7 +37,7 @@ from backend.journal.tracker import CASH_SEGMENTS
 SEGMENT_LABELS = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
                   "cash_swing": "Cash swing", "cup_handle": "Cup & handle", "wolfe": "Wolfe wave",
                   "cash_reversal": "Cash reversal", "vcp": "VCP", "high52": "52-week high",
-                  "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum", "sector_leaders": "Sector leaders",
+                  "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum", "sector_leaders": "Sector leaders", "triangle": "Triangles",
                   "nifty_options": "NIFTY options", "option_spreads": "Option spreads"}
 
 

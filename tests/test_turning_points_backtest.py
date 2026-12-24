@@ -197,11 +197,9 @@ class WiringTests(unittest.TestCase):
     def test_backtest_only(self):
         from backend.backtest import batch, engine
         from backend.decision.config import get_config
-        from backend.routers.rule_backtests import RunRequest
-        self.assertIn("turning_points", engine.SEGMENTS)
+        self.assertIn("turning_points", engine.RETIRED_SEGMENTS)     # off the menu 24 Dec 2026
         self.assertNotIn("turning_points", dict(batch.JOBS))
         self.assertNotIn("turning_points", get_config().instruments)
-        RunRequest(segment="turning_points", rule_set="current", start_date="2024-01-01", end_date="2026-12-22")
 
 
 if __name__ == "__main__":

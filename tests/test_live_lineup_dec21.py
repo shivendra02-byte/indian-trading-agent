@@ -37,7 +37,7 @@ class ShadowRuleTests(unittest.TestCase):
 
     def test_no_alerts_for_shadow_books(self):
         cfg = get_config()
-        self.assertFalse(cfg.global_.ai_panel.shadow_ideas.enabled)
+        self.assertEqual(cfg.global_.ai_panel.shadow_ideas.setups, ["asc_triangle", "desc_triangle"])   # 24 Dec: only these
         for name in ("stock_futures", "index_futures", "mcx"):
             self.assertFalse(cfg.instruments[name].near_miss["alert"], name)
             self.assertTrue(cfg.instruments[name].near_miss["enabled"], name)     # still tracked

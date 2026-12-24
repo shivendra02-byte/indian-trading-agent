@@ -309,6 +309,9 @@ export const getWinnerDipScan = () => fetchAPI(`/api/scans/winner-dip`);
 export const runWinnerDipScan = () => fetchAPI(`/api/scans/winner-dip/run`, { method: "POST" });
 export const getSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders`);
 export const runSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders/run`, { method: "POST" });
+// 24 Dec 2026: ascending / descending triangles in the NIFTY 500 (Today page)
+export const getTriangles = () => fetchAPI(`/api/scans/triangles`);
+export const runTriangles = () => fetchAPI(`/api/scans/triangles/run`, { method: "POST" });
 export const getSectorsStatus = () => fetchAPI(`/api/sectors/status`);
 export const refreshSizeLists = () => fetchAPI(`/api/sectors/size-lists/refresh`, { method: "POST" });
 export const fetchSectorIndexData = () => fetchAPI(`/api/sectors/fetch-data`, { method: "POST" });

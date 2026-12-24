@@ -197,12 +197,10 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
 
 
 class WiringTests(IsolatedStateTestCase, unittest.TestCase):
-    def test_offered_for_backtests_only(self):
+    def test_no_longer_offered(self):
         from backend.backtest import batch, engine
-        from backend.routers.rule_backtests import RunRequest
-        self.assertIn("trend_day_proxy", engine.SEGMENTS)
-        self.assertIn("trend_day_proxy", dict(batch.JOBS))
-        RunRequest(segment="trend_day_proxy", rule_set="current", start_date="2025-01-01", end_date="2026-12-01")
+        self.assertIn("trend_day_proxy", engine.RETIRED_SEGMENTS)     # off the menu 24 Dec 2026
+        self.assertNotIn("trend_day_proxy", dict(batch.JOBS))
 
     def test_history_download_keeps_the_pool_and_fills_forward(self):
         from backend.backtest import data

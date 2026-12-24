@@ -66,7 +66,8 @@ SETUP_NAMES = {"pullback_wide": "pullback (wide)", "breakout_10": "10-bar breako
                "vcp": "VCP (shadow)", "rsi14_fade": "RSI 14 fade", "rsi2_fade": "RSI 2 fade",
                "expansion_breakout": "expansion breakout", "sweep_trend": "liquidity sweep, trend (shadow)", "sweep_range": "liquidity sweep, range (shadow)",
                "trendline_bounce": "Trendline bounce (chart, shadow)", "trendline_break": "Trendline break (chart, shadow)",
-               "triangle_breakout": "Triangle breakout (chart, shadow)"}
+               "triangle_breakout": "Triangle breakout (chart, shadow)",
+               "asc_triangle": "ascending triangle (on trial)", "desc_triangle": "descending triangle (on trial)"}
 
 
 def setup_display(setup: str | None, direction: str | None = None) -> str:

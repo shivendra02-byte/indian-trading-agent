@@ -189,13 +189,10 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
 
 
 class WiringTests(unittest.TestCase):
-    def test_backtest_only_with_fixed_dates(self):
+    def test_no_longer_offered(self):
         from backend.backtest import batch, engine
-        from backend.routers.rule_backtests import RunRequest
         self.assertNotIn("bottoms_round2", dict(batch.JOBS))
-        RunRequest(segment="bottoms_round2", rule_set="current", start_date="2016-01-01", end_date="2026-12-22")
-        with self.assertRaisesRegex(ValueError, "fixed dates"):
-            engine.start_backtest("bottoms_round2", "current", date(2024, 1, 1), date(2026, 12, 22))
+        self.assertIn("bottoms_round2", engine.RETIRED_SEGMENTS)     # dropped; off the menu 24 Dec 2026
 
 
 if __name__ == "__main__":

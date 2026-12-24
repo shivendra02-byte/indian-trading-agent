@@ -39,25 +39,25 @@ cd frontend && npm install && npm run dev
 
 ## Information Architecture
 
-The sidebar (`components/layout/Sidebar.tsx`, tidied 11 Dec 2026) follows the trading day:
+The sidebar (`components/layout/Sidebar.tsx`, rearranged 24 Dec 2026): Today and the journal on top, live books,
+options, research with every shadow book, reviews, tools. Move a page between LIVE and RESEARCH when a book changes.
 
 ```
-Today              — Today's P&L, NIFTY regime, events, watchlist (older upstream tools folded away)
-Trade Journal      — every signal, AI decision and outcome; Analysis selector below the records
+Today              — Today's P&L, triangle breakouts, results so far, NIFTY regime, events, watchlist
+Trade Journal      — every signal, AI decision and outcome
 
-TRADING            Futures & MCX · Option Spreads · Momentum Book · Trend Book · My Futures Trades
-REVIEW             Weekly Post-mortem · Rule Backtest
-RESEARCH           Research Journal · Hourly Research (shadow) · Cash Momentum (shadow)
-                   · Research Post-mortem · Chart Learning
-MORE (collapsed)   Dip in a Winner, Low-Vol Momentum (both shadow since 14 Dec), Sector Leaders, Swing Scan, First-Half-Hour (shadow) · Risk Switch · Research Lab
-                   · Option Data · Equity Portfolio · Charts
-Settings
+LIVE               Dip in a Winner · Trend Book · My Futures Trades
+OPTIONS            Option Spreads · Option Data (incl. NIFTY option buying, shadow)
+RESEARCH (folds)   Research Journal · Futures & MCX (only the range sweep is live) · Momentum Book · Sector Leaders
+                   · Hourly Research · Cash Momentum · Chart Learning · Risk Switch · Research Lab
+REVIEW             Weekly Post-mortem · Research Post-mortem · Rule Backtest · Auto-Tune
+TOOLS              Equity Portfolio · Charts · Settings
 ```
 
 The old upstream tools off the sidebar still open by URL. Pages of retired strategies were deleted on 16 Dec 2026. Shared UI pieces:
 `components/ToolPicker.tsx` (one card at a time behind buttons, used on Trade Journal) and
 `lib/stored.ts` `useStoredValue()` (browser-remembered choices without a hydration mismatch; used by the
-sidebar "More", the Today page "Older tools", Trade Journal analysis and the Option Spreads tool picker).
+sidebar "Research", the Today page "Older tools", Trade Journal analysis and the Option Spreads tool picker).
 
 ## Features
 
@@ -899,6 +899,13 @@ Shipped after the initial feature set (see git history / PR #4):
 - **MCX roll gaps in the hourly research series** (23 Dec 2026, from the research journal: a NATGASMINI short in `trend_4h` on 22 Dec, right after the Dec → Jan roll, 335 → 303): `research_hourly_bars` stores each contract's own prices, so a roll read as a price jump and could open, stop or trail a trade. `intraday.roll_adjust()` now moves the bars before each roll by the difference between the contracts at the last hour both traded (else the gap between the recorded bars) whenever the series is read; stored rows are unchanged. Used by the 4H crossover, the 2H trail of the GOLDM / SILVERM momentum book, today's partial daily bar and the classic 1H books' older bars. Trades since the live start are re-simulated, so past MCX hourly trades can change or disappear, and an open trade's entry / stop are shown in the new contract's prices (`extra.rolls`; stop alerts compare in the same prices and name the contract). Not changed: the daily continuous series comes from Kite for the active contract, so daily books' entry prices also change after a roll. Tests `tests/test_research_roll_gap.py`.
 
 - **More option-spread trades; shadow spreads after costs** (asked 23 Dec 2026, no live signal since 1 Dec): (1) **live** `option_spreads.intraday.h4_structure: false` — the 4H trend (close beyond EMA20 beyond EMA50) must still agree, but the last two 4H swing lows (highs) no longer have to rise (fall): 121 of 159 STRONG_UP scans on 2–16 Dec stopped at the 4H check, mostly there. Auto-Tune run 3 (Nov 2024 – Dec 2026, after costs): 151 trades +0.232R vs 138 +0.206R, before the split +0.017R vs −0.040R, after +0.394R vs +0.374R, but max drawdown 13.2R vs 7.3R; it did not pass every Auto-Tune check. About 10% more trades, so not the whole answer. Copied into the live-derived rule sets (not `before_dec8`); Auto-Tune now tests the check back on (`h4_strict`). (2) Entry trigger test preset `more_trades` (`mtf_backtest.VARIANTS_MORE_TRADES`, backtest only, the card's default): with / without higher lows, UNSTABLE days after label flips traded on the day's own label (`unstable: flips`), iron condors on UNSTABLE days without a clear label (`unstable: mixed`), HIGH_VOL rules. Trades there carry the regime "UNSTABLE → X". Bar set before the first run: a version goes live only if its extra trades make money after costs both before and after the split (2026-01-01), on ≥ 30 extra trades. (3) Shadow spread results are stored after costs for every book (`spread_v2._net()`); older closed ones are restated once (`restate_after_costs()`, `extra.cost_estimated`, gross kept in `extra.gross_points`). The Shadow card hides books no longer running behind "Show retired books". Live spread results are still before costs.
+- **Triangle breakouts, NIFTY 500 (on trial); sidebar; shorter Rule Backtest** (asked 24 Dec 2026):
+  - **Triangles** (`backend/signals/triangles.py`, config `instruments.triangle`, daily bars; rules from the StockCharts and Vantage guides, numbers ours and fixed before the first backtest): ascending = at least 2 separate highs within 1.5% of each other, pullbacks ≥ 1 ATR with each low above the one before, last low ≤ 75% of the height below the line, 20–126 bars, after a ≥ 10% rise in the 60 bars before; descending is the mirror. Forming ones within 8% of the line = the shortlist. A trade only after the **first daily close beyond the line** (a triangle that has already closed beyond its touches is over): limit up to 0.5% beyond that close, next session only; stop 0.25 ATR beyond the last higher low (lower high), ≤ 10% away; target = line + height, refused under 1.5R; fixed stop / target; out after 60 trading days (futures shorts 20, or before expiry). Volume is scored, never required; a failed triangle is not a trade the other way.
+  - **Books:** longs = journal segment `triangle` (setup `asc_triangle`); shorts = `desc_triangle` in `stock_futures` on the active future, F&O stocks only (shares can't be held short overnight; others are shown as watch only). Shadow (not in `global.live_only`): no AI review, outside the live limits, P&L and weekly live totals unless marked Taken; not in `daily_cash_scan.CASH_BOOKS`, so it never blocks a live cash trade. Each record keeps its own fixed exit (`extra.exit_rule`). At most 3 trades a side an evening. `ai_panel.shadow_ideas` is on again for these two setups only (`setups`, 6 a day), labelled "on trial, not proven".
+  - Scheduler `scan:triangles` after sector leaders; `GET /api/scans/triangles` (`today_view()`: a failed scan keeps the last good shortlist), `POST .../run`; card `components/dashboard/Triangles.tsx` on Today with an "I took this" button.
+  - **Backtest** segment `triangles` (`backend/backtest/triangles.py`, not in the all-setups batch): the same signals and levels; per side the breakout entry (headline), a return-to-the-line entry and ordinary 40-day breakouts without a triangle, after costs, with false-breakout and volume notes. Pass bar set before the first run, per side and version: ≥ 50 trades, profit after costs before and after the split, better than ordinary breakouts in both.
+  - **Rule Backtest page:** the finished one-off tests are off the menu, API and batch (`engine.RETIRED_SEGMENTS`: trend day, opening range 15-min, high-volume reclaim, tops and bottoms, bottoms round 2; code and stored runs kept, their runs hidden), with their tables, the "Daily bars only" and "Show archived" options and the older-prices button.
+  - Copied into the live-derived rule sets. Tests `tests/test_triangles.py`.
 
 ## Remaining Phases (Unimplemented)
 
