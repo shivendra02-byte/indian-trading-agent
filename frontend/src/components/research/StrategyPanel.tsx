@@ -104,6 +104,7 @@ export function StrategyPanel({
     }
   };
 
+  const live = Boolean((data?.status?.settings?.live as { enabled?: boolean } | undefined)?.enabled);
   const open = data?.trades.filter((t) => t.status === "open") ?? [];
   const closed = data?.trades.filter((t) => t.status === "closed") ?? [];
 
@@ -114,7 +115,7 @@ export function StrategyPanel({
           <CardTitle className="flex items-center justify-between gap-2 text-base">
             <span>
               {data?.label ?? strategy}{" "}
-              <Badge variant="outline" className="ml-1">shadow</Badge>
+              <Badge variant="outline" className="ml-1">{live ? "live paper" : "shadow"}</Badge>
               {data && !data.enabled && <Badge variant="secondary" className="ml-1">off</Badge>}
             </span>
             <Button size="sm" variant="outline" onClick={runNow} disabled={running}>

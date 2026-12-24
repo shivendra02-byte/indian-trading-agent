@@ -775,6 +775,13 @@ def run_versions(key: str, bars_for: Callable[[str], list[dict]], symbols: list[
     return [{k: v for k, v in t.items() if k != "_v"} for t in out], states
 
 
+def carried(trades: list[dict]) -> dict[str, dict]:
+    """Trades the rules still hold that were entered before the journal starts (``live_start``): symbol →
+    trade. They are not journaled or counted anywhere, but the market can't be entered again until they close."""
+    since = rcfg.live_start()
+    return {t["symbol"]: t for t in trades if t.get("status") == "open" and str(t["entry_date"]) < since}
+
+
 def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     """Re-run over stored daily bars (+ today's partial bar from hourly bars, so stops and targets
     are hit during the session). ``group`` ("nse" / "mcx") limits it to that exchange's instruments."""
@@ -788,7 +795,8 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     if (p.get("alerts") or {}).get("enabled"):
         from backend.research import alerts
         try:
-            out["alerts"] = alerts.notify(key, p, today=today)
+            out["alerts"] = alerts.notify(key, p, today=today,
+                                          carried={s: t["direction"] for s, t in carried(trades).items()})
         except Exception as exc:          # an alert problem never stops the run
             out["alerts"] = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
     return out
@@ -895,6 +903,13 @@ def status(key: str) -> dict:
         bars = daily_bars(symbol)
         states[symbol] = _state_of(state_fn, bars, p)
         states[symbol]["bars"] = len(bars)
+    try:                                    # 23 Dec 2026: why a market with a signal gives no new trade
+        old = carried(run_versions(key, daily_bars, None)[0])
+    except Exception:
+        old = {}
+    for symbol, t in old.items():
+        states[symbol]["old_trade"] = (f"{t['direction']} since {t['entry_date']} at {t['entry_price']:,.2f}, before the "
+                                       f"journal began: not counted, no new entry until it closes")
     out = {"settings": p, "states": states}
     if (p.get("alerts") or {}).get("enabled"):
         from backend.research import alerts

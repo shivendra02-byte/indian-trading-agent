@@ -9,15 +9,15 @@ type SentAlert = { ref: string; kind: string; text: string; sent_at: string };
 function AlertList({ alerts }: { alerts?: unknown }) {
   const rows = Array.isArray(alerts) ? (alerts as SentAlert[]) : [];
   return (
-    <div>
-      <h4 className="mb-1 text-xs font-semibold">Telegram alerts sent ({rows.length})</h4>
+    <details>
+      <summary className="cursor-pointer text-xs font-semibold">Log of Telegram alerts sent (last {rows.length})</summary>
       {rows.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="mt-2 text-xs text-muted-foreground">
           None yet. Sent on a weekly decision to enter, flip or exit, on each fill, on each stop move of 0.25R or more
           and on each exit.
         </p>
       ) : (
-        <ul className="space-y-1 text-xs">
+        <ul className="mt-2 space-y-1 text-xs">
           {rows.map((a) => (
             <li key={`${a.ref}-${a.kind}-${a.sent_at}`} className="whitespace-pre-line rounded border p-2">
               <span className="font-medium">{a.sent_at} · {a.kind}</span>
@@ -27,7 +27,7 @@ function AlertList({ alerts }: { alerts?: unknown }) {
           ))}
         </ul>
       )}
-    </div>
+    </details>
   );
 }
 

@@ -245,26 +245,35 @@ def decision_text(label: str, d: dict, pv: float | None, contract: str | None, o
     return "\n".join(lines)
 
 
-def also_held(key: str, symbol: str, open_trades: list[dict] | None = None) -> str | None:
+def also_held(key: str, symbol: str, open_trades: list[dict] | None = None, side: str | None = None) -> str | None:
     """One line naming the other research books already holding ``symbol`` (14 Dec 2026): when
-    NATGASMINI is long in three books, acting on every alert would triple one bet."""
+    NATGASMINI is long in three books, acting on every alert would triple one bet. ``side`` = this alert's
+    direction: a book on the other side is named as opposite (23 Dec 2026), not as the same bet."""
     from backend.research import config as rcfg
     from backend.research import journal
     rows = open_trades if open_trades is not None else journal.list_trades(status="open", limit=5000)
     strategies = rcfg.load().get("strategies") or {}
     copies = {k for k, s in strategies.items() if (s or {}).get("compare_to")}   # shadow copies are not another bet
-    found = sorted({f"{(strategies.get(t['strategy']) or {}).get('label', t['strategy'])} {t['direction']}"
+    found = sorted({(f"{(strategies.get(t['strategy']) or {}).get('label', t['strategy'])} {t['direction']}",
+                     side in ("long", "short") and t["direction"] != side)
                     for t in rows if t.get("symbol") == symbol and t.get("strategy") != key
                     and t.get("strategy") not in copies
                     and t.get("status", "open") == "open"})
     if not found:
         return None
-    return "Already held in: " + "; ".join(found) + " — the same bet, count it once when you size"
+    same, other = [x for x, against in found if not against], [x for x, against in found if against]
+    return "\n".join(
+        (["Already held in: " + "; ".join(same) + " — the same bet, count it once when you size"] if same else [])
+        + (["Opposite side in: " + "; ".join(other) + " — the books disagree on this market"] if other else []))
 
 
 def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] | None = None,
-           bars_for=None, ctx_for=None, send=None, open_elsewhere: list[dict] | None = None) -> dict:
-    """Send what is new for strategy ``key``. Never raises for one bad message."""
+           bars_for=None, ctx_for=None, send=None, open_elsewhere: list[dict] | None = None,
+           carried: dict[str, str] | None = None) -> dict:
+    """Send what is new for strategy ``key``. Never raises for one bad message. ``carried``: symbol →
+    direction of trades the rules still hold from before the journal starts (``trend.carried()``). They
+    are not in the journal, so without this the market looked flat and "enter at the next open" was sent
+    every day although no new trade could open (23 Dec 2026)."""
     from backend.research import config as rcfg
     from backend.research import journal
     from backend.research.trend import _ctx, daily_bars
@@ -284,9 +293,9 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
     out = {"sent": 0, "failed": 0, "messages": []}
     ctxs: dict[str, dict] = {}
 
-    def overlap(symbol: str) -> list[str]:
+    def overlap(symbol: str, side: str | None = None) -> list[str]:
         try:
-            line = also_held(key, symbol, open_elsewhere)
+            line = also_held(key, symbol, open_elsewhere, side)
         except Exception:
             return []
         return [line] if line else []
@@ -315,13 +324,13 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
         new_entry = str(t.get("entry_date") or "") >= start
         if new_entry and (ref, "entry") not in sent:
             go(ref, "entry", "\n".join([_head(label), f"{t['symbol']}: {_arrow(t['direction'])} filled",
-                                        *_trade_lines(t, c, one_r, capital), *overlap(t["symbol"])]))
+                                        *_trade_lines(t, c, one_r, capital), *overlap(t["symbol"], t["direction"])]))
         if not new_entry and t.get("status") == "open" and (ref, "open") not in sent:
             stop_now = (t.get("extra") or {}).get("stop_now")
             go(ref, "open", "\n".join([_head(label), f"{t['symbol']}: {_arrow(t['direction'])} already open",
                                        *_trade_lines(t, c, one_r, capital)]
                                       + ([f"Stop now {stop_now:,.2f}"] if stop_now else [])
-                                      + overlap(t["symbol"])), stop_now)
+                                      + overlap(t["symbol"], t["direction"])), stop_now)
         if t.get("status") == "open" and risk > 0:
             stop_now = (t.get("extra") or {}).get("stop_now")
             if stop_now is not None:
@@ -350,15 +359,20 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
                 f"Exit {t['exit_price']:,.2f} on {t['exit_date']} (entry {t['entry_price']:,.2f})",
                 f"Result {t['pnl_r']:+.2f}R after costs{rupees}{per}"]))
 
-    held = {t["symbol"]: t["direction"] for t in rows if t.get("status") == "open"}
+    held = {**(carried or {}), **{t["symbol"]: t["direction"] for t in rows if t.get("status") == "open"}}
+    unseen = {s for s in (carried or {}) if not any(t["symbol"] == s and t.get("status") == "open" for t in rows)}
     rule = decisions_for(key, p)
     for d in (rule(p, bars_for, held) if rule else []):
         if d["date"] < start:
             continue
+        if d["symbol"] in unseen:           # you were never told about the old trade: announce only a new one
+            if d["want"] == "flat":
+                continue
+            d = {**d, "have": "flat"}
         ref = f"{d['symbol']}|{d['date']}|{d['want']}"
         if (ref, "decision") in sent:
             continue
         c = ctx(d["symbol"])
         go(ref, "decision", "\n".join([decision_text(label, d, c.get("pv"), c.get("contract"), one_r, capital),
-                                        *overlap(d["symbol"])]))
+                                        *overlap(d["symbol"], d["want"])]))
     return out
