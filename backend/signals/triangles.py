@@ -53,7 +53,12 @@ def settings() -> dict:
             "min_turnover": g("min_turnover_cr", 50.0) * 1e7, "watch_max": g("watch_max", 40),
             "watch_within": g("watch_within_pct", 8.0) / 100,
             "retest_bars": g("retest_bars", 15), "false_breakout_bars": g("false_breakout_bars", 10),
-            "plain_lookback": g("plain_lookback", 40)}
+            "plain_lookback": g("plain_lookback", 40),
+            # tested by Auto-Tune (24 Dec 2026), off in the live settings: 0 = off
+            "min_volume_ratio": g("min_volume_ratio", 0.0),      # breakout volume at least this many times normal
+            "stop_line_atr": g("stop_line_atr", 0.0),            # stop this many ATR inside the line, not under the last low
+            "target_r": g("target_r", 0.0),                      # fixed target in R instead of line + height
+            "entry": g("entry", "breakout")}                     # backtest only: "retest" waits for the return to the line
 
 
 class Side:
@@ -120,14 +125,19 @@ class Side:
         if not a:
             return {"reject": "ATR not available"}
         entry = self.close[t] + cfg["entry_buffer"] * abs(self.close[t])
-        stop = min(tri["last_low"], self.low[t]) - cfg["stop_buffer_atr"] * a
-        target = tri["line"] + tri["height"]
+        stop = (tri["line"] - cfg["stop_line_atr"] * a if cfg["stop_line_atr"]
+                else min(tri["last_low"], self.low[t]) - cfg["stop_buffer_atr"] * a)
         risk = entry - stop
+        target = entry + cfg["target_r"] * risk if cfg["target_r"] else tri["line"] + tri["height"]
         rr = (target - entry) / risk
         levels = {"entry": round(s * entry, 2), "stop": round(s * stop, 2), "target": round(s * target, 2),
                   "rr": round(rr, 2), "atr": round(a, 4)}
         if risk > cfg["max_stop_pct"] * abs(entry):
             return {**levels, "reject": f"stop {100 * risk / abs(entry):.1f}% away (max {100 * cfg['max_stop_pct']:g}%)"}
+        if cfg["min_volume_ratio"]:
+            v = volume_ratio(self.bars, t, cfg["volume_avg_days"])
+            if not v or v < cfg["min_volume_ratio"]:
+                return {**levels, "reject": f"volume only {v or 0:.1f}x normal (min {cfg['min_volume_ratio']:g}x)"}
         if rr < cfg["min_rr"]:
             return {**levels, "reject": f"target only {rr:.1f}R away (min {cfg['min_rr']:g}R): too late or too small"}
         return levels

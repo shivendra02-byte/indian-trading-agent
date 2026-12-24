@@ -1,4 +1,4 @@
-"""What Auto-Tune tests: the seven strategies (nine until 18 Dec 2026: the liquidity sweep's trend version and the wide pullback were dropped), their fixed one-change versions, and the settings the AI may
+"""What Auto-Tune tests: the eight strategies (triangles added 24 Dec 2026; seven from 18 Dec; nine until 18 Dec 2026: the liquidity sweep's trend version and the wide pullback were dropped), their fixed one-change versions, and the settings the AI may
 change (with limits). Everything is data; ``runner.py`` runs it.
 
 A change is ``{setting: value}``. Settings starting with ``exit.`` describe the trailing stop of a futures
@@ -258,10 +258,60 @@ STRATEGIES: dict[str, dict] = {
                   "relative_strength_filter.enabled": [True, False],
                   "relative_strength_filter.top_n": (10, 60), "relative_strength_filter.bottom_n": (10, 60),
                   "relative_strength_filter.lookback_days": [21, 42, 63, 126]}},
+    "triangles": {   # asked 24 Dec 2026, after the first backtest lost 39.6R over 397 trades
+        "label": "Triangle breakout / breakdown (daily, NIFTY 500)", "kind": "triangles", "block": "instruments.triangle",
+        "can_go_live": False,
+        "why_not_live": "triangles are on trial, not a live book; a version that holds up needs its own pull request",
+        "base": {"entry": "breakout"},
+        "rules": "Daily bars, NIFTY 500. Ascending: at least min_touches highs within flat_tol_pct on a flat line, each low "
+                 "above the one before, min_bars to max_bars long, after a rise of prior_move_pct; buy after the first daily "
+                 "close above the line. Descending is the mirror, shorted in F&O stocks only. Entry next session; stop "
+                 "stop_buffer_atr ATR beyond the last low (stop_line_atr > 0: that many ATR inside the line instead); target = "
+                 "line + height (target_r > 0: that many R instead), refused under min_rr; fixed stop and target; out after "
+                 "max_hold_trading_days (shorts short_max_hold_days). min_volume_ratio 0 = volume not required. The regime is "
+                 "NIFTY's daily one.",
+        "skip": {"direction": _BOTH, "regime": [*_REGIMES, "UNSTABLE"]},
+        "variants": [
+            _skip("long_only", "Ascending only (buys)", {"direction": "short"}),
+            _skip("short_only", "Descending only (shorts)", {"direction": "long"}),
+            _skip("with_nifty", "No buys while NIFTY trends down, no shorts while it trends up",
+                  {"direction": "long", "regime": "STRONG_DOWN"}, {"direction": "long", "regime": "MODERATE_DOWN"},
+                  {"direction": "short", "regime": "STRONG_UP"}, {"direction": "short", "regime": "MODERATE_UP"}),
+            {"key": "retest", "label": "Wait for price to return to the line and hold", "set": {"entry": "retest"}},
+            {"key": "volume_150", "label": "Breakout volume at least 1.5× normal", "set": {"min_volume_ratio": 1.5},
+             "neighbour": "volume_200"},
+            {"key": "volume_200", "label": "Breakout volume at least 2× normal", "set": {"min_volume_ratio": 2.0},
+             "neighbour": "volume_150"},
+            {"key": "touches_3", "label": "3 touches of the line instead of 2", "set": {"min_touches": 3}},
+            {"key": "tight_050", "label": "Narrower at the end: last low within 50% of the height (not 75%)",
+             "set": {"max_last_gap": 0.5}},
+            {"key": "long_30", "label": "At least 30 days long instead of 20", "set": {"min_bars": 30}},
+            {"key": "stop_line_1", "label": "Stop 1 ATR inside the line instead of beyond the last low",
+             "set": {"stop_line_atr": 1.0}, "neighbour": "stop_line_150"},
+            {"key": "stop_line_150", "label": "Stop 1.5 ATR inside the line instead of beyond the last low",
+             "set": {"stop_line_atr": 1.5}, "neighbour": "stop_line_1"},
+            {"key": "target_2r", "label": "Target 2R instead of the triangle's height", "set": {"target_r": 2.0},
+             "neighbour": "target_3r"},
+            {"key": "target_3r", "label": "Target 3R instead of the triangle's height", "set": {"target_r": 3.0},
+             "neighbour": "target_2r"},
+            {"key": "trail_200", "label": "From +1R: stop to breakeven, then trail 2 ATR", "neighbour": "trail_300",
+             "set": {"exit.breakeven_at_r": 1.0, "exit.trail_atr": 2.0}},
+            {"key": "trail_300", "label": "From +1R: stop to breakeven, then trail 3 ATR", "neighbour": "trail_200",
+             "set": {"exit.breakeven_at_r": 1.0, "exit.trail_atr": 3.0}},
+            {"key": "hold_10", "label": "Out after 2 weeks (10 trading days)", "neighbour": "hold_20",
+             "set": {"max_hold_trading_days": 10, "short_max_hold_days": 10}},
+            {"key": "hold_20", "label": "Out after 4 weeks (20 trading days)", "neighbour": "hold_10",
+             "set": {"max_hold_trading_days": 20, "short_max_hold_days": 20}},
+        ],
+        "knobs": {**_EXIT_KNOBS, "entry": ["breakout", "retest"], "min_volume_ratio": (0.0, 3.0), "min_touches": [2, 3, 4],
+                  "flat_tol_pct": (0.5, 3.0), "max_last_gap": (0.3, 0.9), "min_bars": (15, 60), "max_bars": (60, 126),
+                  "prior_move_pct": (0.0, 30.0), "min_pullback_atr": (0.5, 3.0), "stop_buffer_atr": (0.0, 1.0),
+                  "stop_line_atr": (0.5, 3.0), "max_stop_pct": (4.0, 15.0), "target_r": (1.5, 5.0), "min_rr": (1.0, 3.0),
+                  "max_hold_trading_days": (5, 60), "short_max_hold_days": (5, 20)}},
 }
-INTEGER = {"structure_bars", "top_n", "bottom_n", "box_bars", "lookback_days", "early_exit_bars", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
+INTEGER = {"min_bars", "max_bars", "max_hold_trading_days", "short_max_hold_days", "structure_bars", "top_n", "bottom_n", "box_bars", "lookback_days", "early_exit_bars", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
            "trigger_lookback", "range_bars", "lookback", "reclaim_bars", "touch_bars"}
-_EXIT_WORDS = {"early_exit_bars", "early_exit_min_r", "stop_atr", "target_r", "trail", "trail_atr", "breakeven_at_r", "step_atr", "step_move_atr", "step_trail_r",
+_EXIT_WORDS = {"max_hold_trading_days", "short_max_hold_days", "stop_line_atr", "stop_buffer_atr", "early_exit_bars", "early_exit_min_r", "stop_atr", "target_r", "trail", "trail_atr", "breakeven_at_r", "step_atr", "step_move_atr", "step_trail_r",
                "take_profit_pct", "stop_multiple", "max_hold_days", "stop", "min_stop_daily_atr"}
 
 
