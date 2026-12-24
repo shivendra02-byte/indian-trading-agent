@@ -11,6 +11,7 @@ import {
   DEFAULT_PERIOD, PeriodFilter, describeRange, loadPeriod, periodRange, savePeriod, type Period, type Range,
 } from "@/components/PeriodFilter";
 import { WhyNoTrade, type Funnel } from "@/components/journal/WhyNoTrade";
+import { QuantityInput } from "@/components/journal/QuantityInput";
 import { DownloadJournals } from "@/components/journal/DownloadJournals";
 import { AiComparison } from "@/components/journal/AiComparison";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -69,6 +70,7 @@ type JournalRecord = {
   user_action?: "taken" | "skipped" | null;
   user_fill_price?: number | null;
   user_exit_price?: number | null;
+  user_qty?: number | null;
   user_note?: string | null;
   panel?: { confidence?: number; reasons?: string[]; risks?: string[]; error?: string; skipped?: string } | null;
   // backend/journal/tracker.py _stop_now: the managed stop while the trade is open
@@ -107,6 +109,8 @@ function panelText(r: JournalRecord): string {
   if (p.risks?.length) parts.push(`Risks: ${p.risks.join("; ")}`);
   return parts.join(" · ");
 }
+
+const LOT_SEGMENTS = ["stock_futures", "index_futures", "mcx", "nifty_options"];
 
 // What you did with a shortlisted signal (execution is manual). Feeds the weekly post-mortem,
 // which compares your fill and exit with the rules' version of the same trade.
@@ -153,6 +157,7 @@ function ActionCell({ r }: { r: JournalRecord }) {
             onChange={(e) => setFill(e.target.value)} onBlur={() => void save()} />
           <input type="number" step="0.05" placeholder="your exit" className={`w-20 ${input}`} value={exit}
             onChange={(e) => setExit(e.target.value)} onBlur={() => void save()} />
+          <QuantityInput id={r.id} own={r.user_qty ?? null} unit={LOT_SEGMENTS.includes(r.segment) ? "lots" : "shares"} />
         </>
       )}
       {action && (

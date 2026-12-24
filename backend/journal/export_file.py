@@ -109,7 +109,7 @@ TRADE_COLUMNS = [
     ("Best move R", _col("mfe_r")), ("Worst move R", _col("mae_r")), ("AI verdict", _col("panel_decision")),
     ("AI confidence", _ai("confidence")), ("AI reasons", _ai("reasons")), ("AI risks", _ai("risks")),
     ("Why not reviewed", _ai("skipped")), ("You", _col("user_action")), ("Your fill", _col("user_fill_price")),
-    ("Your exit", _col("user_exit_price")), ("Your note", _col("user_note")), ("Rule version", _col("rule_version")),
+    ("Your exit", _col("user_exit_price")), ("Your quantity", _col("user_qty")), ("Your note", _col("user_note")), ("Rule version", _col("rule_version")),
 ]
 
 

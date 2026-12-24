@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from backend.journal import postmortem
 from backend.journal.learning import report
-from backend.journal.store import list_records, set_user_action
+from backend.journal.store import list_records, set_user_action, set_user_qty
 from backend.journal.tracker import track_open_records
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
@@ -163,6 +163,19 @@ def mark_action(record_id: int, data: UserAction):
     if rec is None:
         raise HTTPException(404, "journal record not found")
     return {k: rec.get(k) for k in ("id", "user_action", "user_fill_price", "user_exit_price", "user_note")}
+
+
+class UserQty(BaseModel):
+    qty: int | None = Field(None, gt=0, le=10_000_000)     # None = back to the rules' size
+
+
+@router.put("/{record_id}/quantity")
+def mark_quantity(record_id: int, data: UserQty):
+    """The shares / lots you really bought, used for your ₹ on the Today page (24 Dec 2026)."""
+    rec = set_user_qty(record_id, data.qty)
+    if rec is None:
+        raise HTTPException(404, "journal record not found")
+    return {"id": rec["id"], "user_qty": rec["user_qty"]}
 
 
 # --- weekly post-mortem --------------------------------------------------------------------

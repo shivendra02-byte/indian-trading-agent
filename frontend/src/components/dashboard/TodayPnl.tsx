@@ -7,6 +7,7 @@ import { getTodayPnl } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { QuantityInput } from "@/components/journal/QuantityInput";
 import { setupName } from "@/lib/utils";
 
 // GET /api/pnl/today (backend/pnl_today.py)
@@ -31,6 +32,11 @@ type Row = {
   stop?: number | null;
   stop_state?: string | null;
   stop_locked_r?: number | null;
+  journal_id?: number | null;
+  qty?: number | null;
+  own_qty?: boolean;
+  qty_unit?: string;
+  duplicate_of?: string | null;     // the same buy as another row: left out of the totals
 };
 type Book = {
   rows: Row[];
@@ -87,9 +93,9 @@ function time(at: string | null, day?: string) {
   return clock || at.slice(5);
 }
 
-function BookBlock({ title, book, href, day }: { title: string; book: Book; href: string; day: string }) {
+function BookBlock({ title, book, href, day, onSaved }: { title: string; book: Book; href: string; day: string; onSaved: () => void }) {
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-2">
       <div className="flex items-baseline justify-between gap-2">
         <Link href={href} className="text-sm font-medium hover:underline">
           {title}
@@ -113,11 +119,12 @@ function BookBlock({ title, book, href, day }: { title: string; book: Book; href
       {book.rows.length === 0 ? (
         <p className="text-xs text-muted-foreground">Nothing open or ended today.</p>
       ) : (
-        <table className="w-full text-xs">
+        // phones: wrap the text instead of the usual sideways scroll, which hid the ₹ column (24 Dec 2026)
+        <table className="!table w-full text-xs">
           <tbody>
             {book.rows.map((r) => (
               <tr key={`${r.book}-${r.segment}-${r.id}`} className="border-t align-top" title={r.note ?? undefined}>
-                <td className="py-1 pr-2">
+                <td className="!whitespace-normal py-1 pr-2">
                   <div className="font-medium">{r.name}</div>
                   <div className="text-muted-foreground">
                     {r.segment}
@@ -128,8 +135,20 @@ function BookBlock({ title, book, href, day }: { title: string; book: Book; href
                       {r.direction}
                     </span>
                   </div>
+                  {r.book === "mine" && r.journal_id != null && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1 text-muted-foreground">
+                      <QuantityInput key={`${r.id}-${r.own_qty ? r.qty : ""}`} id={r.journal_id} own={r.own_qty ? r.qty ?? null : null}
+                        system={r.own_qty ? null : r.qty} unit={r.qty_unit ?? "shares"} onSaved={onSaved} />
+                      {r.qty_unit}{r.own_qty ? "" : " (system's size)"}
+                    </div>
+                  )}
+                  {r.duplicate_of && (
+                    <div className="mt-1 text-amber-600">
+                      Same buy as {r.duplicate_of}: not counted again. Bought it twice? Enter your {r.qty_unit} on both.
+                    </div>
+                  )}
                 </td>
-                <td className="py-1 pr-2">
+                <td className="!whitespace-normal py-1 pr-2">
                   <Badge variant={r.state === "closed" ? "secondary" : r.state === "awaiting_exit" ? "destructive" : "outline"} className="text-[10px]">
                     {STATE_LABEL[r.state]}
                   </Badge>
@@ -155,7 +174,7 @@ function BookBlock({ title, book, href, day }: { title: string; book: Book; href
                     </div>
                   )}
                 </td>
-                <td className={`py-1 text-right ${tone(r.pnl)}`}>
+                <td className={`py-1 text-right ${r.duplicate_of ? "text-muted-foreground line-through" : tone(r.pnl)}`}>
                   <div>{rupees(r.pnl)}</div>
                   <div>{r.note && r.pnl == null ? <span className="text-amber-600">{r.note}</span> : rr(r.r)}</div>
                 </td>
@@ -231,8 +250,8 @@ export function TodayPnl() {
         {data?.notice && <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{data.notice}</p>}
         {data && (
           <div className="grid gap-6 md:grid-cols-2">
-            <BookBlock title="Your trades" book={data.mine} href="/my-trades" day={data.date} />
-            <BookBlock title="System paper trades" book={data.system} href="/journal" day={data.date} />
+            <BookBlock title="Your trades" book={data.mine} href="/my-trades" day={data.date} onSaved={fetchData} />
+            <BookBlock title="System paper trades" book={data.system} href="/journal" day={data.date} onSaved={fetchData} />
           </div>
         )}
         {data && (
@@ -241,7 +260,7 @@ export function TodayPnl() {
             ({rr(data.total.realised_r)}) · open <b className={tone(data.total.unrealised_pnl)}>{rupees(data.total.unrealised_pnl)}</b>{" "}
             ({rr(data.total.unrealised_r)}). Stop/target hits on your trades count at the hit price until you enter your
             exit. Live prices only change the open P&L shown here; trades still end on completed bars. System ₹ is after charges once closed; EWMA trend ₹ is at 1% risk (₹10,000 per 1R), not one lot. A trade you took counts once in the total, as yours (your
-            fill and exit, the rules&apos; lot size, no charges).
+            fill and exit, the quantity you enter or else the system&apos;s, no charges). The same shares bought on two strategies&apos; signals count once.
           </p>
         )}
       </CardContent>

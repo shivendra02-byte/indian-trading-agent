@@ -304,6 +304,60 @@ class TodayPnlTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(mine[0]["r"], -1.0)
         self.assertEqual(out["total"]["realised_r"], -1.0)                # counted once, not zero times
 
+    def _cash(self, segment, **kw):
+        from backend.journal.store import add_records, list_records, set_user_action, update_record
+        add_records([{"segment": segment, "symbol": "HONASA", "instrument_token": 9, "exchange": "NSE",
+                      "signal_date": self.DAY, "signal_ts": f"{self.DAY}T15:30:00", "setup": segment,
+                      "direction": "long", "decision": "shortlisted", "entry": 100.0, "stop": 95.0, "target": 112.0,
+                      "entry_date": self.DAY, "fill_until": "x", "time_stop_date": "x"}])
+        rid = list_records("segment = ?", (segment,))[0]["id"]
+        update_record(rid, {"track_status": "open", "fill_price": 100.0, "fill_ts": f"{self.DAY}T09:15:00", "qty": 200,
+                            "extra": {"stop_now": {"last_close": 102.0, "at": f"{self.DAY}T10:15:00"}}, **kw})
+        set_user_action(rid, "taken")
+        return rid
+
+    def test_one_buy_on_two_signals_counts_once(self):
+        """24 Dec 2026: HONASA was picked by two strategies, both marked Taken: its P&L was added twice."""
+        from backend.journal.store import set_user_action, set_user_qty
+        from backend.pnl_today import today_summary
+        day = datetime.fromisoformat(self.DAY).date()
+        dip, leader = self._cash("winner_dip"), self._cash("sector_leaders")
+        out = today_summary(day)
+        self.assertEqual((out["mine"]["open"], out["mine"]["unrealised_pnl"], out["total"]["unrealised_pnl"]), (1, 400.0, 400.0))
+        dup = {r["id"]: r.get("duplicate_of") for r in out["mine"]["rows"]}
+        self.assertEqual(dup, {dip: None, leader: "Dip in a winner"})
+
+        set_user_qty(leader, 50)                     # your shares on one row: that row is the one that counts
+        out = today_summary(day)
+        self.assertEqual(out["mine"]["unrealised_pnl"], 100.0)
+        self.assertEqual({r["id"]: r.get("duplicate_of") for r in out["mine"]["rows"]}, {dip: "Sector leaders", leader: None})
+
+        set_user_qty(dip, 30)                        # shares on both: two real buys
+        self.assertEqual(today_summary(day)["mine"]["unrealised_pnl"], 160.0)
+        set_user_action(dip, "taken", fill_price=101.0)           # saving your fill keeps your shares
+        self.assertEqual(today_summary(day)["mine"]["unrealised_pnl"], 130.0)
+
+    def test_a_later_buy_of_the_same_stock_is_its_own_trade(self):
+        from backend.pnl_today import today_summary
+        self._cash("winner_dip", track_status="closed", exit_ts=f"{self.DAY}T10:15:00", exit_price=95.0)
+        self._cash("sector_leaders", fill_ts=f"{self.DAY}T11:15:00")
+        out = today_summary(datetime.fromisoformat(self.DAY).date())
+        self.assertEqual((out["mine"]["realised_pnl"], out["mine"]["unrealised_pnl"]), (-1000.0, 400.0))
+
+    def test_quantity_api(self):
+        from backend.journal.store import get_record
+        from tests._support import csrf_headers, fresh_test_client, login
+        with fresh_test_client() as client:
+            login(client)
+            headers = csrf_headers(client)
+            rid = self._cash("winner_dip")
+            url = f"/api/journal/{rid}/quantity"
+            self.assertEqual(client.put(url, json={"qty": 40}, headers=headers).json(), {"id": rid, "user_qty": 40})
+            self.assertEqual(client.put(url, json={"qty": 0}, headers=headers).status_code, 422)
+            self.assertEqual(client.put("/api/journal/9999/quantity", json={"qty": 1}, headers=headers).status_code, 404)
+            client.put(url, json={"qty": None}, headers=headers)
+            self.assertIsNone(get_record(rid)["user_qty"])
+
     def test_api(self):
         from tests._support import fresh_test_client, login
         with fresh_test_client() as client:

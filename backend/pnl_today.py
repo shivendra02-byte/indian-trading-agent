@@ -32,6 +32,8 @@ from datetime import date, datetime
 
 from backend.db import get_db
 
+from backend.journal.tracker import CASH_SEGMENTS
+
 SEGMENT_LABELS = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mcx": "MCX",
                   "cash_swing": "Cash swing", "cup_handle": "Cup & handle", "wolfe": "Wolfe wave",
                   "cash_reversal": "Cash reversal", "vcp": "VCP", "high52": "52-week high",
@@ -206,7 +208,10 @@ def taken_rows(today: date) -> list[dict]:
         own_fill = rec.get("user_fill_price") is not None
         fill, exit_price = (rec["user_fill_price"] if own_fill else rec["fill_price"]), rec.get("user_exit_price")
         qty, per_point = _qty(rec)
-        base = {"book": "mine", "id": rec["id"], "journal_id": rec["id"], "name": rec["symbol"],
+        qty = rec.get("user_qty") or qty
+        base = {"qty": qty, "own_qty": bool(rec.get("user_qty")),
+                "qty_unit": "shares" if rec["segment"] in CASH_SEGMENTS else "lots",
+                "held": (rec.get("fill_ts"), rec.get("exit_ts")), "own_fill": own_fill, "book": "mine", "id": rec["id"], "journal_id": rec["id"], "name": rec["symbol"],
                 "direction": rec["direction"],
                 "segment": f"{SEGMENT_LABELS.get(rec['segment'], rec['segment'])} (journal)", "setup": rec["setup"],
                 "entry": fill, **({} if own_fill else {"fill_note": "your fill not entered: the rules' fill is used"})}
@@ -233,7 +238,33 @@ def taken_rows(today: date) -> list[dict]:
                         "note": None if last is not None else "no bars yet"})
         if base.get("fill_note"):
             out[-1]["note"] = "; ".join(x for x in (base["fill_note"], out[-1].get("note")) if x)
-    return out
+    return _mark_same_buy(out)
+
+
+def _mark_same_buy(rows: list[dict]) -> list[dict]:
+    """One purchase counts once (24 Dec 2026: HONASA was picked by dip in a winner and sector leaders,
+    both marked Taken, and its P&L was added twice). Cash rows of the same stock and side from different
+    books, held at the same time, are one buy unless you entered your shares on both. The row with your
+    own numbers is kept; the others get ``duplicate_of`` and stay out of the totals."""
+    kept: list[dict] = []
+    for row in sorted(rows, key=lambda x: (not x["own_qty"], x["state"] != "closed", not x["own_fill"], x["id"])):
+        same = next((k for k in kept if row["qty_unit"] == k["qty_unit"] == "shares" and k["name"] == row["name"]
+                     and k["direction"] == row["direction"] and k["segment"] != row["segment"]
+                     and not (k["own_qty"] and row["own_qty"]) and _overlap(k["held"], row["held"])), None)
+        if same:
+            row["duplicate_of"] = same["segment"].removesuffix(" (journal)")
+        else:
+            kept.append(row)
+    for row in rows:
+        del row["held"], row["own_fill"]
+    return rows
+
+
+def _overlap(a: tuple, b: tuple) -> bool:
+    """Were the two (fill, exit) periods ever open together? An unknown time counts as yes."""
+    def ends_before(x, y):
+        return bool(x[1] and y[0]) and str(x[1]) < str(y[0])
+    return not ends_before(a, b) and not ends_before(b, a)
 
 
 def _qty(rec: dict) -> tuple[float, float]:
@@ -242,7 +273,7 @@ def _qty(rec: dict) -> tuple[float, float]:
     fill = rec.get("fill_price") or rec["entry"]
     risk = abs(fill - rec["stop"])
     if rec.get("qty"):
-        per_point = 1.0 if rec["segment"] in ("cash_swing", "cup_handle", "wolfe", "cash_reversal", "vcp", "high52", "winner_dip", "lowvol_mom", "sector_leaders") else \
+        per_point = 1.0 if rec["segment"] in CASH_SEGMENTS else \
             float((rec.get("extra") or {}).get("value_per_point") or 1)
         return rec["qty"], per_point
     return _size(rec, fill, risk) if risk else (0, 1.0)
@@ -358,7 +389,8 @@ def today_summary(today: date | None = None) -> dict:
         rows.sort(key=lambda x: (order[x["state"]], str(x.get("at") or "")))
     counted = {x["journal_id"] for x in mine if x.get("journal_id") is not None}
     # a trade you took counts once, as yours — only when it is in "Your trades" (10 Dec 2026)
-    both = _totals(mine + [x for x in system if not (x.get("taken") and x["id"] in counted)])
+    yours = [x for x in mine if not x.get("duplicate_of")]
+    both = _totals(yours + [x for x in system if not (x.get("taken") and x["id"] in counted)])
     for row in mine + system:      # an open trade still priced at an earlier day's bar
         row["stale"] = row["state"] == "open" and not row.get("live") and bool(row.get("at")) and str(row["at"])[:10] < today.isoformat()
     from backend.marketdata.live import feed, settings as live_settings
@@ -369,4 +401,4 @@ def today_summary(today: date | None = None) -> dict:
     return {"date": today.isoformat(), "as_of": datetime.now().isoformat(timespec="seconds"),
             "live_feed": {**feed.status(), "refresh_seconds": refresh}, "quotes": quotes,
             "notice": stale_notice(today) if today == date.today() else None,
-            "mine": {"rows": mine, **_totals(mine)}, "system": {"rows": system, **_totals(system)}, "total": both}
+            "mine": {"rows": mine, **_totals(yours)}, "system": {"rows": system, **_totals(system)}, "total": both}

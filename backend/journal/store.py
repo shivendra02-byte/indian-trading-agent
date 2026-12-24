@@ -22,7 +22,8 @@ from typing import Any
 from backend.db import get_db
 
 JSON_FIELDS = ("factors", "soft_checks", "panel", "trail", "extra", "stages")
-USER_COLUMNS = {"user_action": "TEXT", "user_fill_price": "REAL", "user_exit_price": "REAL", "user_note": "TEXT"}
+USER_COLUMNS = {"user_action": "TEXT", "user_fill_price": "REAL", "user_exit_price": "REAL", "user_note": "TEXT",
+                "user_qty": "INTEGER"}     # 24 Dec 2026: shares (cash) or lots (futures) you really bought
 USER_ACTIONS = ("taken", "skipped")
 
 
@@ -173,6 +174,16 @@ def update_record(record_id: int, fields: dict[str, Any]) -> None:
 def get_record(record_id: int) -> dict | None:
     rows = list_records("id = ?", (record_id,), limit=1)
     return rows[0] if rows else None
+
+
+def set_user_qty(record_id: int, qty: int | None) -> dict | None:
+    """How much you really bought: shares for a cash trade, lots for a futures one (None = the rules' size)."""
+    if get_record(record_id) is None:
+        return None
+    with get_db() as conn:
+        conn.execute("UPDATE trade_journal SET user_qty = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+                     (qty, record_id))
+    return get_record(record_id)
 
 
 def set_user_action(record_id: int, action: str | None, fill_price: float | None = None,
