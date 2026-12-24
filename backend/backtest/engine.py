@@ -48,7 +48,7 @@ SEGMENTS = ("winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nr7_proxy",
                     "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",
-                    "sweep_proxy")   # liquidity sweep, 23 Dec 2026
+                    "sweep_proxy")   # liquidity sweep: off the menu 23 Dec 2026 (the book itself is live, rules only)
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",

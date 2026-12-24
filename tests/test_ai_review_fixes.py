@@ -17,7 +17,7 @@ def fhm_rules_only_config(tmpdir: str) -> str:
     """The rules-only mechanism as built on 9 Dec 2026 (fhm moved to shadow the same day)."""
     import os
     live = open("config/decision_engine.yaml").read()
-    live = live.replace("    rules_only_setups: {}", "    rules_only_setups: {fhm: 3}")
+    live = live.replace("    rules_only_setups: {sweep_range: 3}", "    rules_only_setups: {fhm: 3}")
     live = live.replace("    - fhm                          #", "    #- fhm                          #")
     live = live.replace("  live_only:                       # 21 Dec 2026 (asked): ONLY these books / setups are live (AI review + Telegram).\n    enabled: true",
                         "  live_only:\n    enabled: false")

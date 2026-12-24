@@ -57,8 +57,8 @@ class ShadowByBookTests(LineUpBeforeDec21, unittest.TestCase):
     def test_sweep_trend_retired_everywhere(self):
         from backend.decision.config import get_config
         for book in ("stock_futures", "mcx"):
-            p = get_config().instruments[book].model_extra["liquidity_sweep"]   # retired altogether 23 Dec 2026
-            self.assertFalse(p["enabled"])
+            p = get_config().instruments[book].model_extra["liquidity_sweep"]
+            self.assertTrue(p["enabled"])              # the range version is live, rules only (23 Dec 2026)
             self.assertEqual(p["setups"], ["sweep_range"], book)
 
     def test_mcx_2pct_rule_set(self):
