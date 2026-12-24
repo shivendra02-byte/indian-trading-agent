@@ -176,7 +176,12 @@ class ScanTests(IsolatedStateTestCase, unittest.TestCase):
                                          ("THIN", 5, True))]
         fut = {"instrument_token": 33, "tradingsymbol": "DOWNFO27JANFUT", "expiry": "2027-01-26", "lot_size": 100}
         self.sent = []
-        for p in (mock.patch.object(tr, "_universe", return_value=self.universe),
+        self.live_settings = tr.settings                    # as shipped: shortlist only (24 Dec 2026)
+        from backend.decision.config import get_config
+        ideas = get_config().global_.ai_panel.shadow_ideas
+        for p in (mock.patch.object(tr, "settings", side_effect=lambda: {**self.live_settings(), "trades": True}),
+                  mock.patch.object(ideas, "enabled", True),
+                  mock.patch.object(tr, "_universe", return_value=self.universe),
                   mock.patch("backend.marketdata.instruments.active_future", return_value=fut),
                   mock.patch("backend.marketdata.instruments.ban_status", return_value={"status": "ok", "symbols": []}),
                   mock.patch.dict("os.environ", {"TRADINGAGENTS_AI_PANEL": "on"}),
@@ -231,6 +236,22 @@ class ScanTests(IsolatedStateTestCase, unittest.TestCase):
         up = list_records("symbol = 'UPCO'")[0]
         self.assertEqual((up["track_status"], up["fill_price"], up["exit_reason"]), ("closed", 101.8, "target"))
         self.assertGreater(up["pnl_r"], 1)
+
+    def test_shortlist_only(self):
+        from backend.journal.store import list_records
+        self.assertFalse(self.live_settings()["trades"])
+        with mock.patch.object(tr, "settings", side_effect=self.live_settings):
+            got = tr.run_scan(NOW)
+            view = tr.today_view()
+        self.assertEqual((got["status"], got["breakouts"], got["shortlisted"]), ("ok", 3, []))
+        self.assertEqual((list_records(), self.sent, view["trades"], view["trades_on"]), ([], [], [], False))
+        self.assertEqual([w["symbol"] for w in view["watch"]], ["WAIT"])
+        self.assertEqual({r["symbol"] for r in view["refused"]}, {"UPCO", "DOWNFO", "DOWNCASH"})
+
+    def test_trades_given_before_the_switch_are_still_followed(self):
+        tr.run_scan(NOW)
+        with mock.patch.object(tr, "settings", side_effect=self.live_settings):
+            self.assertEqual(len(tr.today_view()["trades"]), 2)
 
     def test_a_blocked_scan_keeps_the_last_shortlist(self):
         tr.run_scan(NOW)

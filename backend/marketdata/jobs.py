@@ -218,13 +218,24 @@ def morning_refresh(client=None) -> dict:
             repaired = repair_continuous(c)
         except Exception as exc:     # never block the morning refresh
             repaired = {"error": type(exc).__name__}
+        long_history = _long_history(c)
         return {"instruments": summary, "ban_list": {k: v for k, v in ban.items() if k != "symbols"},
-                "results_dates": results, "continuous_daily": repaired, "nifty500": n500, "surveillance": surv,
+                "results_dates": results, "continuous_daily": repaired,
+                "long_history": long_history, "nifty500": n500, "surveillance": surv,
                 "size_lists": size_lists}
     return _run("morning_refresh", body, client)
 
 
 _REPAIRED: dict[int, date] = {}      # token → day a full re-download was last tried
+
+
+def _long_history(c, now: datetime | None = None) -> dict:
+    """Long daily history for the research books (24 Dec 2026); never blocks the job it runs in."""
+    from backend.research.data import ensure_long_history
+    try:
+        return ensure_long_history(c, now=now)
+    except Exception as exc:
+        return {"error": type(exc).__name__}
 
 
 def _min_daily_bars() -> int:
@@ -335,7 +346,10 @@ def candle_sync(client=None, intervals: tuple[str, ...] | None = None,
                 errors.append(f"{item['label']} {item['interval']}: {type(exc).__name__}")
                 if len(errors) >= 20:
                     break
-        return {"series_synced": done, "candles_saved": saved, "errors": errors}
+        out = {"series_synced": done, "candles_saved": saved, "errors": errors}
+        if exchanges is None or MCX in exchanges:
+            out["long_history"] = _long_history(c, now)
+        return out
     return _run("candle_sync", body, client)
 
 

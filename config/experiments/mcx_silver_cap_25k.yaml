@@ -113,7 +113,7 @@ global:
     prompt_daily_bars: 60          # 9 Dec 2026: price history the AI sees (was 20 daily / 12 intraday)
     prompt_intraday_bars: 30
     shadow_ideas:                  # 7 Dec 2026: shadow-strategy trades sent as labelled ideas (rules only, unproven; no limits, no stop-move messages)
-      enabled: true                # 24 Dec 2026: triangle breakouts only (setups below); every other shadow book stays silent
+      enabled: false               # 24 Dec 2026: off again, triangle trades stopped
       max_per_day: 6
       max_per_scan: 6
       setups: [asc_triangle, desc_triangle]
@@ -1083,6 +1083,7 @@ instruments:
                "https://niftyindices.com/IndexConstituent/ind_niftysmallcap100list.csv"]
   triangle:                        # ascending / descending triangle breakouts, NIFTY 500, daily, own book, ON TRIAL (asked 24 Dec 2026)
     enabled: true                  # backend/signals/triangles.py; shortlist + trades on the Today page
+    trades: false                  # 24 Dec 2026: shortlist only; no journal trades, no Telegram (Auto-Tune run 5)
     results_check: false           # results / RBI / Budget are named, not blocking
     event_block: false
     primary_tf: day

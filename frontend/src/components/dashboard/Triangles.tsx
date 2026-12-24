@@ -40,6 +40,7 @@ type Trade = {
   note: string | null;
 };
 type View = {
+  trades_on: boolean;
   signal_date: string | null;
   stocks: number | null;
   watch: Watch[];
@@ -181,7 +182,9 @@ export function Triangles() {
           <Button size="sm" variant="outline" onClick={scan} disabled={busy}>{busy ? "Scanning…" : "Scan now"}</Button>
         </div>
         <CardDescription>
-          On trial: not proven yet, not in the live results.
+          {view?.trades_on === false
+            ? "Shortlist only. Trading these lost money in the backtests, so no trades or alerts are made."
+            : "On trial: not proven yet, not in the live results."}
           {view?.signal_date && ` ${view.stocks} stocks checked at the close of ${day(view.signal_date)}.`}
         </CardDescription>
       </CardHeader>
@@ -194,19 +197,23 @@ export function Triangles() {
         {view && (view.signal_date || view.trades.length > 0) && (
           <>
             <div>
-              <p className="mb-1 text-xs font-medium">Trades (breakout confirmed by a daily close)</p>
-              {view.trades.length === 0 ? (
+              {(view.trades_on || view.trades.length > 0) && (
+                <p className="mb-1 text-xs font-medium">
+                  {view.trades_on ? "Trades (breakout confirmed by a daily close)" : "Earlier trades, followed to their exit"}
+                </p>
+              )}
+              {!view.trades_on && view.trades.length === 0 ? null : view.trades.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No open trades.</p>
               ) : (
                 <ul>{view.trades.map((t) => <TradeRow key={t.id} t={t} onTaken={taken} />)}</ul>
               )}
               {view.refused.length > 0 && (
                 <details className="mt-1 text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">Broke out, no trade ({view.refused.length})</summary>
+                  <summary className="cursor-pointer">{view.trades_on ? "Broke out, no trade" : "Broke out"} ({view.refused.length})</summary>
                   <ul className="mt-1 space-y-0.5">
                     {view.refused.map((r) => (
                       <li key={`${r.symbol}-${r.direction}`}>
-                        {r.symbol} ({r.direction === "long" ? "up" : "down"}): {r.reason}
+                        {r.symbol} ({r.direction === "long" ? "up" : "down"}){view.trades_on || r.reason !== "shortlist only" ? `: ${r.reason}` : ""}
                       </li>
                     ))}
                   </ul>
@@ -214,8 +221,8 @@ export function Triangles() {
               )}
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <WatchList title="Shortlist: ascending (buy on a close above)" rows={view.watch.filter((w) => w.direction === "long")} />
-              <WatchList title="Shortlist: descending (short on a close below)" rows={view.watch.filter((w) => w.direction === "short")} />
+              <WatchList title="Shortlist: ascending" rows={view.watch.filter((w) => w.direction === "long")} />
+              <WatchList title="Shortlist: descending" rows={view.watch.filter((w) => w.direction === "short")} />
             </div>
           </>
         )}
