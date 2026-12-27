@@ -2,7 +2,7 @@
 
 import unittest
 from unittest import mock
-from datetime import datetime
+from datetime import date, datetime
 
 from tests._support import IsolatedStateTestCase, RetiredDec22On
 
@@ -85,7 +85,8 @@ class SensexFuturesTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(summary["counts"].get("BFO-FUT"), 1)
         self.assertEqual(summary["counts"].get("BFO-OPT"), 1)        # SENSEX options kept for the intraday spread scan (24 Nov 2026)
         self.assertEqual(spot_instrument("SENSEX")["instrument_token"], 265)
-        rows = my_trades.contracts("SENSEX", "BFO")
+        with mock.patch("backend.marketdata.instruments._today", return_value=date(2026, 11, 24)):   # before the stub's expiry
+            rows = my_trades.contracts("SENSEX", "BFO")
         self.assertEqual([r["contract"] for r in rows], ["SENSEX26DECFUT"])
         self.assertEqual(rows[0]["point_value"], 20)
 
