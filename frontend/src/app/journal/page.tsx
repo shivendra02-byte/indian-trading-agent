@@ -481,7 +481,7 @@ export default function JournalPage() {
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-semibold">Records</h2>
               <span className="text-xs text-muted-foreground">{records.length} · {describeRange(range)}</span>
               <select

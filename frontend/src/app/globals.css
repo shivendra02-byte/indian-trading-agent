@@ -196,9 +196,6 @@ main table {
   textarea {
     font-size: 16px !important;
   }
-  main select {
-    max-width: min(100%, calc(100vw - 3rem));
-  }
   /* Long headings and subtitles never push the page wider than the screen. */
   main h1,
   main p {
