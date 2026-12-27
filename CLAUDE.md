@@ -6,7 +6,7 @@ Built on [TradingAgents](https://github.com/TauricResearch/TradingAgents) framew
 ## Architecture
 
 ```
-frontend/ (Next.js 16 + Tailwind + shadcn/ui + Open Sans)  :3000
+frontend/ (Next.js 16 + Tailwind + shadcn/ui + Inter)       :3000
     |
 backend/ (FastAPI + WebSocket)                             :8000
     |
@@ -45,6 +45,7 @@ options, research with every shadow book, reviews, tools. Move a page between LI
 ```
 Today              — Today's P&L, triangle breakouts, results so far, NIFTY regime, events, watchlist
 Trade Journal      — every signal, AI decision and outcome
+Trade History      — closed trades by day, setup, options, risk, calendar
 
 LIVE               Dip in a Winner · Trend Book · My Futures Trades
 OPTIONS            Option Spreads · Option Data (incl. NIFTY option buying, shadow)
@@ -907,6 +908,7 @@ Shipped after the initial feature set (see git history / PR #4):
   - **Rule Backtest page:** the finished one-off tests are off the menu, API and batch (`engine.RETIRED_SEGMENTS`: trend day, opening range 15-min, high-volume reclaim, tops and bottoms, bottoms round 2; code and stored runs kept, their runs hidden), with their tables, the "Daily bars only" and "Show archived" options and the older-prices button.
   - Copied into the live-derived rule sets. Tests `tests/test_triangles.py`.
 - **Triangles in Auto-Tune** (asked 24 Dec 2026; strategy `triangles`, kind `triangles`, `runner._triangles`): the first backtest (2024 to Dec 2026, both sides, breakout entry, after costs) lost 39.6R over 397 trades (2024 +19.2R, 2025 −20.5R, 2026 −38.3R). 17 fixed versions: one side only, with NIFTY's trend, return-to-the-line entry, breakout volume 1.5× / 2×, 3 touches, narrower end, 30+ days, stop inside the line, 2R / 3R target, breakeven + trail, out after 10 / 20 days. Start 2024-06-01, split 2025-09-01; the yearly results were seen before the dates were set, so a pass is weaker evidence than usual. New optional settings of `instruments.triangle`, unset live (`min_volume_ratio`, `stop_line_atr`, `target_r`; `entry` is read by Auto-Tune only), so `rule_version` doesn't move. `can_go_live: False`: a version that passes can be shadowed, never made live from the page. Tests `AutoTuneTests` in `tests/test_triangles.py`.
+- **Trade History page and new look** (asked 27 Dec 2026, from a dashboard screenshot): `/trade-history`, `backend/trade_history.py`, `GET /api/pnl/trades?book=live|shadow|mine` (read-only, flat list of closed trades). `live` = exactly the trades and ₹ of System performance (a test compares the totals); `shadow` = the journal's shadow view with same-signal duplicates counted once; `mine` = My futures trades + journal trades marked Taken with your own exit. The books are never mixed. `after_costs` false = option spreads, momentum and your own trades (the page says how many). All arithmetic is in `frontend/src/lib/tradeStats.ts` (pure); charts in `components/history/charts.tsx`, tabs in `tabs.tsx`. A trade counts on the day it closed; entry-time tables leave out trades with only an entry date. Research shadow spreads (`option_spreads_shadow`) and research books are not in it. The Risk tab shows the best two days' share of the profit. **Look:** colours are the variables in `globals.css` (`--profit`, `--loss`, `--brand`, `--brand-soft`, `--put`; light and dark), Inter for text, Instrument Serif for every page `h1`; a page without its own padding gets it from `globals.css`. Tests `tests/test_trade_history.py`.
 
 ## Remaining Phases (Unimplemented)
 

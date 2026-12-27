@@ -322,6 +322,7 @@ export const runFhmScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/fhm/${g
 // Momentum book (weekly relative-strength ranking, stock futures, paper)
 export const getMomentum = () => fetchAPI(`/api/momentum/`);
 export const getTodayPnl = () => fetchAPI(`/api/pnl/today`);
+export const getClosedTrades = (book: "live" | "shadow" | "mine") => fetchAPI(`/api/pnl/trades?book=${book}`);
 export const getPerformance = (days?: number) => fetchAPI(`/api/pnl/performance${days ? `?days=${days}` : ""}`);
 export const runMomentumRank = () => fetchAPI(`/api/momentum/rank`, { method: "POST" });
 export const runMomentumScan = () => fetchAPI(`/api/momentum/scan`, { method: "POST" });

@@ -9,6 +9,7 @@ import { useStoredValue } from "@/lib/stored";
 import { logout } from "@/lib/api";
 import { toast } from "sonner";
 import {
+  BarChart3,
   Home,
   Radar,
   CandlestickChart,
@@ -66,6 +67,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/", label: "Today", icon: Home, hint: "P&L, triangles, what happened today" },
       { href: "/journal", label: "Trade Journal", icon: History, hint: "Every signal, AI decision, outcome" },
+      { href: "/trade-history", label: "Trade History", icon: BarChart3, hint: "Results by day, setup, risk, calendar" },
     ],
   },
   {
@@ -157,7 +159,7 @@ export function Sidebar() {
       >
         <Menu className="h-5 w-5" />
       </button>
-      <TrendingUp className="h-5 w-5 text-green-500" />
+      <TrendingUp className="h-5 w-5 text-brand" />
       <span className="truncate font-semibold">{current?.label ?? "Trading Agent"}</span>
     </header>
     {open && (
@@ -178,7 +180,7 @@ export function Sidebar() {
       </button>
       <div className="p-6 border-b border-border">
         <div className="flex items-center gap-2">
-          <TrendingUp className="h-6 w-6 text-green-500" />
+          <TrendingUp className="h-6 w-6 text-brand" />
           <div>
             <h1 className="font-bold text-lg">Trading Agent</h1>
             <p className="text-xs text-muted-foreground">NSE/BSE - Indian Market</p>
