@@ -197,7 +197,7 @@ main table {
     font-size: 16px !important;
   }
   main select {
-    max-width: 100%;
+    max-width: min(100%, calc(100vw - 3rem));
   }
   /* Long headings and subtitles never push the page wider than the screen. */
   main h1,
