@@ -92,11 +92,11 @@ function TradeRow({ t, onTaken }: { t: Trade; onTaken: (id: number) => void }) {
   );
 }
 
-function WatchList({ title, rows }: { title: string; rows: Watch[] }) {
+function WatchList({ title, rows, closeOf }: { title: string; rows: Watch[]; closeOf: string | null }) {
   const [all, setAll] = useState(false);
   const shown = all ? rows : rows.slice(0, SHOWN);
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 max-w-md lg:max-w-none">
       <p className="mb-1 text-xs font-medium">{title}</p>
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">None close to a breakout.</p>
@@ -113,7 +113,7 @@ function WatchList({ title, rows }: { title: string; rows: Watch[] }) {
               </div>
               <div className="shrink-0 text-right">
                 <p className="text-sm tabular-nums">{w.direction === "long" ? "above" : "below"} {num(w.pattern.line)}</p>
-                <p className="text-xs tabular-nums text-muted-foreground">now {num(w.close)}, {w.away_pct}% away</p>
+                <p className="text-xs tabular-nums text-muted-foreground">{closeOf ? `${day(closeOf)} close` : "last close"} {num(w.close)}, {w.away_pct}% away</p>
               </div>
             </li>
           ))}
@@ -213,9 +213,10 @@ export function Triangles() {
                 </details>
               )}
             </div>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <WatchList title="Shortlist: ascending (buy on a close above)" rows={view.watch.filter((w) => w.direction === "long")} />
-              <WatchList title="Shortlist: descending (short on a close below)" rows={view.watch.filter((w) => w.direction === "short")} />
+            {/* one below the other until lg: a phone in "desktop site" mode is ~980 px wide */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <WatchList title="Shortlist: ascending (buy on a close above)" rows={view.watch.filter((w) => w.direction === "long")} closeOf={view.signal_date} />
+              <WatchList title="Shortlist: descending (short on a close below)" rows={view.watch.filter((w) => w.direction === "short")} closeOf={view.signal_date} />
             </div>
           </>
         )}
