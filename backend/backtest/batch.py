@@ -59,7 +59,7 @@ LABELS = dict(JOBS)
 # (their batch jobs removed; the MCX replay still runs the RSI fade on MCX).
 RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy",
            "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",   # 22 Dec 2026: four more retired
-           "sweep_proxy", "trend_day_proxy"}                                            # 23 Dec 2026: liquidity sweep
+           "sweep_proxy", "trend_day_proxy"}                                            # liquidity sweep: back on the page 28 Dec 2026, but too slow for this run
 # Left out of the "every setup" run because it takes too long (16 Dec 2026, every F&O stock on 1H bars);
 # the books are unchanged and still backtest on their own (Rule Backtest page, or ``only``).
 TOO_SLOW = {"stock_futures_proxy"}

@@ -184,11 +184,12 @@ class BacktestTests(SweepOn, unittest.TestCase):
         self.assertEqual(t["level_kind"], "prev_day")
         self.assertEqual(t["status"], "closed")
         self.assertGreater(t["pnl_r"], 0)
+        self.assertIn("rsi_divergence", t)                       # noted on every trade, never a filter
 
     def test_only_current_segments_are_offered(self):
         from backend.backtest import batch, engine
         from backend.routers.rule_backtests import RunRequest
-        self.assertIn("sweep_proxy", engine.RETIRED_SEGMENTS)
+        self.assertIn("sweep_proxy", engine.SEGMENTS)            # back on the menu 28 Dec 2026: the book is live
         offered = set(RunRequest.model_fields["segment"].annotation.__args__)
         self.assertEqual(offered, set(engine.SEGMENTS))
         for seg in engine.RETIRED_SEGMENTS:
