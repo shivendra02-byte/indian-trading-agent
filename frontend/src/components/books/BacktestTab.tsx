@@ -15,6 +15,7 @@ type Summary = {
   account: Parts;
   signals?: Parts;
   ordinary?: Parts;
+  strong_up?: { signals: Parts; ordinary: Parts };
   by_year: Record<string, BookStats>;
   by_regime: Record<string, BookStats>;
   by_exit: Record<string, BookStats>;
@@ -88,8 +89,14 @@ function Result({ run, label, onDelete }: { run: Run; label: string; onDelete: (
                 {s.signals && (
                   <div>
                     <p className="font-medium">Does the pattern add anything?</p>
-                    <p className="text-xs text-muted-foreground">Every signal, next to buying the same stocks on ordinary days with the same exits.</p>
+                    <p className="text-xs text-muted-foreground">Every signal, next to buying the same stocks on ordinary days with the same {s.strong_up ? "stop distances and exits" : "exits but a 2 ATR stop"}.</p>
                     <StatRows rows={[...parts("Every signal", s.signals), ...parts("Ordinary days", s.ordinary)]} />
+                  </div>
+                )}
+                {s.strong_up && (
+                  <div>
+                    <p className="font-medium">Only while NIFTY trends strongly up</p>
+                    <StatRows rows={[...parts("Every signal", s.strong_up.signals), ...parts("Ordinary days", s.strong_up.ordinary)]} />
                   </div>
                 )}
                 {groups.filter(([, g]) => g && Object.keys(g).length).map(([name, g]) => (
@@ -162,7 +169,8 @@ export function BacktestTab({ strategies, prices, reload }: { strategies: BookSt
       toast.error(errorMessage(e, bad));
     }
   };
-  const chosen = strategies.map((s) => s.key).filter((k) => !off.includes(k));
+  const on = strategies.filter((s) => s.enabled);
+  const chosen = on.map((s) => s.key).filter((k) => !off.includes(k));
   const label = (k: string) => strategies.find((s) => s.key === k)?.label ?? k;
   // the newest run of each strategy; older ones behind a button
   const newest = (runs ?? []).filter((x, i, all) => all.findIndex((y) => y.strategy === x.strategy) === i);
@@ -190,7 +198,7 @@ export function BacktestTab({ strategies, prices, reload }: { strategies: BookSt
         <CardContent className="space-y-4">
           <fieldset className="grid gap-2 text-sm sm:grid-cols-2" disabled={running}>
             <legend className="sr-only">Strategies</legend>
-            {strategies.map((s) => (
+            {on.map((s) => (
               <label key={s.key} className="flex items-center gap-2">
                 <input type="checkbox" checked={!off.includes(s.key)}
                        onChange={(e) => setOff(e.target.checked ? off.filter((k) => k !== s.key) : [...off, s.key])} />

@@ -188,7 +188,8 @@ def find(key: str, bars: list[dict], x: dict, cfg: dict) -> list[dict]:
 
 def ordinary(key: str, symbol: str, bars: list[dict], x: dict) -> list[dict]:
     """The control: ordinary days of the same stock in the same situation (an uptrend; for the panic setup a
-    4 ATR fall), without the pattern. Answers whether the pattern adds anything to just buying then."""
+    4 ATR fall), without the pattern. Answers whether the pattern adds anything to just buying then. The backtest
+    gives them the stop distances of the pattern's own trades."""
     out, last = [], -CONTROL_EVERY + zlib.crc32(symbol.encode()) % CONTROL_EVERY
     for t in range(60, len(bars)):
         a = x["atr"][t]
@@ -242,6 +243,8 @@ def follow(p: dict, bars: list[dict], splits: list[int]) -> dict:
     if entry <= stop:
         return {"status": "not_entered", "exit_reason": "opened below the stop"}
     stop = min(stop, entry - p["min_stop_atr"] * p["atr"])
+    if p.get("stop_atr"):              # the control: the distance of one of the pattern's own trades
+        stop = entry - p["stop_atr"] * p["atr"]
     risk = entry - stop
     if stop <= 0 or 100 * risk / entry > p["max_stop_pct"]:
         return {"status": "not_entered", "exit_reason": "stop too far away"}

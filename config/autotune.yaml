@@ -50,7 +50,7 @@ strategies:
 book_strategies:
   iron_butterfly: {start: "2024-06-01", split: "2025-09-01", train_months: 9, test_months: 6}
   calendar_spread: {start: "2024-06-01", split: "2025-09-01", train_months: 9, test_months: 6}
-  first_touch: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
+  # first_touch: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}   # switched off 28 Dec 2026
   second_entry: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
   panic_retest: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
   breakout_dip: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
