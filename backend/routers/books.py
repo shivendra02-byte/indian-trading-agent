@@ -32,7 +32,7 @@ def overview():
     c, out, rows = bcfg.load(), [], journal.trades()
     for key in bcfg.keys():
         s, mine = bcfg.strategy(key), [t for t in rows if t["strategy"] == key]
-        out.append({"key": key, "label": s["label"], "kind": s["kind"], "enabled": s["enabled"], "book": s["book"], "rules": plain_rules(STRATEGIES[key]["rules"], s),
+        out.append({"key": key, "label": s["label"], "kind": s["kind"], "enabled": s["enabled"], "off_since": s.get("off_since"), "book": s["book"], "rules": plain_rules(STRATEGIES[key]["rules"], s),
                     "record": stats([t for t in mine if t["status"] == "closed"]), "open": sum(t["status"] == "open" for t in mine),
                     "waiting": sum(t["status"] == "waiting" for t in mine), "state": journal.state(key)})
     with get_db() as conn:

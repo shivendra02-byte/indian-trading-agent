@@ -63,7 +63,7 @@ def build_summary(start: date, end: date) -> dict:
         out["closed_this_week"] += len(week)
         out["strategies"][key] = {
             "label": s["label"], "enabled": s["enabled"], "kind": s["kind"],
-            "settings": {k: v for k, v in s.items() if k not in ("key", "label", "kind", "account", "book", "enabled")},
+            "settings": {k: v for k, v in s.items() if k not in ("key", "label", "kind", "account", "book", "enabled", "off_since")},
             "this_week": stats(week, need), "since_start": stats([t for t in rows if t["status"] == "closed" and t["exit_date"] <= hi], need),
             "since_start_by_exit": grouped([t for t in rows if t["status"] == "closed" and t["exit_date"] <= hi], lambda t: t["exit_reason"]),
             "closed": [{k: t[k] for k in ("symbol", "entry_date", "exit_date", "exit_reason", "pnl_r", "pnl_rupees", "regime")} for t in week][:20],
@@ -85,6 +85,7 @@ def _prompt(summary: dict, earlier: list[dict]) -> str:
         "Write markdown with exactly these headings:\n## Earlier suggestions\n## This week\n## Paper record against the backtest\n"
         "## What to watch\n## Proposed experiments\n\nRules:\n"
         f"- Under {summary['min_trades']} closed trades: say 'too early to judge' and draw no conclusion from the paper record.\n"
+        "- A strategy with enabled false is switched off: at most one line, no experiment.\n"
         "- A strategy whose backtest failed its checks, or that has no backtest yet: say so plainly.\n"
         "- At most 3 experiments, each naming one setting shown in that strategy's 'settings', its new value and why. Don't "
         "repeat a change Auto-Tune already rejected. Never suggest real money.\n"

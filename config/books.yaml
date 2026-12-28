@@ -82,7 +82,8 @@ strategies:
   first_touch:
     label: First touch of the 20-day average
     kind: stocks
-    enabled: true
+    enabled: false                 # 28 Dec 2026: 618 trades 2016-2026, -0.006R, worse than ordinary days
+    off_since: "28 Dec 2026"
     book: "Brooks, Trading Ranges (20 gap bars)"
     gap_bars: 20                   # days in a row the whole bar stayed above the 20-day average
     max_climax_atr: 5              # not after a close more than 5 ATR above that average (too steep)

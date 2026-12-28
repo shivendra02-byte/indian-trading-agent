@@ -398,16 +398,28 @@ def last_trading_day_before(expiry: str) -> str:
 # --- context: regime, events, VIX -----------------------------------------------------------
 
 def _regime_on(symbol: str, day: str, cfg: dict, cache: dict) -> str:
+    from backend.signals.regime import current_regime
+    bars = _regime_bars(symbol, day, cfg, cache)
+    return current_regime(bars[-300:])["regime"] if bars else "UNSTABLE"
+
+
+def _regime_bars(symbol: str, day: str, cfg: dict, cache: dict) -> list[dict]:
+    """Daily bars up to ``day`` of the index that gives ``symbol`` its regime. On a day before its own history is
+    long enough the fallback index is used (28 Dec 2026: SENSEX has about 400 days, so every older backtest day read
+    UNSTABLE and was skipped)."""
     from backend.marketdata.candles import get_candles
     from backend.marketdata.instruments import spot_instrument
-    from backend.signals.regime import current_regime
+    from backend.signals.regime import _cfg as regime_cfg
 
-    src = regime_source(symbol, cfg, cache)
-    if src not in cache:
-        inst = spot_instrument(src)
-        cache[src] = get_candles(inst["instrument_token"], "day", limit=5000) if inst else []
-    bars = [b for b in cache[src] if b["ts"][:10] <= day]
-    return current_regime(bars[-300:])["regime"] if bars else "UNSTABLE"
+    def upto(src: str) -> list[dict]:
+        if src not in cache:
+            inst = spot_instrument(src)
+            cache[src] = get_candles(inst["instrument_token"], "day", limit=5000) if inst else []
+        return [b for b in cache[src] if b["ts"][:10] <= day]
+
+    src, fallback = regime_source(symbol, cfg, cache), cfg["regime_source"].get(symbol, symbol)
+    bars = upto(src)
+    return upto(fallback) if src != fallback and len(bars) < regime_cfg().min_daily_bars else bars
 
 
 def extreme_vol_block(symbol: str, day: str, cfg: dict, cache: dict) -> str | None:
@@ -446,9 +458,7 @@ def regime_source(symbol: str, cfg: dict, cache: dict) -> str:
 def _regime_info_on(symbol: str, day: str, cfg: dict, cache: dict) -> dict:
     """Like ``_regime_on`` but the full ``current_regime(high_vol_trend=True)`` answer (``trend``)."""
     from backend.signals.regime import current_regime
-    _regime_on(symbol, day, cfg, cache)                    # fills the cache
-    src = regime_source(symbol, cfg, cache)
-    bars = [b for b in cache.get(src, []) if b["ts"][:10] <= day]
+    bars = _regime_bars(symbol, day, cfg, cache)
     return current_regime(bars[-300:], high_vol_trend=True) if bars else {"regime": "UNSTABLE"}
 
 

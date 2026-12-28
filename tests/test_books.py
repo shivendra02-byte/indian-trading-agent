@@ -390,7 +390,7 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
             self.addCleanup(p.stop)
         cfg = bcfg.load()
         cfg["journal_start"] = self.day[150]
-        cfg["strategies"]["first_touch"].update(gap_bars=5)
+        cfg["strategies"]["first_touch"].update(gap_bars=5, enabled=True)
         cfg["stocks"].update(max_open=4, max_new_per_day=1)
         bcfg.set_override(cfg)
         self.addCleanup(bcfg.set_override, None)
@@ -424,6 +424,23 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
         self.test_day_by_day_journal_equals_the_backtest()
         self.assertTrue(any(t["exit_reason"] == "never traded above the signal day's high" for t in journal.trades(status="not_entered")))
 
+    def test_ordinary_days_get_the_patterns_stop_distances(self):
+        data = bb.StockData()
+        cfg = bcfg.strategy("second_entry")
+        with mock.patch.object(bb.StockData, "regime", lambda self, d: "STRONG_UP" if d > "2026-08" else "SIDEWAYS"):
+            res = bb.run_stocks("second_entry", cfg, self.day[60], self.day[-1], data)
+            strong = bb.run_stocks("second_entry", bcfg.with_change(cfg, next(
+                v["set"] for v in __import__("backend.autotune.spec", fromlist=["x"]).STRATEGIES["second_entry"]["variants"] if v["key"] == "strong_up")),
+                self.day[60], self.day[-1], data)
+        atr = {(s["symbol"], d): a for s in data.stocks for d, a in zip(s["days"], s["x"]["atr"])}
+        far = lambda rows: {round((t["entry_price"] - t["stop"]) / atr[(t["symbol"], t["signal_date"])], 1) for t in rows}   # noqa: E731
+        self.assertGreater(len(res["control"]), 5)
+        self.assertGreater(len(far(res["control"])), 1)
+        self.assertLessEqual(max(far(res["control"])), max(far(res["all"] + res["picked"])) + .1)
+        self.assertEqual({t["regime"] for t in strong["picked"] + strong["control"]}, {"STRONG_UP"})
+        s = bb.summarize("second_entry", cfg, res, self.day[150])
+        self.assertEqual(s["strong_up"]["ordinary"]["all"]["n"], sum(t["regime"] == "STRONG_UP" and t["status"] == "closed" for t in res["control"]))
+
     def test_a_rule_change_touches_neither_open_nor_closed_trades(self):
         for n in range(200, 240):
             self.last = n + 1
@@ -452,7 +469,25 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
     def test_auto_tune_needs_the_older_prices(self):
         from backend.autotune import runner
         with self.assertRaisesRegex(RuntimeError, "Download older prices"):
-            runner.run("first_touch", [{}], date(2016, 1, 1), date(2026, 12, 1))
+            runner.run("second_entry", [{}], date(2016, 1, 1), date(2026, 12, 1))
+
+
+class SensexRegimeTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_days_before_the_sensex_history_use_nifty(self):
+        """SENSEX has about 400 days of prices: older backtest days read UNSTABLE and were skipped."""
+        from backend.options import spreads
+        n = 700
+        d = days(n, "2024-01-01")
+        up = [{"ts": f"{x}T00:00:00", "open": c, "high": c + 1.5, "low": c - 1, "close": c + .8, "volume": 0} for x, c in zip(d, (100 + .5 * i for i in range(n)))]
+        down = [{**b, "open": 900 - b["open"], "high": 901 - b["open"], "low": 898.5 - b["open"], "close": 899.2 - b["open"]} for b in up]
+        store = {1: up, 2: down[-280:]}
+        with mock.patch("backend.marketdata.candles.get_candles", lambda t, i, **k: store[t]), \
+                mock.patch("backend.marketdata.instruments.spot_instrument", lambda s: {"instrument_token": {"NIFTY": 1, "SENSEX": 2}[s]}):
+            data, cfg, cache = opt.Data(), spreads.settings(), {}
+            for i, want in ((300, "STRONG_UP"), (500, "STRONG_UP"), (690, "STRONG_DOWN")):
+                self.assertEqual(data.regime("SENSEX", d[i]), want, i)
+                self.assertEqual(spreads._regime_on("SENSEX", d[i], cfg, cache), want, i)
+                self.assertEqual(data.regime("NIFTY", d[i]), "STRONG_UP")
 
 
 class UniverseTests(IsolatedStateTestCase, unittest.TestCase):
@@ -496,7 +531,8 @@ class SectionTests(IsolatedStateTestCase, unittest.TestCase):
                 conn.execute("INSERT INTO autotune_runs (status, params, results) VALUES ('done', ?, '{}')", (json.dumps({"strategies": [k]}),))
         self.assertEqual([r["id"] for r in engine.list_runs()], [1])
         self.assertEqual([r["id"] for r in engine.list_runs(group="books")], [2])
-        self.assertEqual(engine.active_strategies("books"), bcfg.keys())
+        self.assertEqual(engine.active_strategies("books"), bcfg.keys(enabled_only=True))
+        self.assertNotIn("first_touch", engine.active_strategies("books"))
         section, e = promote.entry({"id": 4, "strategy": "first_touch", "label": "x", "change": {"exit.trail_atr": 2.0, "gap_bars": 30}})
         self.assertEqual(section, "books")
         s = bcfg.with_change(bcfg.strategy("first_touch"), e["set"])
@@ -522,8 +558,10 @@ class SectionTests(IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual(client.get("/api/books/journal").json(), {"trades": []})
             self.assertEqual(client.get("/api/books/today").json()["open"], [])
             self.assertEqual(client.get("/api/autotune?group=books").json()["strategies"][0]["key"], "iron_butterfly")
-            bad = client.post("/api/books/backtests", json={"strategies": ["nope"]}, headers=csrf_headers(client))
-            self.assertEqual(bad.status_code, 400)
+            self.assertEqual([s["key"] for s in got["strategies"] if s["off_since"]], ["first_touch"])
+            for key in ("nope", "first_touch"):                       # unknown, switched off
+                bad = client.post("/api/books/backtests", json={"strategies": [key]}, headers=csrf_headers(client))
+                self.assertEqual(bad.status_code, 400)
 
     def test_scheduler_runs_them_and_the_review(self):
         from backend.scheduler import MarketDataScheduler

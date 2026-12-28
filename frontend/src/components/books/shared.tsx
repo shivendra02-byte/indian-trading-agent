@@ -14,6 +14,7 @@ export type BookStrategy = {
   label: string;
   kind: "stocks" | "options";
   enabled: boolean;
+  off_since: string | null;
   book: string;
   rules: string;
   record: BookStats;

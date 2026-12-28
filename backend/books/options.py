@@ -53,13 +53,21 @@ class Data:
     def regime(self, symbol: str, day: str) -> str:
         """The index's daily regime from bars before ``day``."""
         from backend.signals.regime import label_series, regime_at
-        self.spreads._regime_on(symbol, day, self.scfg, self._bars)           # fills the cache with the daily bars
-        src = self.spreads.regime_source(symbol, self.scfg, self._bars)
-        if src not in self._regimes:
-            bars = self._bars.get(src) or []
-            self._regimes[src] = ([b["ts"][:10] for b in bars], label_series(bars) if bars else [])
-        days, labels = self._regimes[src]
-        i = bisect.bisect_left(days, day) - 1
+        from backend.signals.regime import _cfg as regime_cfg
+
+        def at(src: str) -> tuple[list, int]:
+            if src not in self._regimes:
+                bars = self._bars.get(src) or []
+                self._regimes[src] = ([b["ts"][:10] for b in bars], label_series(bars) if bars else [])
+            days, labels = self._regimes[src]
+            return labels, bisect.bisect_left(days, day) - 1
+
+        self.spreads._regime_bars(symbol, day, self.scfg, self._bars)         # fills the cache with the daily bars
+        src, fallback = self.spreads.regime_source(symbol, self.scfg, self._bars), self.scfg["regime_source"].get(symbol, symbol)
+        labels, i = at(src)
+        if src != fallback and i + 1 < regime_cfg().min_daily_bars:           # its own history doesn't reach back this far
+            self.spreads._regime_bars(fallback, day, self.scfg, self._bars)
+            labels, i = at(fallback)
         return regime_at(labels, i) if i >= 0 else "UNSTABLE"
 
     def iv_pct(self, symbol: str, day: str) -> float | None:

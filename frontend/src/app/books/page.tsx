@@ -10,7 +10,7 @@ import { JournalTab } from "@/components/books/JournalTab";
 import { ReviewTab } from "@/components/books/ReviewTab";
 import { shortDay, type BookStrategy } from "@/components/books/shared";
 
-// Strategy from Books (asked 28 Dec 2026): six paper strategies with their own journal, backtests, Auto-Tune and weekly AI review.
+// Strategy from Books (asked 28 Dec 2026): paper strategies with their own journal, backtests, Auto-Tune and weekly AI review.
 type Overview = {
   strategies: BookStrategy[];
   universe: { symbols: number; refreshed_on: string | null; from_list: boolean };
@@ -26,7 +26,10 @@ function Rules({ data }: { data: Overview }) {
         const why = Object.entries(s.state.result?.why ?? {});
         return (
           <div key={s.key} className="space-y-1 border-b pb-3 last:border-0">
-            <p className="font-medium">{s.label}</p>
+            <p className="font-medium">
+              {s.label}
+              {!s.enabled && <span className="font-normal text-muted-foreground"> · switched off{s.off_since ? ` on ${s.off_since}` : ""}, no new trades</span>}
+            </p>
             <p className="text-xs text-muted-foreground">From: {s.book}</p>
             <p>{s.rules}</p>
             <p className="text-xs text-muted-foreground">
@@ -67,7 +70,7 @@ export default function BooksPage() {
       <div>
         <h1 className="text-2xl font-bold">Strategy from Books</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Six strategies from your books, traded on paper: two option strategies on NIFTY and SENSEX, four on NIFTY 200 stocks. No alerts, no real orders.
+          Strategies from your books, traded on paper: options on NIFTY and SENSEX, buys in NIFTY 200 stocks. No alerts, no real orders.
         </p>
       </div>
       <div role="tablist" className="flex flex-wrap gap-1 border-b">

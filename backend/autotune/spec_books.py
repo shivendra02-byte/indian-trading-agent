@@ -19,6 +19,9 @@ _STOCK_EXITS = [
 _BUY_STOP = {"key": "buy_stop", "label": "Buy only when the next day trades above the signal day's high (Brooks's charts)", "set": {"buy_stop": True}}
 _OLD_HIGH = {"key": "old_high", "label": "Take profit at the high before the dip, at least 1R away (Brooks's charts)", "set": {"target_top_min_r": 1.0}}
 _STRONG = {"key": "strong_close", "label": "Signal day closes in the top quarter of its range (Brooks's charts)", "set": {"min_close_pos": 0.75}}
+# Spotted in the first backtest (28 Dec 2026, all years), so a pass is weaker evidence than usual.
+_STRONG_UP = _skip("strong_up", "Only while NIFTY trends strongly up (seen in the first backtest)",
+                   *({"regime": r} for r in (*_REGIMES, "UNSTABLE") if r != "STRONG_UP"))
 _STOCK_KNOBS = {**_EXIT_KNOBS, "target_r": (1.0, 5.0), "max_hold_days": (5, 60), "stop_buffer_atr": (0.0, 1.0),
                 "min_stop_atr": (0.5, 3.0), "max_stop_pct": (4.0, 12.0)}
 _STOCK_RULES = (
@@ -83,7 +86,7 @@ STRATEGIES = {
          {"key": "touch_1", "label": "The dip comes within 1 ATR of the average instead of 0.5", "set": {"touch_atr": 1.0},
           "neighbour": "touch_0"},
          {"key": "no_red_run", "label": "Not after four or more red days in a row in the dip (Brooks's charts)", "set": {"max_red_run": 3}},
-         _BUY_STOP, _OLD_HIGH, _STRONG, *_STOCK_EXITS],
+         _STRONG_UP, _BUY_STOP, _OLD_HIGH, _STRONG, *_STOCK_EXITS],
         {**_STOCK_KNOBS, "entry_number": [1, 2, 3], "touch_atr": (0.0, 2.0), "swing_bars": (10, 60), "max_pullback_bars": (8, 25)}, _REGIME),
     "panic_retest": _book(
         "Panic low, then a quiet retest (NIFTY 200)",
@@ -108,7 +111,7 @@ STRATEGIES = {
          {"key": "tight", "label": "Tighter range (6 ATR instead of 8)", "set": {"max_range_atr": 6.0}},
          {"key": "quiet_dip", "label": "The dip on no more than normal volume (Coulling's charts)", "set": {"max_dip_volume": 1.0}},
          {"key": "clear_water", "label": "Breakout closes at least 0.5 ATR above the range (Coulling's charts)", "set": {"clear_atr": 0.5}},
-         _BUY_STOP, *_STOCK_EXITS],
+         _STRONG_UP, _BUY_STOP, *_STOCK_EXITS],
         {**_STOCK_KNOBS, "range_bars": (15, 90), "max_range_atr": (3.0, 15.0), "breakout_volume": (0.5, 4.0), "min_body": (0.2, 0.9),
          "dip_bars": (3, 10), "hold_atr": (0.0, 1.0)}, _REGIME),
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import json
 import threading
+import zlib
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Callable
@@ -62,9 +63,10 @@ class StockData:
 
 
 def run_stocks(key: str, cfg: dict, start: str, end: str, data: StockData, progress=lambda m: None, control: bool = True) -> dict:
-    """{picked, all, control}: the account's trades; every signal (one open trade a stock); ordinary days."""
+    """{picked, all, control}: the account's trades; every signal (one open trade a stock); ordinary days with the
+    pattern's own stop distances (28 Dec 2026: they had a fixed 2 ATR stop, wider than most patterns')."""
     by_day: dict[str, list] = defaultdict(list)
-    every, ordinary, regimes = [], [], {}
+    every, ordinary, regimes, distances = [], [], {}, []
 
     def regime(day):
         if day not in regimes:
@@ -80,20 +82,28 @@ def run_stocks(key: str, cfg: dict, start: str, end: str, data: StockData, progr
             if bcfg.skipped(cfg, symbol=s["symbol"], regime=regime(day)):
                 continue
             p = stk.plan(sig, s["bars"], atr, cfg)
+            if setup != key:
+                p["stop_atr"] = distances[zlib.crc32(f"{s['symbol']}{day}".encode()) % len(distances)]
             t = {**stk.follow(p, s["bars"], s["splits"]), "symbol": s["symbol"], "direction": "long", "signal_date": day,
                  "regime": regime(day), "rank": sig["rank"], "why": sig["why"], "setup": setup}
             if setup == key:
                 by_day[day].append(t)
+                if t["status"] in ("open", "closed"):
+                    distances.append((t["entry_price"] - t["stop"]) / atr)
             if t["status"] in ("open", "closed") and day >= busy:
                 busy = t["exit_date"] or "9999"
                 (every if setup == key else ordinary).append(t)
 
     for n, s in enumerate(data.stocks, 1):
         trades(s, stk.find(key, s["bars"], s["x"], cfg), key)
-        if control:
-            trades(s, stk.ordinary(key, s["symbol"], s["bars"], s["x"]), "ordinary")
         if n % 20 == 0:
             progress(f"{n}/{len(data.stocks)} stocks")
+    if control and distances:
+        distances.sort()
+        for n, s in enumerate(data.stocks, 1):
+            trades(s, stk.ordinary(key, s["symbol"], s["bars"], s["x"]), "ordinary")
+            if n % 20 == 0:
+                progress(f"ordinary days {n}/{len(data.stocks)} stocks")
     picked, held = [], []
     for day in sorted(by_day):
         held = [h for h in held if h["until"] is None or h["until"] > day]
@@ -147,6 +157,8 @@ def summarize(key: str, cfg: dict, res: dict, split: str | None) -> dict:
            "by_exit": grouped(picked, lambda t: t.get("exit_reason")), "limitations": LIMITS[cfg["kind"]]}
     if cfg["kind"] == "stocks":
         out.update(signals=parts(res["all"]), ordinary=parts(res["control"]))
+        strong = lambda rows: parts([t for t in rows if t.get("regime") == "STRONG_UP"])   # noqa: E731
+        out["strong_up"] = {"signals": strong(res["all"]), "ordinary": strong(res["control"])}
     else:
         out.update(by_symbol=grouped(picked, lambda t: t["symbol"]), skips=res["skips"])
         ex = [t.get("extra") or {} for t in picked]
@@ -221,7 +233,7 @@ def busy() -> bool:
 def start(strategies: list[str], start_date: str | None, end_date: str, split_date: str | None) -> list[int]:
     """Queue one run per strategy; they run one after another in the background."""
     from backend.autotune import engine
-    known = bcfg.keys()
+    known = bcfg.keys(enabled_only=True)
     if not strategies or any(k not in known for k in strategies):
         raise ValueError("choose at least one strategy")
     if busy():
