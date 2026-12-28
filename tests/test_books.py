@@ -1,0 +1,426 @@
+"""Strategy from Books (28 Dec 2026): the rules of the six strategies, the paper journal, backtests, Auto-Tune, review."""
+
+from __future__ import annotations
+
+import json
+import random
+import unittest
+from datetime import date, datetime, timedelta
+from unittest import mock
+
+from backend.books import backtest as bb, config as bcfg, journal, options as opt, stocks as stk, universe
+from tests._support import IsolatedStateTestCase, fresh_test_client
+
+
+def days(n, start="2025-01-01"):
+    d, out = date.fromisoformat(start), []
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d.isoformat())
+        d += timedelta(days=1)
+    return out
+
+
+def bars_from(rows, start="2025-01-01"):
+    """rows: (open, high, low, close, volume)."""
+    return [{"ts": f"{d}T00:00:00", "open": o, "high": h, "low": l, "close": c, "volume": v}
+            for d, (o, h, l, c, v) in zip(days(len(rows), start), rows)]
+
+
+def rising(n, start=100.0, step=0.5):
+    return [(start + i * step, start + i * step + 1, start + i * step - 0.2, start + i * step + 0.6, 1000) for i in range(n)]
+
+
+def signals(key, bars, **change):
+    cfg = bcfg.with_change(bcfg.strategy(key), change)
+    return stk.find(key, bars, stk.indicators(bars), cfg)
+
+
+class PatternTests(unittest.TestCase):
+    def test_first_touch_waits_for_the_turn_and_needs_twenty_days_above(self):
+        rows = rising(90)
+        top = rows[-1][3]
+        rows += [(top, top, top - 6.5, top - 6, 1000),                  # falls to the average
+                 (top - 6, top - 5, top - 6.2, top - 5.5, 1000),        # no close above the previous high yet
+                 (top - 5.4, top - 2, top - 5.6, top - 2.5, 1000)]      # turns up
+        got = signals("first_touch", bars_from(rows))
+        self.assertEqual([s["t"] for s in got], [92])
+        self.assertAlmostEqual(got[0]["low"], top - 6.5)
+        self.assertEqual(signals("first_touch", bars_from(rows[:92])), [])
+        self.assertEqual(signals("first_touch", bars_from(rows), gap_bars=100), [])
+        self.assertEqual(signals("first_touch", bars_from(rows), max_climax_atr=0.5), [])     # too steep a rise
+
+    def pullback(self):
+        rows = rising(80)
+        t = rows[-1][3]
+        return rows + [(t, t + 3, t, t + 2.5, 1000),                          # 80: the new high
+                       (t + 2, t + 2.2, t - 1, t - .5, 1000), (t - .5, t, t - 2, t - 1.5, 1000),      # leg down
+                       (t - 1.5, t + .5, t - 1.8, t + .2, 1000),               # 83: first bar above the previous high
+                       (t, t + .3, t - 3, t - 2.5, 1000), (t - 2.5, t - 2, t - 4.5, t - 4, 1000),     # second leg down
+                       (t - 4, t - 1, t - 4.2, t - 1.2, 1000)]                 # 86: the second one
+
+    def test_second_entry_skips_the_first_bounce(self):
+        bars = bars_from(self.pullback())
+        self.assertEqual([s["t"] for s in signals("second_entry", bars)], [86])
+        self.assertEqual([s["t"] for s in signals("second_entry", bars, entry_number=1, touch_atr=3)], [83])
+
+    def panic(self, retest_volume=700):
+        rows = [(100, 101, 99, 100, 1000)] * 60
+        rows += [(100 - 2 * i, 100.5 - 2 * i, 97.5 - 2 * i, 98 - 2 * i, 1200) for i in range(5)]
+        rows += [(89, 90, 80, 89.5, 4000)]                                    # 65: the panic candle
+        rows += [(89.5, 92, 89, 91.5, 1500), (91.5, 92, 87, 87.5, 1000), (87, 87.2, 82, 82.5, 900), (82, 85, 81, 84.5, retest_volume)]
+        return bars_from(rows)
+
+    def test_panic_low_then_a_quiet_retest(self):
+        got = signals("panic_retest", self.panic())
+        self.assertEqual([s["t"] for s in got], [69])
+        self.assertEqual(got[0]["low"], 80)
+        self.assertEqual(signals("panic_retest", self.panic(retest_volume=5000)), [])
+        self.assertEqual(signals("panic_retest", self.panic(), panic_volume=4.0), [])
+
+    def breakout(self, dip_low=101.2):
+        rows = [(100, 101, 99, 100, 1000)] * 60
+        rows += [(100.5, 104, 100.4, 103.8, 2500), (103.8, 104, 102.5, 102.8, 900), (102.6, 103, dip_low, 102.4, 800), (102.4, 104.5, 102.2, 104.2, 1100)]
+        return bars_from(rows)
+
+    def test_breakout_then_a_dip_that_holds(self):
+        self.assertEqual([s["t"] for s in signals("breakout_dip", self.breakout())], [63])
+        self.assertEqual(signals("breakout_dip", self.breakout(dip_low=99.5)), [])          # fell back into the range
+        self.assertEqual(signals("breakout_dip", self.breakout(), breakout_volume=3.0), [])
+
+    def test_signals_never_change_when_later_bars_arrive(self):
+        rnd = random.Random(4)
+        price, rows = 100.0, []
+        for _ in range(700):
+            o = price
+            price = max(5, price * (1 + rnd.gauss(0.0012, 0.017)))
+            rows.append((o, max(o, price) * (1 + abs(rnd.gauss(0, .006))), min(o, price) * (1 - abs(rnd.gauss(0, .006))), price,
+                         1000 * rnd.lognormvariate(0, .6)))
+        bars, total = bars_from(rows, "2023-01-02"), 0
+        for key in stk.KEYS:
+            loose = {"first_touch": {"gap_bars": 8}, "panic_retest": {"panic_volume": 1.5, "fall_atr": 2, "min_wick": .3}}.get(key, {})
+            full = [(s["t"], s["low"]) for s in signals(key, bars, **loose)]
+            total += len(full)
+            for cut in (300, 451, 600):
+                self.assertEqual([(s["t"], s["low"]) for s in signals(key, bars[:cut], **loose)], [f for f in full if f[0] < cut], key)
+        self.assertGreater(total, 10)
+
+
+class FollowTests(unittest.TestCase):
+    def plan(self, bars, t, **kw):
+        cfg = bcfg.strategy("first_touch")
+        return {**stk.plan({"t": t, "low": 98.0, "first": t, "rank": 1, "why": "x"}, bars, 2.0, cfg), **kw}
+
+    def test_entry_next_open_stop_target_size_and_costs(self):
+        rows = [(100, 101, 99, 100, 1)] * 5
+        bars = bars_from(rows + [(100, 101, 99.5, 100.5, 1), (100.5, 106, 100, 105.5, 1)])
+        p = self.plan(bars, 4)
+        self.assertEqual(stk.follow(p, bars[:5], [])["status"], "waiting")
+        one = stk.follow(p, bars[:6], [])
+        self.assertEqual((one["status"], one["entry_price"], one["stop"], one["target"]), ("open", 100, 97.5, 105))
+        done = stk.follow(p, bars, [])
+        self.assertEqual((done["status"], done["exit_reason"], done["qty"]), ("closed", "target", 1000))     # Rs 1 lakh at most in one stock
+        self.assertAlmostEqual(done["pnl_r"], 2 - 2 * 12 / 1e4 * 100 / 2.5, places=3)
+        self.assertAlmostEqual(done["pnl_rupees"], done["pnl_r"] * 2.5 * 1000, delta=1)
+
+    def test_not_entered_and_void(self):
+        rows = [(100, 101, 99, 100, 1)] * 5
+        self.assertEqual(stk.follow(self.plan(bars_from(rows), 4), bars_from(rows + [(97, 98, 96, 97, 1)]), [])["exit_reason"], "opened below the stop")
+        wide = stk.follow(self.plan(bars_from(rows), 4, low=80.0), bars_from(rows + [(100, 101, 99, 100, 1)]), [])
+        self.assertEqual(wide["exit_reason"], "stop too far away")
+        split = bars_from(rows + [(100, 101, 99, 100, 1), (50, 51, 49, 50, 1)])
+        self.assertEqual(stk.follow(self.plan(split, 4), split, [6])["status"], "void")
+
+    def test_account_limits(self):
+        acc = {"max_new_per_day": 2, "max_open": 3}
+        c = [{"symbol": s, "rank": r} for s, r in (("A", 1), ("B", 3), ("C", 2), ("D", 4))]
+        held = [{"symbol": "D", "until": None}, {"symbol": "X", "until": "2026-01-05"}]
+        self.assertEqual([x["symbol"] for x in stk.pick(c, held, "2026-01-05", acc)], ["B", "C"])      # X left that day
+        self.assertEqual([x["symbol"] for x in stk.pick(c, held, "2026-01-04", acc)], ["B"])
+
+
+def save_chain(day, symbol, spot, expiries, iv=0.13, lot=65, step=50, wide=20, skip=()):
+    from backend.options import black76, store
+    rows = []
+    for e in expiries:
+        T = max(1, (date.fromisoformat(e) - date.fromisoformat(day)).days)
+        for n in range(-wide, wide + 1):
+            k = round(spot / step) * step + n * step
+            for kind in ("CE", "PE"):
+                if (e, k, kind) in skip:
+                    continue
+                g = black76.greeks(spot, k, T / 365, .065, iv, kind)
+                rows.append({"trade_date": day, "exchange": "x", "symbol": symbol, "expiry": e, "strike": float(k), "opt_type": kind,
+                             "close": round(black76.price(spot, k, T / 365, .065, iv, kind), 2), "settle": 1.0, "underlying": spot, "oi": 1e5,
+                             "volume": 500, "lot_size": lot, "days_to_expiry": T, "forward": spot, "iv": iv, "delta": g["delta"]})
+    store.save_day(date.fromisoformat(day), "BSE" if symbol == "SENSEX" else "NSE", rows, "test")
+    store.save_vix([{"trade_date": day, "close": 13.0}])
+
+
+class OptionTests(IsolatedStateTestCase, unittest.TestCase):
+    NEAR, FAR = "2026-12-08", "2026-12-29"
+
+    def setUp(self):
+        super().setUp()
+        from backend.options.store import ensure_option_tables
+        ensure_option_tables()
+        p = mock.patch.object(opt.Data, "regime", lambda self, s, d: "SIDEWAYS")
+        p.start()
+        self.addCleanup(p.stop)
+        e = mock.patch.object(opt.Data, "event", lambda self, a, b: None)
+        e.start()
+        self.addCleanup(e.stop)
+
+    def open(self, key, **change):
+        return opt.entry(key, "NIFTY", "2026-12-01", bcfg.with_change(bcfg.strategy(key), change), opt.Data())
+
+    def test_iron_butterfly_legs_limits_and_exit(self):
+        save_chain("2026-12-01", "NIFTY", 26010, [self.NEAR, self.FAR])
+        pos, why = self.open("iron_butterfly")
+        self.assertEqual(why, "")
+        self.assertEqual([(g["side"], g["type"], g["strike"]) for g in pos["legs"]],
+                         [("short", "CE", 26000), ("short", "PE", 26000), ("long", "CE", 26500), ("long", "PE", 25500)])
+        self.assertAlmostEqual(pos["base"] + pos["worst"], 500, places=1)
+        self.assertLessEqual(pos["risk"] * pos["lots"] * 65, 15000)
+        save_chain("2026-12-02", "NIFTY", 26000, [self.NEAR, self.FAR], iv=.13)
+        save_chain("2026-12-03", "NIFTY", 26000, [self.NEAR, self.FAR], iv=.08)         # volatility collapses: profit
+        out = opt.follow(pos, opt.Data().days("NIFTY", "2026-12-01", "2026-12-31"), opt.Data())
+        self.assertEqual((out["status"], out["exit_reason"], out["exit_date"]), ("closed", "take_profit", "2026-12-03"))
+        self.assertGreater(out["extra"]["cost_r"], 0)
+        gross = pos["base"] - (out["exit_price"])
+        self.assertAlmostEqual(out["pnl_r"], gross / pos["risk"] - out["extra"]["cost_r"], places=2)
+        self.assertAlmostEqual(out["pnl_rupees"], out["pnl_r"] * pos["risk"] * pos["lots"] * 65, delta=5)
+
+    def test_a_big_move_stops_the_butterfly(self):
+        save_chain("2026-12-01", "NIFTY", 26000, [self.NEAR, self.FAR])
+        pos, _ = self.open("iron_butterfly")
+        save_chain("2026-12-02", "NIFTY", 27000, [self.NEAR, self.FAR], wide=60)
+        out = opt.follow(pos, ["2026-12-01", "2026-12-02"], opt.Data())
+        self.assertEqual(out["exit_reason"], "stop")
+        self.assertLess(out["pnl_r"], -1)
+        self.assertGreaterEqual(out["extra"]["gross_points"], -pos["worst"] - 1)          # the bought legs cap the loss
+
+    def test_calendar_buys_the_monthly_and_gains_from_time(self):
+        save_chain("2026-12-01", "NIFTY", 26000, [self.NEAR, "2026-12-15", self.FAR])
+        self.assertEqual(self.open("calendar_spread")[1], "not enough volatility history")
+        pos, why = self.open("calendar_spread", max_iv_pct=None)
+        self.assertEqual(why, "")
+        self.assertEqual([(g["side"], g["strike"], g["expiry"]) for g in pos["legs"]], [("short", 26000, self.NEAR), ("long", 26000, self.FAR)])
+        self.assertEqual(pos["last_day"], "2026-12-07")
+        for d in ("2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"):
+            save_chain(d, "NIFTY", 26000, [self.NEAR, "2026-12-15", self.FAR])
+        out = opt.follow(pos, ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"], opt.Data())
+        self.assertEqual(out["status"], "closed")
+        self.assertGreater(out["extra"]["gross_points"], 0)
+
+    def test_reasons_for_no_entry(self):
+        save_chain("2026-12-01", "NIFTY", 26000, [self.NEAR, self.FAR], skip={(self.NEAR, 26000, "PE")})
+        pos, _ = self.open("iron_butterfly")
+        self.assertNotEqual(pos["legs"][0]["strike"], 26000)                               # nearest strike with both options traded
+        self.assertEqual(self.open("iron_butterfly", max_vix=12)[1], "India VIX too high")
+        self.assertEqual(self.open("iron_butterfly", min_days=1, max_days=3)[1], "no weekly expiry in the entry window")
+        self.assertEqual(self.open("iron_butterfly", skip=[{"symbol": "NIFTY"}])[1], "left out by a rule")
+        with mock.patch.object(opt.Data, "regime", lambda self, s, d: "STRONG_UP"):
+            self.assertEqual(self.open("iron_butterfly")[1], "regime STRONG_UP")
+
+    def test_missing_prices_on_the_exit_day(self):
+        save_chain("2026-12-01", "NIFTY", 26000, [self.NEAR, self.FAR])
+        pos, _ = self.open("iron_butterfly")
+        save_chain("2026-12-08", "NIFTY", 26000, ["2026-12-15", self.FAR])
+        self.assertEqual(opt.follow(pos, ["2026-12-08"], opt.Data())["status"], "void")
+
+    def test_evening_run_opens_follows_and_never_rewrites(self):
+        for s, spot, lot, step in (("NIFTY", 26000, 65, 50), ("SENSEX", 85000, 20, 100)):
+            save_chain("2026-12-29", s, spot, ["2027-01-05", "2027-01-26"], lot=lot, step=step, wide=30)
+        with mock.patch.object(journal, "date", mock.Mock(today=lambda: date(2026, 12, 29), fromisoformat=date.fromisoformat)):
+            res = journal.run("options")["strategies"]["iron_butterfly"]
+        self.assertEqual((res["new"], res["days"]), (2, ["2026-12-29"]))
+        for s, spot, lot, step in (("NIFTY", 26000, 65, 50), ("SENSEX", 85000, 20, 100)):
+            save_chain("2026-12-30", s, spot, ["2027-01-05", "2027-01-26"], iv=.06, lot=lot, step=step, wide=30)
+        with mock.patch.object(journal, "date", mock.Mock(today=lambda: date(2026, 12, 30), fromisoformat=date.fromisoformat)):
+            res = journal.run("options")["strategies"]["iron_butterfly"]
+            rows = journal.trades("iron_butterfly")
+            self.assertEqual({t["exit_reason"] for t in rows}, {"take_profit"})
+            self.assertEqual(res["why"], {"NIFTY": "a trade is already open", "SENSEX": "a trade is already open"})     # closed that same day
+            journal.run("options")
+        self.assertEqual([t["updated_at"] for t in journal.trades("iron_butterfly")], [t["updated_at"] for t in rows])
+
+    def test_backtest_and_auto_tune_versions(self):
+        from backend.autotune import runner
+        d = days(24, "2026-12-01")
+        for n, day in enumerate(d):
+            exp = [e for e in ("2026-12-08", "2026-12-15", "2026-12-22", "2026-12-29", "2027-01-05", "2027-01-26") if e >= day]
+            save_chain(day, "NIFTY", 26000 + 40 * (n % 3), exp)
+        cfg = {**bcfg.strategy("iron_butterfly"), "symbols": ["NIFTY"]}
+        s, trades = bb.run("iron_butterfly", d[0], d[-1], d[10], cfg=cfg)
+        self.assertGreater(len(trades), 1)
+        self.assertFalse(s["passed"])                                                     # far too few trades
+        self.assertTrue(all(a["exit_date"] < b["entry_date"] for a, b in zip(trades, trades[1:]) if a["exit_date"]))
+        live, tight = runner.run("iron_butterfly", [{}, {"wing_pct": 1.5}], date(2026, 12, 1), date(2027, 1, 1))
+        self.assertEqual(len(live), sum(t["status"] == "closed" for t in trades))
+        self.assertTrue(tight)
+
+
+class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
+    N = 12
+
+    def setUp(self):
+        super().setUp()
+        rnd = random.Random(11)
+        self.day = days(260, "2026-01-01")
+        self.series = {}
+        for s in range(self.N):
+            price, rows = 100.0 + s, []
+            for _ in self.day:
+                o = price * (1 + rnd.gauss(0, .002))
+                price = max(5, price * (1 + rnd.gauss(.0015, .014)))
+                rows.append((o, max(o, price) * (1 + abs(rnd.gauss(0, .005))), min(o, price) * (1 - abs(rnd.gauss(0, .005))), price, 1000 * rnd.lognormvariate(0, .5)))
+            self.series[s + 1] = bars_from(rows, "2026-01-01")
+        self.last = len(self.day)
+        for name, value in (("members", lambda: {"source": "list", "refreshed_on": "x", "stocks": [{"symbol": f"S{t}", "token": t} for t in self.series]}),
+                            ("recent", lambda t: self.series[t][:self.last]), ("long_history", lambda t: self.series[t][:self.last]), ("nifty_token", lambda: 1)):
+            p = mock.patch.object(universe, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        cfg = bcfg.load()
+        cfg["journal_start"] = self.day[150]
+        cfg["strategies"]["first_touch"].update(gap_bars=5)
+        cfg["stocks"].update(max_open=4, max_new_per_day=1)
+        bcfg.set_override(cfg)
+        self.addCleanup(bcfg.set_override, None)
+
+    def test_day_by_day_journal_equals_the_backtest(self):
+        first = 200
+        for n in range(first, len(self.day)):
+            self.last = n + 1
+            self.assertEqual({r["status"] for r in journal.run("stocks")["strategies"].values()}, {"ok"})
+        total = 0
+        for key in stk.KEYS:
+            s, picked = bb.run(key, self.day[first], self.day[-1], None)
+            mine = {(t["symbol"], t["signal_date"]): t for t in journal.trades(key) if t["status"] in ("open", "closed")}
+            self.assertEqual(sorted(mine), sorted((t["symbol"], t["signal_date"]) for t in picked), key)
+            for t in picked:
+                m = mine[(t["symbol"], t["signal_date"])]
+                self.assertEqual((m["status"], m["exit_date"], m["pnl_r"], m["regime"]), (t["status"], t["exit_date"], t["pnl_r"], t["regime"]))
+            total += len(picked)
+        self.assertGreater(total, 5)
+        view = journal.today_view(self.day[-1])
+        self.assertEqual(len(view["open"]), sum(t["status"] == "open" for t in journal.trades()))
+        self.assertEqual(view["record"]["n"], sum(t["status"] == "closed" for t in journal.trades()))
+
+    def test_a_rule_change_touches_neither_open_nor_closed_trades(self):
+        for n in range(200, 240):
+            self.last = n + 1
+            journal.run("stocks")
+        before = {t["id"]: t for t in journal.trades()}
+        self.assertTrue(before)
+        cfg = bcfg.load()
+        for key in stk.KEYS:
+            cfg["strategies"][key].update(target_r=9.0, enabled=False)
+        bcfg.set_override(cfg)
+        self.last = len(self.day)
+        journal.run("stocks")
+        after = {t["id"]: t for t in journal.trades()}
+        self.assertEqual(set(after), set(before))                                         # switched off: nothing new
+        for i, t in before.items():
+            self.assertEqual(after[i]["plan"], t["plan"])
+            if t["status"] == "closed":
+                self.assertEqual(after[i], t)
+
+    def test_waits_until_most_stocks_have_the_day(self):
+        self.last = 210
+        with mock.patch.object(universe, "recent", lambda t: self.series[t][:210 if t < 4 else 209]):
+            res = journal.run("stocks")["strategies"]["second_entry"]
+        self.assertEqual(res["days"], [self.day[208]])
+
+    def test_auto_tune_needs_the_older_prices(self):
+        from backend.autotune import runner
+        with self.assertRaisesRegex(RuntimeError, "Download older prices"):
+            runner.run("first_touch", [{}], date(2016, 1, 1), date(2026, 12, 1))
+
+
+class UniverseTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_list_download_and_history_join(self):
+        from backend.marketdata.store import ensure_marketdata_tables
+        ensure_marketdata_tables()
+        text = "Company Name,Industry,Symbol,Series,ISIN Code\n" + "\n".join(f"C{i},IT,S{i},EQ,I{i}" for i in range(200))
+        self.assertEqual(universe.refresh(lambda u: text)["symbols"], 200)
+        self.assertEqual(universe.refresh(lambda u: 1 / 0)["status"], "fresh")
+        self.assertEqual(universe.members()["source"], "most_traded")                      # no prices for them yet
+        import backend.marketdata.candles as c
+        rows = {"day": [("2026-01-05", 50), ("2026-01-06", 51)], "day_long": [("2020-01-01", 20), ("2026-01-05", 50)]}
+        fake = lambda tok, interval, **k: [{"ts": d, "open": x, "high": x, "low": x, "close": x, "volume": 1} for d, x in rows[interval]]   # noqa: E731
+        with mock.patch.object(c, "get_candles", fake):
+            self.assertEqual([b["ts"] for b in universe.long_history(1)], ["2020-01-01", "2026-01-05", "2026-01-06"])
+            rows["day"][0] = ("2026-01-05", 100)                                           # split since: the two don't fit
+            self.assertEqual([b["ts"] for b in universe.long_history(1)], ["2020-01-01", "2026-01-05"])
+
+
+class SectionTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_review_prompt_and_schedule(self):
+        from backend.books import review
+        self.assertIsNone(review.due(datetime(2027, 1, 2, 8, 0)))
+        self.assertEqual(review.due(datetime(2027, 1, 2, 9, 0)), date(2026, 12, 28))
+        self.assertIn("no trades or backtests", review.run(date(2026, 12, 28))["ai_status"])
+        journal.ensure_tables()
+        journal._add("first_touch", "TCS", "long", "2026-12-28", "SIDEWAYS", {"why": "x"},
+                     {"status": "closed", "entry_date": "2026-12-29", "exit_date": "2026-12-31", "exit_reason": "stop", "pnl_r": -1.05, "pnl_rupees": -5250})
+        seen = []
+        res = review.run(date(2026, 12, 28), llm_call=lambda p: (seen.append(p), ("## What to watch\nx", "m"))[1])
+        self.assertEqual((res["ai_status"], res["closed"]), ("ok", 1))
+        self.assertIn("ordinary days", seen[0])
+        self.assertEqual(review.reviews()[0]["ai_review"], "## What to watch\nx")
+
+    def test_auto_tune_groups_stay_apart(self):
+        from backend.autotune import engine, promote, spec as S
+        from backend.db import get_db
+        engine.ensure_tables()
+        with get_db() as conn:
+            for k in ("trend_ewma", "first_touch"):
+                conn.execute("INSERT INTO autotune_runs (status, params, results) VALUES ('done', ?, '{}')", (json.dumps({"strategies": [k]}),))
+        self.assertEqual([r["id"] for r in engine.list_runs()], [1])
+        self.assertEqual([r["id"] for r in engine.list_runs(group="books")], [2])
+        self.assertEqual(engine.active_strategies("books"), bcfg.keys())
+        section, e = promote.entry({"id": 4, "strategy": "first_touch", "label": "x", "change": {"exit.trail_atr": 2.0, "gap_bars": 30}})
+        self.assertEqual(section, "books")
+        s = bcfg.with_change(bcfg.strategy("first_touch"), e["set"])
+        self.assertEqual((s["gap_bars"], s["exit"]["mode"], s["exit"]["trail_atr"]), (30, "breakeven_trail", 2.0))
+        from backend import tuned
+        self.assertEqual(tuned.parse(promote.new_file("", {"id": 4, "strategy": "first_touch", "label": "x", "change": {"gap_bars": 30}}))["books"][0]["set"],
+                         {"gap_bars": 30})
+        for key in bcfg.keys():
+            cfg, keys = bcfg.strategy(key), [v["key"] for v in S.STRATEGIES[key]["variants"]]
+            self.assertEqual(set(S.STRATEGIES[key]["knobs"]) - set(cfg) - {k for k in S.STRATEGIES[key]["knobs"] if k.startswith("exit.")}, set())
+            for v in S.STRATEGIES[key]["variants"]:
+                self.assertNotEqual(bcfg.with_change(cfg, v["set"]), cfg, (key, v["key"]))
+                self.assertTrue(v.get("neighbour") is None or v["neighbour"] in keys)
+
+    def test_api(self):
+        with fresh_test_client() as client:
+            from tests._support import csrf_headers, login
+            login(client)
+            got = client.get("/api/books").json()
+            self.assertEqual([s["key"] for s in got["strategies"]], bcfg.keys())
+            for s in got["strategies"]:
+                self.assertNotIn("_", s["rules"])                 # settings are shown as numbers
+            self.assertEqual(client.get("/api/books/journal").json(), {"trades": []})
+            self.assertEqual(client.get("/api/books/today").json()["open"], [])
+            self.assertEqual(client.get("/api/autotune?group=books").json()["strategies"][0]["key"], "iron_butterfly")
+            bad = client.post("/api/books/backtests", json={"strategies": ["nope"]}, headers=csrf_headers(client))
+            self.assertEqual(bad.status_code, 400)
+
+    def test_scheduler_runs_them_and_the_review(self):
+        from backend.scheduler import MarketDataScheduler
+        s = MarketDataScheduler()
+        with mock.patch.dict("os.environ", {"TRADINGAGENTS_RESEARCH": "on"}), mock.patch.object(journal, "run", return_value={"status": "ok"}) as run:
+            s._books("options", datetime(2026, 12, 28, 19, 5))
+            run.assert_called_once_with("options")
+            self.assertEqual(s._books_review(datetime(2026, 12, 28, 9, 0)), [])
+            with mock.patch("backend.books.review.run", return_value={"status": "ok"}) as rev:
+                self.assertEqual(s._books_review(datetime(2027, 1, 2, 9, 0)), ["books:review"])
+                self.assertEqual(s._books_review(datetime(2027, 1, 2, 9, 1)), [])
+                rev.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

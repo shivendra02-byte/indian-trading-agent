@@ -335,6 +335,7 @@ class MarketDataScheduler:
             self.last_results["postmortem:weekly"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
             ran.append("postmortem:weekly")
         ran += self._research_postmortem(now)
+        ran += self._books_review(now)
         ran += self._option_data(now)
         ran += self._premium_recording(now)
         ran += self._weekly_backup(now)
@@ -433,6 +434,7 @@ class MarketDataScheduler:
                     self._divergence("nse", now)
                     self._momentum("daily", now)
                     self._research("nse", now)
+                    self._books("stocks", now)
             else:
                 _, exchange, interval = job.split(":")
                 bar = latest_sync_bar(exchange, interval, now)
@@ -541,6 +543,34 @@ class MarketDataScheduler:
         except Exception as exc:  # never let it stop the scheduler
             result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
         self.last_results[f"research:{group}"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
+
+    def _books(self, kind: str, now: datetime) -> None:
+        """Strategies from the books (paper only, 28 Dec 2026): stocks after the NSE close, options after the
+        evening option files."""
+        if os.getenv("TRADINGAGENTS_RESEARCH", "on").lower() == "off":
+            return
+        try:
+            from backend.books.journal import run
+            result = run(kind)
+        except Exception as exc:  # never let it stop the scheduler
+            result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+        self.last_results[f"books:{kind}"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
+
+    def _books_review(self, now: datetime) -> list[str]:
+        """Their weekly AI review: Saturday from 08:45, Sunday catches up; one AI call a week."""
+        if os.getenv("TRADINGAGENTS_RESEARCH", "on").lower() == "off" or now.weekday() < 5:
+            return []
+        try:
+            from backend.books.review import due, run
+            week = due(now) if self.scans_done.get("books_review") != now.date() else None
+            if not week:
+                return []
+            self.scans_done["books_review"] = now.date()      # one try a day
+            result = run(week)
+        except Exception as exc:  # never let it stop the scheduler
+            result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+        self.last_results["books:review"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
+        return ["books:review"]
 
     def _research_hourly(self, group: str, now: datetime) -> None:
         """Research in the live market (asked 27 Nov 2026): hourly strategies and the daily trend books'
@@ -659,6 +689,7 @@ class MarketDataScheduler:
                 spread = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
             self.last_results["options:spreads"] = {"at": now.isoformat(timespec="seconds"), **_brief(spread)}
             ran.append("options:spreads")
+            self._books("options", now)
         self.last_results["options:eod"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
         return ran
 

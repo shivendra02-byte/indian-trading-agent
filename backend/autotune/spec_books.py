@@ -1,0 +1,101 @@
+"""Auto-Tune versions of the "Strategy from Books" strategies (28 Dec 2026). Own page and own dates
+(``book_strategies`` in config/autotune.yaml); never part of the main Auto-Tune run."""
+
+from __future__ import annotations
+
+from backend.autotune.spec import _EXIT_KNOBS, _REGIMES, _skip
+
+_STOCK_EXITS = [
+    {"key": "target_3r", "label": "Target 3R instead of 2R", "set": {"target_r": 3.0}},
+    {"key": "trail_200", "label": "From +1R: stop to breakeven, then trail 2 ATR", "neighbour": "trail_300",
+     "set": {"exit.breakeven_at_r": 1.0, "exit.trail_atr": 2.0}},
+    {"key": "trail_300", "label": "From +1R: stop to breakeven, then trail 3 ATR", "neighbour": "trail_200",
+     "set": {"exit.breakeven_at_r": 1.0, "exit.trail_atr": 3.0}},
+    {"key": "hold_10", "label": "Out after 10 trading days", "set": {"max_hold_days": 10}},
+    {"key": "hold_40", "label": "Out after 40 trading days", "set": {"max_hold_days": 40}},
+    _skip("no_down", "No buys while NIFTY trends down", {"regime": "STRONG_DOWN"}, {"regime": "MODERATE_DOWN"}),
+]
+_STOCK_KNOBS = {**_EXIT_KNOBS, "target_r": (1.0, 5.0), "max_hold_days": (5, 60), "stop_buffer_atr": (0.0, 1.0),
+                "min_stop_atr": (0.5, 3.0), "max_stop_pct": (4.0, 12.0)}
+_STOCK_RULES = (
+    " Daily bars of NIFTY 200 stocks, buys only, at the next session's open. Stop stop_buffer_atr ATR below the low of the dip, at least "
+    "min_stop_atr ATR away, skipped above max_stop_pct %; target target_r R; out after max_hold_days trading days. At most 10 open trades and 3 new ones "
+    "an evening, best-ranked first. The regime is NIFTY's daily one.")
+_UPTREND = "Uptrend (20-day average above a rising 50-day average, price above the 50-day). "
+_OPTION_RULES = (
+    " NIFTY and SENSEX, one open position each, entered at the close of a day whose daily regime, known before the day, is sideways. Weekly "
+    "expiry min_days to max_days days away, India VIX at most max_vix, no RBI or Budget before the expiry. Checked once a day on closing prices; "
+    "out at a gain of take_profit_pct % or a loss of stop_pct % of the credit or cost, or the day before the expiry. 1R = the loss at the stop.")
+_OPTION_KNOBS = {"take_profit_pct": (10.0, 60.0), "stop_pct": (15.0, 80.0), "max_vix": (12.0, 30.0), "min_days": (3, 8), "max_days": (6, 12),
+                 "min_iv_pct": (0.0, 80.0), "max_iv_pct": (20.0, 100.0)}
+_INDEX = {"symbol": ["NIFTY", "SENSEX"]}
+_REGIME = {"regime": [*_REGIMES, "UNSTABLE"]}
+_ONE_INDEX = [_skip("nifty_only", "NIFTY only", {"symbol": "SENSEX"}), _skip("sensex_only", "SENSEX only", {"symbol": "NIFTY"})]
+
+
+def _book(label: str, rules: str, variants: list[dict], knobs: dict, skip: dict) -> dict:
+    return {"label": label, "kind": "books", "group": "books", "can_go_live": True, "rules": rules, "variants": variants, "knobs": knobs,
+            "skip": skip}
+
+
+STRATEGIES = {
+    "iron_butterfly": _book(
+        "Iron butterfly (NIFTY, SENSEX)",
+        "Sell the at-the-money call and put of the weekly expiry and buy one of each about wing_pct % further out." + _OPTION_RULES,
+        [{"key": "wing_150", "label": "Bought legs 1.5% away instead of 2%", "set": {"wing_pct": 1.5}, "neighbour": "wing_300"},
+         {"key": "wing_300", "label": "Bought legs 3% away instead of 2%", "set": {"wing_pct": 3.0}, "neighbour": "wing_150"},
+         {"key": "take_40", "label": "Take profit at 40% of the credit instead of 25%", "set": {"take_profit_pct": 40}},
+         {"key": "stop_25", "label": "Stop at a loss of 25% of the credit instead of 40%", "set": {"stop_pct": 25}, "neighbour": "stop_60"},
+         {"key": "stop_60", "label": "Stop at a loss of 60% of the credit instead of 40%", "set": {"stop_pct": 60}, "neighbour": "stop_25"},
+         {"key": "rich", "label": "Only when options are dearer than usual (volatility percentile 50 or more)", "set": {"min_iv_pct": 50}},
+         *_ONE_INDEX],
+        {**_OPTION_KNOBS, "wing_pct": (1.0, 4.0)}, _INDEX),
+    "calendar_spread": _book(
+        "Calendar spread (NIFTY, SENSEX)",
+        "Sell the at-the-money weekly call and buy the same strike in a monthly expiry at least far_min_days days later, only when volatility is "
+        "in the lowest max_iv_pct % of the past year." + _OPTION_RULES,
+        [{"key": "take_40", "label": "Take profit at 40% of the cost instead of 25%", "set": {"take_profit_pct": 40}},
+         {"key": "stop_20", "label": "Stop at a loss of 20% of the cost instead of 30%", "set": {"stop_pct": 20}, "neighbour": "stop_50"},
+         {"key": "stop_50", "label": "Stop at a loss of 50% of the cost instead of 30%", "set": {"stop_pct": 50}, "neighbour": "stop_20"},
+         {"key": "cheap", "label": "Only when options are very cheap (volatility percentile up to 30)", "set": {"max_iv_pct": 30}},
+         {"key": "any_iv", "label": "Whatever options cost (no volatility limit)", "set": {"max_iv_pct": 100}},
+         {"key": "far_30", "label": "Bought expiry at least 30 days later instead of 14", "set": {"far_min_days": 30}}, *_ONE_INDEX],
+        {**_OPTION_KNOBS, "far_min_days": (10, 45)}, _INDEX),
+    "first_touch": _book(
+        "First touch of the 20-day average (NIFTY 200)",
+        _UPTREND + "The whole bar stayed above the 20-day average for gap_bars days, then one touches it; not when a close had been more than "
+        "max_climax_atr ATR above it. Buy after the first close above the previous high within confirm_days days." + _STOCK_RULES,
+        [{"key": "gap_15", "label": "15 days above the average instead of 20", "set": {"gap_bars": 15}, "neighbour": "gap_30"},
+         {"key": "gap_30", "label": "30 days above the average instead of 20", "set": {"gap_bars": 30}, "neighbour": "gap_15"},
+         {"key": "climax_3", "label": "Stricter on steep rises (3 ATR instead of 5)", "set": {"max_climax_atr": 3.0}}, *_STOCK_EXITS],
+        {**_STOCK_KNOBS, "gap_bars": (10, 40), "max_climax_atr": (2.0, 10.0), "confirm_days": (0, 6)}, _REGIME),
+    "second_entry": _book(
+        "Second-entry pullback, High 2 (NIFTY 200)",
+        _UPTREND + "A dip of up to max_pullback_bars days from a swing_bars-day high that comes within touch_atr ATR of the 20-day average. "
+        "Count each bar above the previous high after a leg down; buy at count entry_number." + _STOCK_RULES,
+        [{"key": "first_entry", "label": "Buy the first bounce instead of the second", "set": {"entry_number": 1}},
+         {"key": "touch_0", "label": "The dip must reach the 20-day average", "set": {"touch_atr": 0.0}, "neighbour": "touch_1"},
+         {"key": "touch_1", "label": "The dip comes within 1 ATR of the average instead of 0.5", "set": {"touch_atr": 1.0},
+          "neighbour": "touch_0"}, *_STOCK_EXITS],
+        {**_STOCK_KNOBS, "entry_number": [1, 2, 3], "touch_atr": (0.0, 2.0), "swing_bars": (10, 60), "max_pullback_bars": (8, 25)}, _REGIME),
+    "panic_retest": _book(
+        "Panic low, then a quiet retest (NIFTY 200)",
+        "A new 20-day low at least fall_atr ATR below the 20-day high, on panic_volume x normal volume, with a long lower wick; then within "
+        "retest_bars days a bar near that low on at most max_retest_volume x normal volume that closes up." + _STOCK_RULES,
+        [{"key": "panic_2", "label": "Panic volume 2x instead of 2.5x", "set": {"panic_volume": 2.0}, "neighbour": "panic_3"},
+         {"key": "panic_3", "label": "Panic volume 3x instead of 2.5x", "set": {"panic_volume": 3.0}, "neighbour": "panic_2"},
+         {"key": "quiet_070", "label": "Retest on at most 0.7x normal volume", "set": {"max_retest_volume": 0.7}},
+         {"key": "near_1", "label": "Retest within 1 ATR of the low instead of 0.5", "set": {"retest_atr": 1.0}}, *_STOCK_EXITS],
+        {**_STOCK_KNOBS, "fall_atr": (2.0, 8.0), "panic_volume": (1.5, 5.0), "min_wick": (0.3, 0.7), "retest_bars": (5, 30),
+         "retest_atr": (0.2, 2.0), "max_retest_volume": (0.4, 1.5)}, _REGIME),
+    "breakout_dip": _book(
+        "Breakout, then a small pullback (NIFTY 200)",
+        "A strong candle closes above a range_bars-day range (at most max_range_atr ATR high) on breakout_volume x normal volume; within "
+        "dip_bars days price dips, holds the old range top and closes above the previous high." + _STOCK_RULES,
+        [{"key": "volume_2", "label": "Breakout volume 2x instead of 1.5x", "set": {"breakout_volume": 2.0}, "neighbour": "volume_1"},
+         {"key": "volume_1", "label": "Breakout on normal volume is enough", "set": {"breakout_volume": 1.0}, "neighbour": "volume_2"},
+         {"key": "range_60", "label": "60-day range instead of 30", "set": {"range_bars": 60}},
+         {"key": "tight", "label": "Tighter range (6 ATR instead of 8)", "set": {"max_range_atr": 6.0}}, *_STOCK_EXITS],
+        {**_STOCK_KNOBS, "range_bars": (15, 90), "max_range_atr": (3.0, 15.0), "breakout_volume": (0.5, 4.0), "min_body": (0.2, 0.9),
+         "dip_bars": (3, 10), "hold_atr": (0.0, 1.0)}, _REGIME),
+}

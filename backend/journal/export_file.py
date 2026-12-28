@@ -4,7 +4,7 @@
 research journal, from the first record to now, into one plain .xlsx in the export folder and
 returns its path. Read-only: nothing stored is changed.
 
-Sheets: Summary, Trade journal, Option spreads, Shadow spreads, Research journal, Notes.
+Sheets: Summary, Trade journal, Option spreads, Shadow spreads, Research journal, Strategy from Books, Notes.
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ NOTES = [
     ["Shadow spreads", "Option spreads on trial, never alerted. R and ₹ are after estimated costs."],
     ["Research journal", "Rule-based books. R is after costs, the one-lot ₹ are what a single lot made. "
                          "₹ at 1% risk is filled for the live paper books and is what Today's P&L counts."],
+    ["Strategy from Books", "Paper trades of the six book strategies. R and ₹ are after costs; each strategy has its own "
+                            "₹10 lakh paper account."],
     ["Trades closed on retirement", "A book that was switched off had its open trades closed at the last price "
                                     "(exit reason retired). They are listed, but left out of the Summary."],
     ["Not in this file", "My futures trades and the momentum book, which have their own pages."],
@@ -169,6 +171,22 @@ RESEARCH_COLUMNS = [
 ]
 
 
+def _book_rows() -> list[dict]:
+    from backend.books import config as bcfg, journal
+    labels = {k: s["label"] for k, s in bcfg.load()["strategies"].items()}
+    return [{**t, "label": labels.get(t["strategy"], t["strategy"]), "legs": t["plan"].get("legs"), "why": t["plan"].get("why")}
+            for t in journal.trades()]
+
+
+BOOK_COLUMNS = [
+    ("Id", _col("id")), ("Strategy", _col("label")), ("Symbol", _col("symbol")), ("Status", _col("status")),
+    ("Signal day", _col("signal_date")), ("Why", _col("why")), ("Legs", _legs), ("NIFTY regime", _col("regime")),
+    ("Entry day", _col("entry_date")), ("Entry", _col("entry_price")), ("Stop", _col("stop")), ("Target", _col("target")),
+    ("Shares or lots", _col("qty")), ("Exit day", _col("exit_date")), ("Exit", _col("exit_price")),
+    ("Exit reason", _col("exit_reason")), ("R", _col("pnl_r")), ("₹", _col("pnl_rupees")),
+]
+
+
 # --- summary ------------------------------------------------------------------------------------
 
 SUMMARY_HEADER = ["Journal", "Strategy", "Book", "Told to you", "Open", "Closed", "Win %", "Avg R", "Total R",
@@ -197,7 +215,7 @@ def _summary(name: str, rows: Iterable[dict], key: Callable[[dict], tuple], stat
 
 def journal_sheets() -> list[tuple[str, list[list]]]:
     from backend.journal.dedupe import dedupe_same_trade
-    trades, live, shadow, research = _trade_rows(), _spread_rows(), _shadow_rows(), _research_rows()
+    trades, live, shadow, research, books = _trade_rows(), _spread_rows(), _shadow_rows(), _research_rows(), _book_rows()
     summary = [
         SUMMARY_HEADER,
         *_summary("Trade journal", dedupe_same_trade(trades),
@@ -205,11 +223,13 @@ def journal_sheets() -> list[tuple[str, list[list]]]:
         *_summary("Option spreads", live, lambda r: (r["strategy"], "live", r["told"]), "status", "pnl_inr"),
         *_summary("Shadow spreads", shadow, lambda r: (r["book"], "shadow", False), "status", "pnl_inr"),
         *_summary("Research journal", research, lambda r: (r["label"], r["book"], None), "status", "pnl_1r"),
+        *_summary("Strategy from Books", books, lambda r: (r["label"], "paper", False), "status", "pnl_rupees"),
     ]
     return [("Summary", summary), ("Trade journal", _sheet(TRADE_COLUMNS, trades)),
             ("Option spreads", _sheet(_spread_columns(False), live)),
             ("Shadow spreads", _sheet(_spread_columns(True), shadow)),
-            ("Research journal", _sheet(RESEARCH_COLUMNS, research)), ("Notes", NOTES)]
+            ("Research journal", _sheet(RESEARCH_COLUMNS, research)),
+            ("Strategy from Books", _sheet(BOOK_COLUMNS, books)), ("Notes", NOTES)]
 
 
 def write_journals(now: datetime | None = None) -> str:

@@ -206,6 +206,12 @@ def morning_refresh(client=None) -> dict:
             size_lists = {k: v.get("status") for k, v in refresh_size_lists().items()}
         except Exception as exc:  # never block the morning refresh
             size_lists = {"error": type(exc).__name__}
+        try:   # NIFTY 200 list for the book strategies (28 Dec 2026)
+            from backend.books.universe import refresh as refresh_nifty200
+            nifty200 = refresh_nifty200().get("status")
+        except Exception as exc:  # never block the morning refresh
+            nifty200 = f"error: {type(exc).__name__}"
+        size_lists["NIFTY 200"] = nifty200
         summary = refresh_instruments(c)
         ban = refresh_ban_list()
         try:
