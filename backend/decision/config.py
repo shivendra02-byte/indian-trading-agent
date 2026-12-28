@@ -186,6 +186,7 @@ class MyTradesCfg(_Strict):
     trail_start_r: float = Field(default=1.0, ge=0.25, le=10)
     trail_atr: float = Field(default=2.0, ge=0.5, le=10)
     notify_telegram: bool = True
+    warn_stop_atr: float = Field(default=1.0, ge=0, le=5)   # warn when the stop is closer than this many ATR (0 = never)
 
 
 class ReserveCfg(_Strict):

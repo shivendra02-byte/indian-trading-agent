@@ -155,6 +155,69 @@ def check_entry_time(exchange: str, when: datetime, now: datetime | None = None)
     raise ValueError(f"{cal} was not trading at {when:%H:%M} on {when:%d %b} (open {hours}) — check the entry time")
 
 
+# --- the check before a trade is added ------------------------------------------------------
+
+# Contracts that mostly move together: two buys in one group are close to one bet of twice the size.
+RELATED = {
+    "gold and silver": ("GOLD", "GOLDM", "GOLDGUINEA", "GOLDPETAL", "SILVER", "SILVERM", "SILVERMIC"),
+    "base metals": ("COPPER", "ZINC", "ZINCMINI", "ALUMINIUM", "ALUMINI", "LEAD", "LEADMINI", "NICKEL"),
+    "crude oil": ("CRUDEOIL", "CRUDEOILM"),
+    "natural gas": ("NATURALGAS", "NATGASMINI"),
+    "index futures": ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY", "MIDCPNIFTY"),
+}
+
+
+def _related(symbol: str) -> tuple[str | None, tuple]:
+    return next(((name, members) for name, members in RELATED.items() if symbol in members), (None, (symbol,)))
+
+
+def _open_same_side(symbol: str, direction: str) -> list[str]:
+    """Symbols of the same group you already hold on the same side: your own futures trades and
+    journal trades you marked Taken that are still open."""
+    from backend.journal.store import ensure_journal_table
+    ensure_table()
+    ensure_journal_table()
+    members = _related(symbol)[1]
+    marks = ", ".join("?" for _ in members)
+    with get_db() as conn:
+        rows = conn.execute(f"SELECT symbol FROM my_trades WHERE status = 'open' AND direction = ? "
+                            f"AND symbol IN ({marks}) UNION "
+                            f"SELECT symbol FROM trade_journal WHERE user_action = 'taken' AND track_status = 'open' "
+                            f"AND user_exit_price IS NULL AND direction = ? AND symbol IN ({marks})",
+                            (direction, *members, direction, *members)).fetchall()
+    return sorted({r["symbol"] for r in rows})
+
+
+def check(data: dict, contract_rows: list[dict] | None = None) -> dict:
+    """What is unusual about a trade before you add it (asked 28 Dec 2026: six of twelve futures
+    trades had risked more than 1% of the capital and all six lost). Warnings only, nothing is blocked."""
+    row = validate(data, contract_rows)
+    g = get_config().global_
+    points = abs(row["entry_price"] - row["initial_stop"])
+    one_lot = points * row["point_value"]
+    risk, limit = one_lot * row["lots"], g.capital * g.risk.risk_per_trade_pct / 100
+    max_lots = int(limit / one_lot + 1e-9)
+    warnings = []
+    if risk > limit + 1e-6:
+        fits = f"at this stop the most is {max_lots} lot{'s' if max_lots != 1 else ''}" if max_lots else \
+            "even one lot is over it at this stop"
+        warnings.append(f"The stop costs ₹{risk:,.0f}, more than your {g.risk.risk_per_trade_pct:g}% limit of "
+                        f"₹{limit:,.0f}: {fits}.")
+    atr = _bars_and_atr(row)[1]
+    if atr and points < g.my_trades.warn_stop_atr * atr:
+        bar = "10-minute" if row["interval"] == "10minute" else "hourly"
+        warnings.append(f"The stop is {points:,.2f} points away, but an ordinary {bar} bar moves {atr:,.2f}. "
+                        f"Normal movement can hit it, and the {row['trail_atr']:g} ATR trail will follow "
+                        f"{row['trail_atr'] * atr / points:.1f}R behind the price.")
+    held = _open_same_side(row["symbol"], row["direction"])
+    if held:
+        group = _related(row["symbol"])[0]
+        why = f" ({group} usually move together)" if group and held != [row["symbol"]] else ""
+        warnings.append(f"You are already {row['direction']} in {', '.join(held)}{why}: this adds to the same bet.")
+    return {"risk_rupees": round(risk), "risk_pct": round(100 * risk / g.capital, 2), "limit_rupees": round(limit),
+            "max_lots": max_lots, "stop_atr": round(points / atr, 2) if atr else None, "warnings": warnings}
+
+
 # --- the trailing stop ----------------------------------------------------------------------
 
 def follow(trade: dict, bars: list[dict], atr: float | None) -> dict:
