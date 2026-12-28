@@ -182,6 +182,65 @@ def _run_stocks() -> dict:
     return _each("stocks", one)
 
 
+def _leg_keys(pos: dict) -> list[str] | None:
+    """Kite's name of each leg (a calendar holds one strike in two expiries)."""
+    from backend.marketdata.instruments import option_contracts
+    out = []
+    for leg in pos["legs"]:
+        c = next((c for c in option_contracts(pos["symbol"], leg["expiry"])
+                  if float(c["strike"]) == float(leg["strike"]) and c["instrument_type"] == leg["type"]), None)
+        if not c:
+            return None
+        out.append(f"{c['exchange']}:{c['tradingsymbol']}")
+    return out
+
+
+def check_options(now: datetime | None = None, client=None) -> dict:
+    """After each NSE 1H bar: open option trades on live quotes. Take profit or stop closes the trade, and so does the
+    15:15 check on the day before the expiry. The evening run still checks the closing prices, so a missed hour
+    (no Kite login, paused) is caught there."""
+    from backend.options.spreads import EXIT_DAY_TIME, _mid
+    from backend.system_state import is_paused
+    now = now or datetime.now()
+    day, at = now.date().isoformat(), now.strftime("%H:%M")
+    if not bcfg.load()["options"].get("hourly_check"):
+        return {"status": "skipped", "reason": "hourly check off"}
+    if is_paused():
+        return {"status": "skipped", "reason": "paused"}
+    if not "09:15" <= at < "15:30":            # quotes after the close are stale; the evening run has the closing prices
+        return {"status": "skipped", "reason": "market closed"}
+    if not _lock.acquire(blocking=False):
+        return {"status": "busy", "reason": "already running"}
+    try:
+        rows = [t for key in bcfg.keys("options") for t in trades(key, "open") if t["entry_date"] < day]
+        if not rows:
+            return {"status": "ok", "checked": 0, "closed": []}
+        keys = {t["id"]: _leg_keys(t["plan"]) for t in rows}
+        try:
+            if client is None:
+                from backend.brokers.kite import get_authenticated_client
+                client = get_authenticated_client()
+            quotes = client.quote(sorted({k for ks in keys.values() for k in ks or ()})) or {}
+        except Exception as exc:
+            return {"status": "error", "reason": f"Kite: {type(exc).__name__}"}
+        data, checked, closed, missing = opt.Data(day), 0, [], []
+        for t in rows:
+            pos = t["plan"]
+            prices = [_mid(quotes.get(k) or {})[0] for k in keys[t["id"]] or ()]
+            # A missing leg, or a loss past the most the position can lose: the quotes can't be right.
+            if not prices or None in prices or opt.gross_points(pos, prices) < -1.1 * pos["worst"]:
+                missing.append(t["symbol"])
+                continue
+            why = opt.hit(pos, prices) or ("day_before_expiry" if day >= pos["last_day"] and at >= EXIT_DAY_TIME else None)
+            _save(t["id"], opt.result(pos, prices, day, why, data, at))
+            checked += 1
+            if why:
+                closed.append({"strategy": t["strategy"], "symbol": t["symbol"], "reason": why})
+        return {"status": "ok", "checked": checked, "closed": closed, **({"no_quotes": missing} if missing else {})}
+    finally:
+        _lock.release()
+
+
 def _run_options() -> dict:
     today = date.today().isoformat()
     data = opt.Data(today)

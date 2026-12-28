@@ -1,18 +1,19 @@
-"""The two option strategies on stored end-of-day chains of NIFTY and SENSEX (closing prices only).
+"""The two option strategies on stored end-of-day chains of NIFTY and SENSEX.
 
   iron_butterfly   sell the at-the-money call and put of the weekly expiry, buy one of each further out
   calendar_spread  sell the at-the-money weekly call, buy the same strike in a monthly expiry
 
 Both only on a sideways day. The regime is the one known before the entry day; strikes and prices are that day's
-close, so an entry could really be made near the close. Checked once a day on closing prices: a move inside the
-day that would have hit the stop is not seen, and an overnight gap can lose more than the stop.
+close, so an entry could really be made near the close. Take profit and stop are checked at every 1H close and on
+the closing prices (hourly since 28 Dec 2026, asked by the owner): the paper journal on real Kite quotes, the backtest
+on estimated prices, since no intraday option history exists. An overnight gap can still lose more than the stop.
 """
 
 from __future__ import annotations
 
 import bisect
 import calendar as _cal
-from datetime import date
+from datetime import date, datetime, timedelta
 
 KEYS = ("iron_butterfly", "calendar_spread")
 SIGN = {"long": 1, "short": -1}
@@ -25,7 +26,10 @@ class Data:
         from backend.decision.config import get_config
         from backend.options import spread_research, spreads, store
         from backend.options.spread_v2 import _RepairedStore
-        self.store = _RepairedStore(store, get_config().global_.option_data.risk_free_rate)
+        from backend.options.hourly_marks import HourlyIndex
+        self.rate = get_config().global_.option_data.risk_free_rate
+        self.store = _RepairedStore(store, self.rate)
+        self.hourly = HourlyIndex(use_10min=True)
         self.costs = spread_research.settings()["costs"]
         self.spreads, self.scfg = spreads, spreads.settings()
         self.end, self._regimes, self._iv, self._bars, self._expiries = end, {}, {}, {}, {}
@@ -62,7 +66,6 @@ class Data:
         """Where the at-the-money volatility stands against the year before ``day`` (0-100)."""
         if symbol not in self._iv:
             from backend.options import store
-            from datetime import timedelta
             end = (date.fromisoformat(self.end or day) + timedelta(days=1)).isoformat()
             self._iv[symbol] = store.atm_iv_history(symbol, end, days=5000)
         rows = self._iv[symbol]
@@ -186,46 +189,82 @@ def entry(key: str, symbol: str, day: str, cfg: dict, data: Data) -> tuple[dict 
             "regime": regime, "vix": vix, "iv_pct": iv, "credit": key == "iron_butterfly"}, ""
 
 
-def _mark(pos: dict, day: str, data: Data) -> list[float] | None:
+def _rows(pos: dict, day: str, data: Data) -> list[dict | None]:
+    """Each leg's row in ``day``'s chain."""
+    return [next((r for r in data.chain(pos["symbol"], day, leg["expiry"])
+                  if r["strike"] == leg["strike"] and r["opt_type"] == leg["type"]), None) for leg in pos["legs"]]
+
+
+def gross_points(pos: dict, prices: list[float]) -> float:
+    return sum(SIGN[g["side"]] * (p - g["price"]) for g, p in zip(pos["legs"], prices))
+
+
+def hit(pos: dict, prices: list[float]) -> str | None:
+    gross = gross_points(pos, prices)
+    return "stop" if gross <= -pos["stop_at_loss"] else "take_profit" if gross >= pos["target"] else None
+
+
+def result(pos: dict, prices: list[float], day: str, reason: str | None, data: Data, at: str | None = None, **extra) -> dict:
+    """The trade valued at ``prices``. ``at``: the time of an hourly check (None = the day's close)."""
+    gross, unit = gross_points(pos, prices), pos["lots"] * pos["lot_size"]
+    cost = data.cost_points(pos, prices)
+    net = gross - cost
+    return {"status": "closed" if reason else "open", "entry_date": pos["entry_date"], "entry_price": pos["base"],
+            "stop": None, "target": None, "qty": pos["lots"], "exit_date": day if reason else None,
+            "exit_price": round(pos["base"] + (-gross if pos["credit"] else gross), 2) if reason else None,
+            "exit_reason": reason, "pnl_r": round(net / pos["risk"], 4), "pnl_rupees": round(net * unit, 0),
+            "extra": {"cost_r": round(cost / pos["risk"], 3), "lot_size": pos["lot_size"], "expiry": pos["expiry"],
+                      "vix": pos["vix"], "last_day": day, "gross_points": round(gross, 2), "prices": [round(p, 2) for p in prices],
+                      **({"at": at} if at else {}), **extra}}
+
+
+def hourly_prices(pos: dict, day: str, prev_day: str, prev: list[dict | None], data: Data) -> list[tuple[str, list[float]]]:
+    """Estimated leg prices at each 1H close of ``day`` before the market close (no intraday option history
+    exists): each leg keeps its volatility from the stored day before, its forward moves with the index.
+    Empty when the hourly bars or a volatility are missing. SENSEX moves with NIFTY."""
+    from backend.options import black76
+    from backend.options.hourly_marks import _years_to_expiry
+    if not all(r and r.get("iv") and (r.get("forward") or r.get("underlying")) for r in prev):
+        return []
+    bars, before = data.hourly.bars(pos["symbol"], day)[0], data.hourly.bars(pos["symbol"], prev_day)[0]
+    if not bars or not before:
+        return []
     out = []
-    for leg in pos["legs"]:
-        row = next((r for r in data.chain(pos["symbol"], day, leg["expiry"])
-                    if r["strike"] == leg["strike"] and r["opt_type"] == leg["type"]), None)
-        if not row or not row.get("close"):
-            return None
-        out.append(row["close"])
+    for b in bars:
+        at = datetime.fromisoformat(b["ts"]) + timedelta(hours=1)
+        if at.strftime("%H:%M") >= "15:30":
+            break
+        move = b["close"] / before[-1]["close"]
+        out.append((at.strftime("%H:%M"), [
+            black76.price((r.get("forward") or r["underlying"]) * move, leg["strike"], _years_to_expiry(at, leg["expiry"]),
+                          data.rate, r["iv"], leg["type"]) for leg, r in zip(pos["legs"], prev)]))
     return out
 
 
-def follow(pos: dict, days: list[str], data: Data) -> dict:
-    """Check the position on every stored day after the entry. R = result after costs / the planned loss at the stop."""
-    unit = pos["lots"] * pos["lot_size"]
-
-    def result(prices: list[float], day: str, reason: str | None) -> dict:
-        gross = sum(SIGN[g["side"]] * (p - g["price"]) for g, p in zip(pos["legs"], prices))
-        cost = data.cost_points(pos, prices)
-        net = gross - cost
-        return {"status": "closed" if reason else "open", "entry_date": pos["entry_date"], "entry_price": pos["base"],
-                "stop": None, "target": None, "qty": pos["lots"], "exit_date": day if reason else None,
-                "exit_price": round(pos["base"] + (-gross if pos["credit"] else gross), 2) if reason else None,
-                "exit_reason": reason, "pnl_r": round(net / pos["risk"], 4), "pnl_rupees": round(net * unit, 0),
-                "extra": {"cost_r": round(cost / pos["risk"], 3), "lot_size": pos["lot_size"], "expiry": pos["expiry"],
-                          "vix": pos["vix"], "last_day": day, "gross_points": round(gross, 2),
-                          "closing_prices": [round(p, 2) for p in prices]}}
-
-    last = result([g["price"] for g in pos["legs"]], pos["entry_date"], None)
+def follow(pos: dict, days: list[str], data: Data, hourly: bool = False) -> dict:
+    """The position on every stored day after the entry, on closing prices. ``hourly`` (backtests): also at each 1H
+    close on estimated prices; the paper journal uses real quotes there (``journal.check_options``).
+    R = result after costs / the planned loss at the stop."""
+    last, prev_day, prev = result(pos, [g["price"] for g in pos["legs"]], pos["entry_date"], None, data), pos["entry_date"], None
+    seen = checked = 0
     for day in days:
         if day <= pos["entry_date"]:
             continue
         if day >= pos["expiry"]:       # no usable price on the planned exit day
             return {**last, "status": "void", "exit_reason": "no option prices on the exit day", "exit_date": day}
-        prices = _mark(pos, day, data)
-        if prices is None:
+        if hourly:
+            marks = hourly_prices(pos, day, prev_day, prev or _rows(pos, prev_day, data), data)
+            seen, checked = seen + 1, checked + bool(marks)
+            for at, prices in marks:
+                if why := hit(pos, prices):
+                    return result(pos, prices, day, why, data, at, days_seen=seen, days_hourly=checked)
+        rows = _rows(pos, day, data)
+        if not all(r and r.get("close") for r in rows):
             continue
-        gross = sum(SIGN[g["side"]] * (p - g["price"]) for g, p in zip(pos["legs"], prices))
-        why = ("stop" if gross <= -pos["stop_at_loss"] else "take_profit" if gross >= pos["target"]
-               else "day_before_expiry" if day >= pos["last_day"] else None)
-        last = result(prices, day, why)
+        prev_day, prev = day, rows
+        prices = [r["close"] for r in rows]
+        why = hit(pos, prices) or ("day_before_expiry" if day >= pos["last_day"] else None)
+        last = result(pos, prices, day, why, data, **({"days_seen": seen, "days_hourly": checked} if hourly else {}))
         if why:
             return last
     return last

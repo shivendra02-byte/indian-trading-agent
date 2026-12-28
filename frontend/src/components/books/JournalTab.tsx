@@ -30,7 +30,7 @@ type Trade = {
   regime: string | null;
   why: string | null;
   legs: Leg[] | null;
-  extra: { last_price?: number; last_day?: string };
+  extra: { last_price?: number; last_day?: string; at?: string };
 };
 
 const STATUS: Record<Trade["status"], string> = {
@@ -65,6 +65,7 @@ function TradeRow({ t, label }: { t: Trade; label: string }) {
         <p className="text-xs">
           {t.legs.map((g) => `${g.side === "short" ? "Sell" : "Buy"} ${g.strike} ${g.type} ${shortDay(g.expiry)} @ ${inr(g.price)}`).join(" · ")}
           {t.qty ? ` · ${t.qty} lot${t.qty > 1 ? "s" : ""}` : ""}
+          {t.status === "open" && t.extra.last_day ? ` · checked ${shortDay(t.extra.last_day)} ${t.extra.at ?? "at the close"}` : ""}
         </p>
       ) : t.entry_price !== null ? (
         <p className="text-xs">
@@ -74,7 +75,7 @@ function TradeRow({ t, label }: { t: Trade; label: string }) {
       ) : null}
       {t.exit_reason && (
         <p className="text-xs text-muted-foreground">
-          {t.status === "closed" ? `Out on ${shortDay(t.exit_date)}${t.legs ? "" : ` at ${at(t.exit_price)}`}: ` : ""}
+          {t.status === "closed" ? `Out on ${shortDay(t.exit_date)}${t.legs ? (t.extra.at ? ` at ${t.extra.at}` : " at the close") : ` at ${at(t.exit_price)}`}: ` : ""}
           {reason(t.exit_reason)}
         </p>
       )}
@@ -152,7 +153,7 @@ export function JournalTab({ strategies }: { strategies: BookStrategy[] }) {
           {failed && <p className="text-sm text-red-600 dark:text-red-400">{failed}</p>}
           {rows && !list.length && (
             <p className="text-sm text-muted-foreground">
-              {rows.length ? "Nothing in this list." : "No paper trades yet. Stocks are checked after the NSE close, options after about 7 PM."}
+              {rows.length ? "Nothing in this list." : "No paper trades yet. Stocks are checked after the NSE close, options after about 7 PM. Open option trades are checked every hour."}
             </p>
           )}
           <ul>{list.slice(0, shown).map((t) => <TradeRow key={t.id} t={t} label={label(t.strategy)} />)}</ul>

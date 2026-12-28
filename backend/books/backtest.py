@@ -22,7 +22,9 @@ LIMITS = {
         "The numbers behind each pattern are our reading of the book; the books give no exact values.",
     ],
     "options": [
-        "Closing prices only, checked once a day: a move inside the day that would have hit the stop is not seen.",
+        "Entries use the day's closing prices. The stop and profit target are checked every hour on estimated option prices "
+        "(the index's move, with the option volatility of the evening before) and at the close on real ones. A jump in volatility "
+        "during the day is not in the estimate, so real losses can be bigger. SENSEX follows NIFTY's hourly moves.",
         "NIFTY and SENSEX move together, so two trades in the same week are close to one bet.",
         "Costs and slippage are estimates. Option prices are stored from 2024 only.",
     ],
@@ -116,7 +118,7 @@ def run_options(key: str, cfg: dict, start: str, end: str, data: opt.Data, progr
             if not pos:
                 skips[f"{symbol}: {why}"] += 1
                 continue
-            t = {**opt.follow(pos, days[n + 1:], data), "symbol": symbol, "direction": "neutral", "signal_date": day, "legs": pos["legs"],
+            t = {**opt.follow(pos, days[n + 1:], data, hourly=bool(cfg["account"].get("hourly_check"))), "symbol": symbol, "direction": "neutral", "signal_date": day, "legs": pos["legs"],
                  "regime": pos["regime"], "setup": key}
             if t["status"] == "void":
                 skips[f"{symbol}: {t['exit_reason']}"] += 1
@@ -147,6 +149,9 @@ def summarize(key: str, cfg: dict, res: dict, split: str | None) -> dict:
         out.update(signals=parts(res["all"]), ordinary=parts(res["control"]))
     else:
         out.update(by_symbol=grouped(picked, lambda t: t["symbol"]), skips=res["skips"])
+        ex = [t.get("extra") or {} for t in picked]
+        out["hourly"] = {"days": sum(e.get("days_seen", 0) for e in ex), "checked": sum(e.get("days_hourly", 0) for e in ex),
+                         "exits": sum(bool(e.get("at")) for e in ex)}
     out["checks"] = checks(out, cfg["kind"]) if split else []
     out["passed"] = all(c["ok"] for c in out["checks"]) if out["checks"] else None
     return out
