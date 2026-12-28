@@ -9,9 +9,10 @@ from backend.research import alerts, trend
 from backend.research import trend_portfolio as tp
 from backend.research import config as rcfg
 from backend.research.data import segments
+from tests._support import IsolatedStateTestCase
 
 CTX = {"kind": "mcx", "pv": 10.0, "contract": None, "cost_bps": 3.0, "roll_bps": 4.0, "one_r": 10_000.0}
-KEYS = ("trend_ewma", "tsmom", "tsmom_metals")
+KEYS = ("ewma_both", "tsmom", "tsmom_metals")
 
 
 def walk(n, start, price, drift, seed):
@@ -36,7 +37,7 @@ def run(key, bars, **over):
         return trend.run_trades(key, p, bars_for=lambda s: bars)
 
 
-class TradeTests(unittest.TestCase):
+class TradeTests(IsolatedStateTestCase, unittest.TestCase):
     def test_no_trade_crosses_the_hole(self):
         for key in KEYS:
             old, _ = run(key, BEFORE + AFTER, max_gap_days=0)
@@ -78,7 +79,7 @@ class AlertTests(unittest.TestCase):
             self.assertEqual(rule(p, lambda s: BEFORE + AFTER[:60], {}), [])          # still warming up
 
 
-class SqueezeTests(unittest.TestCase):
+class SqueezeTests(IsolatedStateTestCase, unittest.TestCase):
     def test_no_trade_crosses_the_hole(self):
         crossed = cut = 0
         for seed in range(30):

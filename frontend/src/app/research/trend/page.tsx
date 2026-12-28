@@ -44,13 +44,13 @@ export default function ResearchTrendPage() {
       </div>
       <StrategyPanel
         strategy="trend_ewma"
-        description="LIVE PAPER BOOK since 17 Dec 2026: its trades count in Today's P&L and the weekly review's live total, in rupees at 1% risk (not one lot). Rules only, no AI review, no real orders. Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
+        description="LIVE PAPER BOOK since 17 Dec 2026: its trades count in Today's P&L and the weekly review's live total, in rupees at 1% risk (not one lot). Rules only, no AI review, no real orders. Since 28 Dec 2026 it only buys, and only gold, silver, crude and natural gas: sells and the indices lost in the past test. Buy when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR. Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
         gridKeys={["fast", "slow", "entry_buffer_atr", "trail_atr"]}
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
-        strategy="ewma_long"
-        description="SHADOW since 22 Dec 2026: the live EWMA 20/250 rules above without the short trades, tracked side by side. No alerts, not in Today's P&L. In Auto-Tune run 3 (2018–2026) longs only made +50.7R with a 5.6R drawdown against +33.5R and 11.5R for both sides, but it was picked after seeing those results, in years when gold, silver and the indices mostly rose. Compare only trades entered from 22 Dec 2026. The two books differ by about five short trades a year, so the comparison is slow."
+        strategy="ewma_both"
+        description="TRACKED ONLY since 28 Dec 2026: the live EWMA book as it was before, buying and selling, with NIFTY and BANKNIFTY. It shows whether leaving out the sells and the indices was right. No alerts, not in Today's P&L. Compare only trades entered from 29 Dec 2026."
         gridKeys={["fast", "slow", "entry_buffer_atr", "trail_atr"]}
       />
       <StrategyPanel

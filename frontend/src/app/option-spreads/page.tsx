@@ -153,11 +153,14 @@ function StatsTable({ rows }: { rows: [string, Stats | undefined][] }) {
   );
 }
 
+/** The index whose 1H close ends the trade: SENSEX spreads are timed on NIFTY. */
+const timedOn = (s: Spread) => (s.symbol === "SENSEX" ? "NIFTY" : s.symbol);
+
 function invalidText(s: Spread): string {
   const inv = s.invalid;
   if (inv === null || inv === undefined) return "";
-  if (typeof inv === "object") return ` · out if 1H closes outside ${Math.round(inv.below)}–${Math.round(inv.above)}`;
-  return ` · out if 1H closes ${s.direction === "up" ? "below" : "above"} ${Math.round(inv)}`;
+  if (typeof inv === "object") return ` · out if ${timedOn(s)} closes (1H) outside ${Math.round(inv.below)}–${Math.round(inv.above)}`;
+  return ` · out if ${timedOn(s)} closes (1H) ${s.direction === "up" ? "below" : "above"} ${Math.round(inv)}`;
 }
 
 function TfCell({ label, st }: { label: string; st: TfState }) {

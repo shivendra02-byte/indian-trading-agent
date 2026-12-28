@@ -7,6 +7,8 @@ import unittest
 from datetime import date, timedelta
 from unittest import mock
 
+from tests._support import IsolatedStateTestCase
+
 
 def _bars(n: int = 900) -> list[dict]:
     """A long rise, a long fall, then a rise again (daily bars, weekdays only)."""
@@ -52,7 +54,7 @@ class MicroTermsTests(unittest.TestCase):
         self.assertIsNone(trend.micro_terms(_trade(lots=0, extra={"lot_risk_rupees": 25000.0}), P))
 
 
-class MicroBookTests(unittest.TestCase):
+class MicroBookTests(IsolatedStateTestCase, unittest.TestCase):
     def test_long_and_short_in_micro_lots_with_mcx_costs(self):
         from backend.research import config as rcfg, trend
         p = rcfg.strategy("ewma_micro")

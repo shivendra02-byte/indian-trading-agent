@@ -1,4 +1,4 @@
-"""What Auto-Tune tests: the eight strategies (triangles added 24 Dec 2026; seven from 18 Dec; nine until 18 Dec 2026: the liquidity sweep's trend version and the wide pullback were dropped), their fixed one-change versions, and the settings the AI may
+"""What Auto-Tune tests: the nine strategies (dip in a winner added 28 Dec 2026; triangles added 24 Dec 2026; seven from 18 Dec; nine until 18 Dec 2026: the liquidity sweep's trend version and the wide pullback were dropped), their fixed one-change versions, and the settings the AI may
 change (with limits). Everything is data; ``runner.py`` runs it.
 
 A change is ``{setting: value}``. Settings starting with ``exit.`` describe the trailing stop of a futures
@@ -98,18 +98,19 @@ STRATEGIES: dict[str, dict] = {
                   "breakeven_at_r": (0.5, 2.0), "short_size_mult": (0.0, 1.0), "step_atr": (0.25, 2.0),
                   "step_move_atr": (0.25, 2.0)}},
     "trend_ewma": {
-        "label": "EWMA trend, 6 instruments", "kind": "trend", "research_key": "trend_ewma",
+        "label": "EWMA trend, commodities, buys only", "kind": "trend", "research_key": "trend_ewma",
         "can_go_live": True, "slow": True,
-        "skip": {"symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "NIFTY", "BANKNIFTY"], "direction": _BOTH},
-        "rules": "On daily bars: long when the fast EWMA is above the slow EWMA by entry_buffer_atr ATR, short when below by "
-                 "the same; entry at the next open; trailing stop stop_atr ATR(33).",
+        "skip": {"symbol": [*_METALS, "CRUDEOILM", "NATGASMINI"]},
+        "rules": "On daily bars, buys only (since 28 Dec 2026; sells and the indices lost): long when the fast EWMA is above the "
+                 "slow EWMA by entry_buffer_atr ATR; entry at the next open; trailing stop stop_atr ATR(33).",
         "variants": [
             {"key": "slow_200", "label": "Slow average 200 days instead of 250", "set": {"slow": 200}, "neighbour": "slow_150"},
             {"key": "slow_150", "label": "Slow average 150 days instead of 250", "set": {"slow": 150}, "neighbour": "slow_200"},
             {"key": "buffer_050", "label": "Entry buffer 0.5 ATR instead of 1", "set": {"entry_buffer_atr": 0.5}},
-            *_SIDES,
+            {"key": "with_shorts", "label": "Sells too, as before 28 Dec 2026", "set": {"short_enabled": True}},
+            {"key": "with_indices", "label": "NIFTY and BANKNIFTY too, as before 28 Dec 2026",
+             "set": {"instruments": [*_METALS, "CRUDEOILM", "NATGASMINI", "NIFTY", "BANKNIFTY"]}},
             _skip("no_energy", "Without crude and natural gas", {"symbol": "CRUDEOILM"}, {"symbol": "NATGASMINI"}),
-            _skip("no_indices", "Without NIFTY and BANKNIFTY", {"symbol": "NIFTY"}, {"symbol": "BANKNIFTY"}),
             *_steps(""),
             {"key": "target_4r", "label": "Target 4R instead of 3R", "set": {"target_r": 4.0}, "neighbour": "no_target"},
             {"key": "no_target", "label": "No target, the trail alone (the original rule)", "set": {"target_r": None},
@@ -258,6 +259,44 @@ STRATEGIES: dict[str, dict] = {
                   "relative_strength_filter.enabled": [True, False],
                   "relative_strength_filter.top_n": (10, 60), "relative_strength_filter.bottom_n": (10, 60),
                   "relative_strength_filter.lookback_days": [21, 42, 63, 126]}},
+    "winner_dip": {   # asked 28 Dec 2026: 391 past trades -53.5R; live 18 closed, 1 winner
+        "label": "Dip in a winner (daily, shares)", "kind": "dip", "block": "instruments.winner_dip", "can_go_live": False,
+        "why_not_live": "dip in a winner is tracked only for now; a version that holds up needs its own pull request",
+        "base": {"nifty_filter": None, "entry": "limit_close"},
+        "rules": "Daily bars, buys only. A stock up at least min_momentum_pct over 12 months (last month left out), min_rs_pct "
+                 "points stronger than NIFTY over 6 months and in an uptrend dips to its 20-day average, at least min_depth_atr "
+                 "ATR below the recent high, without closing under the 50-day average. Buy the next session after the first close "
+                 "above the previous day's high (entry buy_stop: only once price trades above the signal day's high). Stop "
+                 "under the dip, target target_r R, breakeven then a trail, out after max_hold_trading_days. The best "
+                 "shortlist_per_scan stocks a day are bought. The regime is NIFTY's daily one.",
+        # each version answers something seen in the losing trades: they fell together with the market, never moved
+        # in favour at all, came out at breakeven, or were ranges rather than dips
+        "variants": [
+            {"key": "nifty_up", "label": "Only while NIFTY is above a rising 200-day average",
+             "set": {"nifty_filter": {"mode": "sma200_rising"}}, "neighbour": "nifty_regime"},
+            {"key": "nifty_regime", "label": "Not while NIFTY trends down or keeps changing direction",
+             "set": {"nifty_filter": {"mode": "regime", "block": ["STRONG_DOWN", "MODERATE_DOWN", "UNSTABLE"]}},
+             "neighbour": "nifty_up"},
+            {"key": "one_a_day", "label": "Only the best stock a day instead of 2", "set": {"shortlist_per_scan": 1}},
+            {"key": "buy_stop", "label": "Buy only once price trades above the signal day's high", "set": {"entry": "buy_stop"}},
+            {"key": "trending", "label": "20-day average must have been rising (0.5 ATR in 10 days)",
+             "set": {"ema_rise_bars": 10, "min_ema_rise_atr": 0.5}},
+            {"key": "deeper", "label": "Dip at least 2 ATR deep instead of 1", "set": {"min_depth_atr": 2.0}},
+            {"key": "quiet_dip", "label": "Volume in the dip no higher than normal", "set": {"max_dip_volume_ratio": 1.0}},
+            {"key": "momentum_40", "label": "Up at least 40% over 12 months instead of 20%", "set": {"min_momentum_pct": 40.0}},
+            {"key": "strength_25", "label": "25 points stronger than NIFTY instead of 10", "set": {"min_rs_pct": 25.0}},
+            {"key": "wide_stop", "label": "Stop at least 2 ATR away instead of 1", "set": {"min_stop_atr": 2.0}},
+            {"key": "breakeven_150", "label": "Stop to breakeven at 1.5R instead of 1R", "set": {"exit.breakeven_at_r": 1.5}},
+            {"key": "trail_300", "label": "Trail 3 ATR instead of 2", "set": {"exit.trail_atr": 3.0}},
+            {"key": "target_150", "label": "Target 1.5R instead of 2.5R", "set": {"target_r": 1.5}, "neighbour": "target_200"},
+            {"key": "target_200", "label": "Target 2R instead of 2.5R", "set": {"target_r": 2.0}, "neighbour": "target_150"},
+            {"key": "hold_10", "label": "Out after 10 trading days instead of 20", "set": {"max_hold_trading_days": 10}},
+            {"key": "hold_40", "label": "Out after 40 trading days instead of 20", "set": {"max_hold_trading_days": 40}},
+        ],
+        "knobs": {**_EXIT_KNOBS, "entry": ["limit_close", "buy_stop"], "min_momentum_pct": (0.0, 80.0), "min_rs_pct": (0.0, 40.0),
+                  "min_depth_atr": (0.5, 4.0), "touch_atr": (0.0, 1.0), "dip_bars": (3, 10), "ema_dip": [10, 20, 30],
+                  "max_dip_volume_ratio": (0.5, 1.5), "stop_buffer_atr": (0.0, 1.0), "min_stop_atr": (0.5, 3.0),
+                  "target_r": (1.0, 5.0), "max_hold_trading_days": (5, 60), "shortlist_per_scan": [1, 2, 3]}},
     "triangles": {   # asked 24 Dec 2026, after the first backtest lost 39.6R over 397 trades
         "label": "Triangle breakout / breakdown (daily, NIFTY 500)", "kind": "triangles", "block": "instruments.triangle",
         "can_go_live": False,

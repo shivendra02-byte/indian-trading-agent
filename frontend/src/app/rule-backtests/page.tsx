@@ -133,7 +133,7 @@ type HistoryProgress = {
 };
 
 const SEGMENT_LABEL: Record<string, string> = {
-  winner_dip: "Dip in a winner (daily, cash) — live",
+  winner_dip: "Dip in a winner (daily, cash) — tracked only",
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
   stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — shadow (pullback wide retired)",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — shadow",

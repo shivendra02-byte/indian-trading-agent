@@ -907,6 +907,20 @@ def _legs_text(sp: dict) -> str:
                       for l in sp["legs"])
 
 
+def timing_index(symbol: str, cfg: dict | None = None) -> str:
+    """The index whose candles time an entry and whose 1H close invalidates it (SENSEX uses NIFTY's)."""
+    return (cfg or settings())["regime_source"].get(symbol, symbol)
+
+
+def level_note(symbol: str, cfg: dict | None = None) -> str:
+    """For the AI: which index the invalidation level belongs to, when it isn't the spread's own (28 Dec 2026:
+    a SENSEX spread was rejected on 30 Nov partly because its NIFTY level looked like a wrong scale)."""
+    src = timing_index(symbol, cfg)
+    return "" if src == symbol else (
+        f"The invalidation level is a {src} level, not a {symbol} one: {symbol} entries are timed on {src}'s candles and "
+        f"closed on {src}'s 1H close. Its different scale from the {symbol} strikes and spot is expected, not an error.\n")
+
+
 def build_prompt(sp: dict) -> str:
     plan = {k: sp[k] for k in ("symbol", "strategy", "expiry", "credit", "width", "lots", "lot_size", "regime", "vix",
                                "exit_by")}
@@ -914,6 +928,7 @@ def build_prompt(sp: dict) -> str:
     intraday = sp.get("mode") == "intraday"
     if intraday:
         plan.update({k: sp.get(k) for k in ("signal_ts", "setup", "direction", "invalid", "iv_pct", "spot")})
+        plan["invalid_is_level_of"] = timing_index(sp["symbol"])
     cfg = settings()
     if is_debit(sp["strategy"]):
         plan["debit"] = plan.pop("credit")
@@ -933,6 +948,7 @@ def build_prompt(sp: dict) -> str:
         exits += ("Exits are checked on each 1H close. Entry: daily regime, 4H trend confirmation, a 1H setup "
                   "(pullback/breakout, or a range rejection for an iron condor) and a 15-minute trigger all agreed. "
                   "iv_pct = today's ATM implied volatility percentile (debit spread below the threshold).\n")
+        exits += level_note(sp["symbol"], cfg)
         priced = f"live bid/ask mid prices at {sp.get('signal_ts')}"
     else:
         priced = f"closing prices of {sp['signal_date']}"
@@ -970,8 +986,9 @@ def build_alert(sp: dict, panel: dict | None, kind: str) -> str:
         lines.append(f"⚠️ {sp['event_note']}")
     if intraday:
         inv = sp.get("invalid")
-        inv_text = (f"1H close outside {inv['below']:.0f}–{inv['above']:.0f}" if isinstance(inv, dict) else
-                    f"1H close {'below' if sp.get('direction') == 'up' else 'above'} {inv:.0f}" if inv else "—")
+        src = timing_index(sp["symbol"], cfg)
+        inv_text = (f"{src} 1H close outside {inv['below']:.0f}–{inv['above']:.0f}" if isinstance(inv, dict) else
+                    f"{src} 1H close {'below' if sp.get('direction') == 'up' else 'above'} {inv:.0f}" if inv else "—")
         iv = f"IV pct {sp['iv_pct']:.0f}" if sp.get("iv_pct") is not None else "IV pct —"
         lines += [f"Setup {str(sp.get('setup') or '').replace('_', ' ')} · invalid on {inv_text} (checked each 1H close)",
                   f"Regime {sp['regime']} · {iv} · India VIX {sp['vix'] or '—'}",
@@ -1558,7 +1575,7 @@ def follow_intraday(now: datetime | None = None, client=None) -> dict:
                              (round(val, 2), iso, round(val, 2), reason, p["pnl_points"], p["pnl_r"], p["pnl_inr"],
                               now.isoformat(timespec="seconds"), sp["id"]))
                 if was_alerted(sp):
-                    extra = (f" (index 1H close {closes[src]:.0f})" if reason == "invalidated" and closes[src] else "")
+                    extra = (f" ({src} 1H close {closes[src]:.0f})" if reason == "invalidated" and closes[src] else "")
                     _send(f"🔚 {sp['symbol']} {NAMES[sp['strategy']]} — close ({reason.replace('_', ' ')}{extra}) "
                           f"at {val:.1f} pts · {p['pnl_r']:+.2f}R · ₹{p['pnl_inr']:,.0f} (paper, 1H close {now:%H:%M})")
                 closed.append({"symbol": sp["symbol"], "reason": reason})

@@ -44,12 +44,10 @@ def shadow_clause(book: str) -> tuple[str | None, tuple]:
     if lo.enabled:      # 21 Dec 2026: from ``since`` only the listed books / setups are live
         live, live_params = [], []
         for seg, setups in sorted(lo.books.items()):
-            if setups:
-                live.append(f"(segment = ? AND setup IN ({', '.join('?' * len(setups))}))")
-                live_params += [seg, *setups]
-            else:
-                live.append("segment = ?")
-                live_params.append(seg)
+            until = " AND signal_date < ?" if seg in lo.ended else ""      # tracked only again from that day
+            one_of = f" AND setup IN ({', '.join('?' * len(setups))})" if setups else ""
+            live.append(f"(segment = ?{one_of}{until})")
+            live_params += [seg, *setups, *([lo.ended[seg]] if until else [])]
         listed = "(" + (" OR ".join(live) or "0") + ")"
         if lo.since:
             cond = f"((signal_date < ? AND {cond}) OR (signal_date >= ? AND NOT {listed}))"

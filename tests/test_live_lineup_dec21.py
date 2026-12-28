@@ -11,9 +11,9 @@ from backend.decision.config import get_config
 class ShadowRuleTests(unittest.TestCase):
     def test_only_the_listed_books_and_setups_are_live(self):
         g = get_config().global_
-        live = [("option_spreads", None), ("winner_dip", "winner_dip"), ("stock_futures", "sweep_range"),
+        live = [("option_spreads", None), ("stock_futures", "sweep_range"),
                 ("mcx", "sweep_range")]
-        shadow = [("stock_futures", "pullback"), ("stock_futures", "breakout"), ("index_futures", "pullback"),
+        shadow = [("winner_dip", "winner_dip"), ("stock_futures", "pullback"), ("stock_futures", "breakout"), ("index_futures", "pullback"),
                   ("mcx", "breakout"), ("mcx", "mcx_trend"), ("mcx", "expansion_breakout"), ("mcx", "rsi14_fade"),
                   ("momentum", None), ("cash_swing", "pullback"), ("sector_leaders", "sector_leaders"),
                   ("lowvol_mom", "lowvol_mom"), ("mcx", "fhm"),
@@ -27,6 +27,8 @@ class ShadowRuleTests(unittest.TestCase):
         g = get_config().global_
         self.assertFalse(g.is_shadow("mcx", "breakout", on="2026-12-18"))         # live then
         self.assertTrue(g.is_shadow("winner_dip", "winner_dip", on="2026-12-18"))  # shadow then
+        self.assertFalse(g.is_shadow("winner_dip", "winner_dip", on="2026-12-28"))  # live 21-28 Dec
+        self.assertTrue(g.is_shadow("winner_dip", "winner_dip", on="2026-12-29"))   # tracked only again
         self.assertFalse(g.is_shadow("momentum", on="2026-12-15"))
         self.assertTrue(g.is_shadow("mcx", "breakout", on="2026-12-21"))
 
@@ -56,6 +58,7 @@ class ShadowRuleTests(unittest.TestCase):
         g = get_config().global_
         rows = [("mcx", "breakout", "2026-12-18"), ("mcx", "breakout", "2026-12-22"), ("mcx", "sweep_range", "2026-12-22"),
                 ("winner_dip", "winner_dip", "2026-12-18"), ("winner_dip", "winner_dip", "2026-12-22"),
+                ("winner_dip", "winner_dip", "2026-12-29"), ("stock_futures", "sweep_range", "2026-12-29"),
                 ("cash_swing", "pullback", "2026-12-10"), ("index_futures", "pullback", "2026-12-22")]
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE t (segment, setup, signal_date)")
@@ -76,7 +79,7 @@ class ResearchBooksTests(unittest.TestCase):
         for key in LABELS:
             self.assertTrue(live_from(key), key)
             self.assertTrue(rcfg.strategy(key)["alerts"]["enabled"], key)
-        for key in ("tsmom", "donchian_squeeze", "trend_portfolio", "ewma_micro", "ewma_long", "ma_cross_1h", "donchian_1h",
+        for key in ("tsmom", "donchian_squeeze", "trend_portfolio", "ewma_micro", "ewma_long", "ewma_both", "ma_cross_1h", "donchian_1h",
                     "trend_4h"):       # research only again since 23 Dec 2026
             self.assertFalse((rcfg.strategy(key).get("alerts") or {}).get("enabled"), key)
             self.assertIsNone(live_from(key), key)
@@ -110,7 +113,7 @@ class ResearchBooksTests(unittest.TestCase):
 class AutoTuneTests(unittest.TestCase):
     def test_runs_the_live_books_only(self):
         from backend.autotune import engine
-        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads", "triangles"])
+        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads", "winner_dip", "triangles"])
 
 
 if __name__ == "__main__":

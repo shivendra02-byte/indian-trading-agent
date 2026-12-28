@@ -33,6 +33,7 @@ from typing import Callable
 
 from backend.research import config as rcfg
 from backend.research.data import daily_bars, kind_of, point_value, segments
+from backend.research.rolls import Rolls
 from backend.signals.indicators import atr as wilder_atr
 
 
@@ -80,13 +81,25 @@ def _months_between(a: str, b: str) -> int:
     return max(0, (db.year - da.year) * 12 + db.month - da.month)
 
 
+def _contract_change(t: dict, until: str, ctx: dict) -> float:
+    """Points of the trade's result that came only from changing contracts (28 Dec 2026, ``rolls.py``), to take
+    off. 0 unless the caller put a ``rolls`` in ``ctx``: series that are already adjusted never do."""
+    if not ctx.get("rolls"):
+        return 0.0
+    pts, how = ctx["rolls"].points(t["entry_price"], t["entry_date"], until)
+    pts *= 1 if t["direction"] == "long" else -1
+    if how:
+        t["extra"].update(contract_change=how, contract_change_r=round(-pts / t["_risk_pts"], 3))
+    return pts
+
+
 def _close_trade(t: dict, exit_price: float, exit_date: str, reason: str, ctx: dict) -> dict:
     sign = 1 if t["direction"] == "long" else -1
     risk = t["_risk_pts"]
     side_bps = ctx["cost_bps"]
     rolls = _months_between(t["entry_date"], exit_date) if ctx["kind"] != "cash" else 0
     cost_pts = (t["entry_price"] + exit_price) * side_bps / 1e4 + rolls * exit_price * ctx["roll_bps"] / 1e4
-    gross_pts = (exit_price - t["entry_price"]) * sign
+    gross_pts = (exit_price - t["entry_price"]) * sign - _contract_change(t, exit_date, ctx)
     t.update(exit_date=exit_date[:10], exit_price=round(exit_price, 2), exit_reason=reason, status="closed",
              pnl_r=round((gross_pts - cost_pts) / risk, 3))
     t["pnl_rupees"] = round((gross_pts - cost_pts) * ctx["pv"] * max(t["lots"] or 0, 1), 0) if ctx["pv"] else None
@@ -102,8 +115,9 @@ def _mark_open(t: dict, last_close: float, last_date: str, stop: float, ctx: dic
     sign = 1 if t["direction"] == "long" else -1
     risk = t["_risk_pts"]
     entry_cost = t["entry_price"] * ctx["cost_bps"] / 1e4
-    t.update(status="open", exit_date=None, exit_price=None, exit_reason=None, pnl_r=round(((last_close - t["entry_price"]) * sign - entry_cost) / risk, 3))
-    t["pnl_rupees"] = round(((last_close - t["entry_price"]) * sign - entry_cost) * ctx["pv"]
+    net = (last_close - t["entry_price"]) * sign - entry_cost - _contract_change(t, last_date, ctx)
+    t.update(status="open", exit_date=None, exit_price=None, exit_reason=None, pnl_r=round(net / risk, 3))
+    t["pnl_rupees"] = round(net * ctx["pv"]
                             * max(t["lots"] or 0, 1), 0) if ctx["pv"] else None
     t["extra"].update(last_close=round(last_close, 2), last_date=last_date[:10], stop_now=round(stop, 2))
     return _public(t)
@@ -690,7 +704,7 @@ def run_trades(key: str, p: dict, start: str | None = None, end: str | None = No
             states[symbol]["note"] = f"{len(bars)} daily bars stored — download research history"
         if max((len(x) for x in parts), default=0) < need:
             continue
-        ctx = _ctx(symbol)
+        ctx = {**_ctx(symbol), "rolls": Rolls(symbol)}
         micro = ((p.get("micro") or {}).get("contracts") or {}).get(symbol)
         if micro:   # 18 Dec 2026: traded in the smallest MCX contract; MCX costs and rolls unchanged
             ctx.update(pv=float(micro["value_per_point"]), contract=micro["name"])
