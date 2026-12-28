@@ -162,7 +162,7 @@ def _run_stocks() -> dict:
                 d.setdefault("x", None)
                 if d["x"] is None:
                     d["x"] = stk.indicators(d["bars"])
-                for sig in stk.find(key, d["bars"], d["x"], cfg):
+                for sig in stk.find(bcfg.rule_of(key, cfg), d["bars"], d["x"], cfg):
                     day = d["days"][sig["t"]]
                     if day in found:
                         found[day].append({"symbol": sym, "rank": sig["rank"], "sig": sig})
@@ -274,14 +274,16 @@ def today_view(today: str | None = None) -> dict:
     rows = trades()
     today = today or date.today().isoformat()
     done = [t for t in rows if t["status"] == "closed"]
-    labels = {k: s["label"] for k, s in bcfg.load()["strategies"].items()}
+    known = bcfg.load()["strategies"]
+    labels, copies = {k: s["label"] for k, s in known.items()}, {k for k, s in known.items() if s.get("copy_of")}
     session = max([today if any(t["exit_date"] == today or t["entry_date"] == today for t in rows) else "",
                    *(t["exit_date"] for t in done), *(t["entry_date"] or "" for t in rows)], default="") or None
     brief = lambda t: {**{k: t[k] for k in ("id", "strategy", "symbol", "status", "entry_date", "entry_price", "stop", "target", "exit_reason",   # noqa: E731
-                                            "pnl_r", "pnl_rupees")}, "label": labels.get(t["strategy"], t["strategy"])}
+                                            "pnl_r", "pnl_rupees")}, "label": labels.get(t["strategy"], t["strategy"]), "copy": t["strategy"] in copies}
     live = [t for t in rows if t["status"] == "open"]
-    total = stats(done)
+    own = [t for t in live if t["strategy"] not in copies]       # a test copy mostly holds the same trades: not in the totals
+    total = stats([t for t in done if t["strategy"] not in copies])
     return {"session": session, "open": [brief(t) for t in live], "waiting": [brief(t) for t in rows if t["status"] == "waiting"],
             "closed": [brief(t) for t in done if t["exit_date"] == session], "opened": [brief(t) for t in rows if session and t["entry_date"] == session],
-            "open_r": round(sum(t["pnl_r"] or 0 for t in live), 2), "open_rupees": sum(t["pnl_rupees"] or 0 for t in live),
+            "open_r": round(sum(t["pnl_r"] or 0 for t in own), 2), "open_rupees": sum(t["pnl_rupees"] or 0 for t in own), "open_n": len(own),
             "record": {k: total.get(k) for k in ("n", "win_rate", "avg_r", "total_r", "pnl_rupees")}}

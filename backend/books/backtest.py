@@ -95,13 +95,13 @@ def run_stocks(key: str, cfg: dict, start: str, end: str, data: StockData, progr
                 (every if setup == key else ordinary).append(t)
 
     for n, s in enumerate(data.stocks, 1):
-        trades(s, stk.find(key, s["bars"], s["x"], cfg), key)
+        trades(s, stk.find(bcfg.rule_of(key, cfg), s["bars"], s["x"], cfg), key)
         if n % 20 == 0:
             progress(f"{n}/{len(data.stocks)} stocks")
     if control and distances:
         distances.sort()
         for n, s in enumerate(data.stocks, 1):
-            trades(s, stk.ordinary(key, s["symbol"], s["bars"], s["x"]), "ordinary")
+            trades(s, stk.ordinary(bcfg.rule_of(key, cfg), s["symbol"], s["bars"], s["x"]), "ordinary")
             if n % 20 == 0:
                 progress(f"ordinary days {n}/{len(data.stocks)} stocks")
     picked, held = [], []

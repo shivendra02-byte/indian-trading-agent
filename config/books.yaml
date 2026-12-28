@@ -62,7 +62,7 @@ strategies:
     max_iv_pct: null
     avoid_events: true             # no RBI / Budget before the expiry
     take_profit_pct: 25            # % of the credit
-    stop_pct: 40
+    stop_pct: 25                   # 28 Dec 2026: was 40; at 25 +0.12R before and +0.17R after Sep 2025 (chosen after seeing it)
   calendar_spread:
     label: Calendar spread
     kind: options
@@ -97,7 +97,8 @@ strategies:
   second_entry:
     label: Second-entry pullback (High 2)
     kind: stocks
-    enabled: true
+    enabled: false                 # 28 Dec 2026: 1,814 trades +0.036R, losing since 2022; none of 17 changes passed
+    off_since: "28 Dec 2026"
     book: "Brooks, Trading Ranges (bar counting)"
     swing_bars: 20                 # the pullback starts from a 20-day high
     max_pullback_bars: 15
@@ -143,3 +144,17 @@ strategies:
     target_r: 2.0
     max_hold_days: 30
     exit: {mode: fixed}
+
+  # Test copies (28 Dec 2026): the strategy named in copy_of with the settings below changed. Own paper account and
+  # journal, shown next to it, not in the Today totals. Both were chosen after seeing the backtest, so only new trades count.
+  panic_quiet:
+    copy_of: panic_retest
+    label: Panic low, very quiet retest (test copy)
+    note: "Test copy of the panic low: the retest needs much quieter volume."
+    max_retest_volume: 0.7
+  breakout_tight:
+    copy_of: breakout_dip
+    label: Breakout from a tight range, then a dip (test copy)
+    note: "Test copy of the breakout: a tighter range and a stronger breakout candle."
+    max_range_atr: 6
+    min_body: 0.7

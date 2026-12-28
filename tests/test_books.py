@@ -391,6 +391,7 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
         cfg = bcfg.load()
         cfg["journal_start"] = self.day[150]
         cfg["strategies"]["first_touch"].update(gap_bars=5, enabled=True)
+        cfg["strategies"]["second_entry"]["enabled"] = True
         cfg["stocks"].update(max_open=4, max_new_per_day=1)
         bcfg.set_override(cfg)
         self.addCleanup(bcfg.set_override, None)
@@ -401,7 +402,7 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
             self.last = n + 1
             self.assertEqual({r["status"] for r in journal.run("stocks")["strategies"].values()}, {"ok"})
         total = 0
-        for key in stk.KEYS:
+        for key in bcfg.keys("stocks"):
             s, picked = bb.run(key, self.day[first], self.day[-1], None)
             mine = {(t["symbol"], t["signal_date"]): t for t in journal.trades(key) if t["status"] in ("open", "closed")}
             self.assertEqual(sorted(mine), sorted((t["symbol"], t["signal_date"]) for t in picked), key)
@@ -411,8 +412,11 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
             total += len(picked)
         self.assertGreater(total, 5)
         view = journal.today_view(self.day[-1])
+        copies = {k for k in bcfg.keys() if bcfg.strategy(k).get("copy_of")}
+        self.assertEqual({t["strategy"] for t in view["open"] if t["copy"]}, {t["strategy"] for t in view["open"]} & copies)
+        self.assertEqual(view["open_n"], sum(t["status"] == "open" and t["strategy"] not in copies for t in journal.trades()))
         self.assertEqual(len(view["open"]), sum(t["status"] == "open" for t in journal.trades()))
-        self.assertEqual(view["record"]["n"], sum(t["status"] == "closed" for t in journal.trades()))
+        self.assertEqual(view["record"]["n"], sum(t["status"] == "closed" and t["strategy"] not in copies for t in journal.trades()))
 
     def test_journal_equals_the_backtest_with_the_chart_settings_on(self):
         data = bcfg.load()
@@ -469,7 +473,7 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
     def test_auto_tune_needs_the_older_prices(self):
         from backend.autotune import runner
         with self.assertRaisesRegex(RuntimeError, "Download older prices"):
-            runner.run("second_entry", [{}], date(2016, 1, 1), date(2026, 12, 1))
+            runner.run("breakout_dip", [{}], date(2016, 1, 1), date(2026, 12, 1))
 
 
 class SensexRegimeTests(IsolatedStateTestCase, unittest.TestCase):
@@ -507,6 +511,20 @@ class UniverseTests(IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual([b["ts"] for b in universe.long_history(1)], ["2020-01-01", "2026-01-05"])
 
 
+class ReviewChangesTests(unittest.TestCase):
+    def test_changes_after_the_backtest_review(self):
+        """28 Dec 2026: second entry off, butterfly stop 25%, two test copies next to their originals."""
+        self.assertFalse(bcfg.strategy("second_entry")["enabled"])
+        self.assertEqual(bcfg.strategy("iron_butterfly")["stop_pct"], 25)
+        for key, base, change in (("panic_quiet", "panic_retest", {"max_retest_volume": 0.7}),
+                                  ("breakout_tight", "breakout_dip", {"max_range_atr": 6, "min_body": 0.7})):
+            a, b = bcfg.strategy(key), bcfg.strategy(base)
+            self.assertEqual({k: v for k, v in a.items() if k not in ("key", "label", "note", "copy_of")},
+                             {**{k: v for k, v in b.items() if k not in ("key", "label")}, **change})
+            self.assertEqual(bcfg.rule_of(key, a), base)
+            self.assertTrue(a["enabled"])
+
+
 class SectionTests(IsolatedStateTestCase, unittest.TestCase):
     def test_review_prompt_and_schedule(self):
         from backend.books import review
@@ -531,7 +549,7 @@ class SectionTests(IsolatedStateTestCase, unittest.TestCase):
                 conn.execute("INSERT INTO autotune_runs (status, params, results) VALUES ('done', ?, '{}')", (json.dumps({"strategies": [k]}),))
         self.assertEqual([r["id"] for r in engine.list_runs()], [1])
         self.assertEqual([r["id"] for r in engine.list_runs(group="books")], [2])
-        self.assertEqual(engine.active_strategies("books"), bcfg.keys(enabled_only=True))
+        self.assertEqual(engine.active_strategies("books"), [k for k in bcfg.keys(enabled_only=True) if not bcfg.strategy(k).get("copy_of")])
         self.assertNotIn("first_touch", engine.active_strategies("books"))
         section, e = promote.entry({"id": 4, "strategy": "first_touch", "label": "x", "change": {"exit.trail_atr": 2.0, "gap_bars": 30}})
         self.assertEqual(section, "books")
@@ -540,7 +558,9 @@ class SectionTests(IsolatedStateTestCase, unittest.TestCase):
         from backend import tuned
         self.assertEqual(tuned.parse(promote.new_file("", {"id": 4, "strategy": "first_touch", "label": "x", "change": {"gap_bars": 30}}))["books"][0]["set"],
                          {"gap_bars": 30})
-        for key in bcfg.keys():
+        for key in S.STRATEGIES:
+            if S.STRATEGIES[key]["kind"] != "books":
+                continue
             cfg, keys = bcfg.strategy(key), [v["key"] for v in S.STRATEGIES[key]["variants"]]
             self.assertEqual(set(S.STRATEGIES[key]["knobs"]) - set(cfg) - {k for k in S.STRATEGIES[key]["knobs"] if k.startswith("exit.")}, set())
             for v in S.STRATEGIES[key]["variants"]:
@@ -558,7 +578,9 @@ class SectionTests(IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual(client.get("/api/books/journal").json(), {"trades": []})
             self.assertEqual(client.get("/api/books/today").json()["open"], [])
             self.assertEqual(client.get("/api/autotune?group=books").json()["strategies"][0]["key"], "iron_butterfly")
-            self.assertEqual([s["key"] for s in got["strategies"] if s["off_since"]], ["first_touch"])
+            self.assertEqual([s["key"] for s in got["strategies"] if s["off_since"]], ["first_touch", "second_entry"])
+            self.assertEqual({s["key"]: s["copy_of"] for s in got["strategies"] if s["copy_of"]},
+                             {"panic_quiet": "panic_retest", "breakout_tight": "breakout_dip"})
             for key in ("nope", "first_touch"):                       # unknown, switched off
                 bad = client.post("/api/books/backtests", json={"strategies": [key]}, headers=csrf_headers(client))
                 self.assertEqual(bad.status_code, 400)

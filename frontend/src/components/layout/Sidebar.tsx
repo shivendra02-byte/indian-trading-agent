@@ -88,7 +88,7 @@ const navGroups: NavGroup[] = [
   {
     title: "STRATEGY FROM BOOKS",          // asked 28 Dec 2026: own journal, backtests, Auto-Tune and weekly review
     items: [
-      { href: "/books", label: "Strategy from Books", icon: Library, hint: "Six paper strategies from your books" },
+      { href: "/books", label: "Strategy from Books", icon: Library, hint: "Paper strategies from your books" },
     ],
   },
   {
