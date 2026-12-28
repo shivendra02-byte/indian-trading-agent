@@ -44,11 +44,11 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_leaders",
             "triangles",
+            "sweep_proxy",         # liquidity sweep back on the menu, 28 Dec 2026: the book is live
             "nifty_options_proxy")   # NIFTY option buying back as shadow, 21 Dec 2026
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nr7_proxy",
                     "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",
-                    "sweep_proxy",   # liquidity sweep: off the menu 23 Dec 2026 (the book itself is live, rules only)
                     # 24 Dec 2026 ("remove all not required options"): the finished one-off tests
                     "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2")
 _COMMON = [
@@ -240,7 +240,7 @@ LIMITATIONS = {
         "expired contracts cannot be downloaded; no F&O ban list, bid-ask spreads, lot sizing or results dates.",
         "Hourly history covers about 12 months. MCX is replayed separately (MCX replay, shadow setups).",
         "Each setup (trend sweep / range sweep) is its own book: one open trade per stock per setup.",
-        "R is before costs.",
+        "R is before costs except in the tables marked 'after costs'.",
         *_COMMON],
     "nifty_options_proxy": [
         "Results are in R on the NIFTY index (5-minute bars): the option's premium can't be replayed, because "
@@ -1970,6 +1970,7 @@ def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
     at its close (limit for ``entry_valid_bars`` bars) and followed on spot 1H bars with the
     stock-futures exit, up to ``max_hold_trading_days``. Each setup is its own book. Signal bars
     ending in the last 30 minutes are skipped, like the live scan."""
+    from backend.backtest.sweep_momentum import Momentum
     from backend.signals import liquidity_sweep
 
     p = _sweep_settings()
@@ -1988,6 +1989,7 @@ def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
             continue
         d_index = [b["ts"][:10] for b in daily]
         labels = label_series(daily)
+        momentum = Momentum(hourly)      # RSI divergence / falling ADX at each sweep (28 Dec 2026): noted, never a filter
         for direction in ("long", "short"):
             bars_to_check = sorted({w + x for w in liquidity_sweep.sweep_bars(hourly, direction, p)
                                     for x in range(reach + 1) if w + x < len(hourly)})
@@ -2028,7 +2030,8 @@ def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
                     rec.update(data="hourly", untested=None, book=f"{setup}:{stock['symbol']}",
                                level_kind=pat.get("level_kind"), depth_atr=pat.get("depth_atr"),
                                volume_sweep=pat.get("volume_sweep"), volume_reclaim=pat.get("volume_reclaim"),
-                               stop_type="beyond the sweep extreme", target_type=f"{p['target_r']:g}R")
+                               stop_type="beyond the sweep extreme", target_type=f"{p['target_r']:g}R",
+                               **momentum.tags(j, pat, direction))
                     trades.append(rec)
         if n % 10 == 0:
             progress(f"Liquidity sweep {n}/{len(symbols)} stocks")
@@ -2142,6 +2145,8 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"bottoms_round2": bottoms_round2_summary(trades)} if segment == "bottoms_round2" else {}),
         **({"premium": premium_summary([t for t in closed if not t.get("premium_book")]),
             "option_buying_v2": _v2_summary(closed_all, split_date)} if segment == "nifty_options_proxy" else {}),
+        **({"after_costs": after_costs(closed, segment, split_date),
+            "sweep_momentum": sweep_momentum_summary(trades_all, split_date)} if segment == "sweep_proxy" else {}),
         **({"after_costs": after_costs(closed, segment, split_date),
             "selection_gap": selection_gap(closed, segment, split_date)}
            if segment in ("stock_futures_proxy", "index_futures_proxy") else {}),
@@ -2290,6 +2295,11 @@ def run_volume_reclaim(*args, **kw) -> list[dict]:
 
 def triangles_summary(trades: list[dict], split_date: str | None) -> dict:
     from backend.backtest.triangles import summary
+    return summary(trades, split_date)
+
+
+def sweep_momentum_summary(trades: list[dict], split_date: str | None) -> dict | None:
+    from backend.backtest.sweep_momentum import summary
     return summary(trades, split_date)
 
 

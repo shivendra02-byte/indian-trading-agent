@@ -106,6 +106,12 @@ turning_points:
   1h: {max_hold_bars: 35, control_every: 60, split_date: "2026-06-01"}   # 35 bars = 5 sessions; ~1 year of history
   pass_bar: {min_trades: 50}       # in each period; and positive after costs and better than ordinary days in both, and above the luck margin
 
+# Liquidity sweep with fading momentum (asked 28 Dec 2026; backend/backtest/sweep_momentum.py, shown in the Rule
+# Backtest segment "sweep_proxy"). BACKTEST ONLY: the live sweep doesn't read it. The RSI divergence and ADX rules
+# are turning_points' above, unchanged. Set before the first run; don't change it on its result.
+sweep_momentum:
+  pass_bar: {min_trades: 100}      # and: positive after costs, and better than the sweeps left out, in both periods
+
 # Daily bottoms, round 2 (asked 23 Dec 2026; backend/backtest/bottoms_round2.py, Rule Backtest segment
 # "bottoms_round2"). BACKTEST ONLY. Round 1's best rule and five single changes to it, judged on 2016-2023, which no
 # version had been tested on. Everything not listed here comes from turning_points above. The dates, the list and

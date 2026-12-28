@@ -106,6 +106,7 @@ type Summary = {
   by_vol_state?: Record<string, Stats>;
   gap_stops_by_setup?: Record<string, Stats>;
   triangles?: Record<"ascending" | "descending", TriangleSide>;
+  sweep_momentum?: TriangleSide | null;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -136,6 +137,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — shadow (pullback wide retired)",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — shadow",
   triangles: "Ascending / descending triangle breakouts (daily, NIFTY 500) — on trial",
+  sweep_proxy: "Liquidity sweep 1H (stock futures, range) — live, no AI review",
   nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums — shadow",
 };
 
@@ -405,41 +407,52 @@ function GroupsTable({ groups }: { groups: Record<string, GroupStats> }) {
   );
 }
 
+function VersionsTable({ title, side }: { title: string; side: TriangleSide }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium">{title}</p>
+      <GroupsTable groups={side.groups} />
+      {side.checks.length === 0 ? (
+        <p className="text-xs text-amber-600">Set a split date to judge this: it has to work before and after it.</p>
+      ) : (
+        <div className="text-xs">
+          {Object.entries(side.verdicts).map(([name, ok]) => (
+            <p key={name} className={ok ? "font-medium text-emerald-600" : "font-medium text-red-600"}>
+              {name}: {ok ? "passes every check" : "does not pass"}
+            </p>
+          ))}
+          <ul className="pl-4">
+            {side.checks.map((c) => (
+              <li key={c.check}>{c.ok ? "✓" : "✗"} {c.check}: {c.result}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {side.notes.map((n) => (
+        <p key={n} className="text-xs text-muted-foreground">{n}</p>
+      ))}
+    </div>
+  );
+}
+
 function TrianglesTable({ v }: { v: Record<"ascending" | "descending", TriangleSide> }) {
   return (
     <div className="space-y-4">
-      {(["ascending", "descending"] as const).map((k) => {
-        const side = v[k];
-        return (
-          <div key={k} className="space-y-2">
-            <p className="text-xs font-medium">
-              {k === "ascending" ? "Ascending triangles (buy)" : "Descending triangles (short, F&O stocks)"} against ordinary breakouts, after costs
-            </p>
-            <GroupsTable groups={side.groups} />
-            {side.checks.length === 0 ? (
-              <p className="text-xs text-amber-600">Set a split date to judge this: it has to work before and after it.</p>
-            ) : (
-              <div className="text-xs">
-                {Object.entries(side.verdicts).map(([name, ok]) => (
-                  <p key={name} className={ok ? "font-medium text-emerald-600" : "font-medium text-red-600"}>
-                    {name}: {ok ? "passes every check" : "does not pass"}
-                  </p>
-                ))}
-                <ul className="pl-4">
-                  {side.checks.map((c) => (
-                    <li key={c.check}>{c.ok ? "✓" : "✗"} {c.check}: {c.result}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {side.notes.map((n) => (
-              <p key={n} className="text-xs text-muted-foreground">{n}</p>
-            ))}
-          </div>
-        );
-      })}
+      <VersionsTable title="Ascending triangles (buy) against ordinary breakouts, after costs" side={v.ascending} />
+      <VersionsTable title="Descending triangles (short, F&O stocks) against ordinary breakouts, after costs" side={v.descending} />
       <p className="text-xs text-muted-foreground">
         “Breakout” buys (shorts) the session after the first close beyond the line, as the evening scan does. “Return to the line” waits for price to come back to it first. “± luck” is how far an average could move by chance alone.
+      </p>
+    </div>
+  );
+}
+
+function SweepMomentum({ v }: { v: TriangleSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="Does fading momentum make a sweep better? After costs" side={v} />
+      <p className="text-xs text-muted-foreground">
+        RSI divergence: price went beyond an earlier low (high) but RSI did not. Falling ADX: at least 20 and lower for two bars in a row. A filter that passes with an average smaller than its “± luck” could still be chance.
       </p>
     </div>
   );
@@ -506,6 +519,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
           </div>
         )}
         {s.triangles && <TrianglesTable v={s.triangles} />}
+        {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
         {s.by_score_band && Object.keys(s.by_score_band).length > 0 && (
