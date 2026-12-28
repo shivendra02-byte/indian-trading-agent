@@ -2,7 +2,7 @@
 
 import json
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest import mock
 
 from tests._support import BeforeDec8, IsolatedStateTestCase
@@ -102,6 +102,23 @@ class PanelTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(limit_block(NOW.date(), "stock_futures"), "open position limit reached (10/10)")
         self.assertEqual(limit_block(NOW.date(), "mcx"), "open position limit reached (10/10)")   # same F&O book
         self.assertIsNone(limit_block(NOW.date(), "cash_swing"))                                # own book (2)
+
+    def test_weekly_loss_stops_new_trades_until_monday(self):
+        from backend.journal.panel import limit_block
+        from backend.journal.store import update_record
+        monday = NOW.date()
+        self.assertEqual(monday.weekday(), 0)
+        closed = {"decision": "approved", "track_status": "closed"}
+        for i, (day, rupees) in enumerate((("2026-11-23", -15000), ("2026-11-24", -15000), ("2026-11-25", -9999))):
+            update_record(self.add(f"W{i}", signal_date="2026-11-16")["id"],
+                          {**closed, "exit_ts": f"{day}T12:15:00", "pnl_rupees": rupees})
+        friday = monday + timedelta(days=4)
+        self.assertIsNone(limit_block(friday, "stock_futures"))                               # ₹39,999 of ₹40,000
+        update_record(self.add("W3", signal_date="2026-11-16")["id"],
+                      {**closed, "exit_ts": "2026-11-26T12:15:00", "pnl_rupees": -1})
+        self.assertIn("weekly loss stop hit", limit_block(friday, "stock_futures"))
+        self.assertIn("weekly loss stop hit", limit_block(friday, "cash_swing"))              # every book
+        self.assertIsNone(limit_block(monday + timedelta(days=7), "stock_futures"))           # a new week
 
     def test_live_risk_limits(self):
         from backend.decision.config import get_config

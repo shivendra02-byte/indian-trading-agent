@@ -5,6 +5,7 @@ import { Loader2, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   addMyTrade,
+  checkMyTrade,
   closeMyTrade,
   deleteMyTrade,
   getMyTradeContracts,
@@ -55,6 +56,7 @@ type Trade = {
 };
 type Settings = { interval: string; trail_atr: number; breakeven_at_r: number; trail_start_r: number };
 type ListResponse = { trades: Trade[]; settings: Settings };
+type Check = { risk_rupees: number; risk_pct: number; stop_atr: number | null; warnings: string[] };
 type Contract = { contract: string; expiry: string; lot_size: number; active: boolean; point_value: number };
 
 const STAGE: Record<string, string> = {
@@ -139,23 +141,39 @@ export default function MyTradesPage() {
     loadContracts(symbol, exchange);
   };
 
+  const payload: MyTradeInput = {
+    symbol: form.symbol,
+    exchange: form.exchange,
+    contract: form.contract || undefined,
+    direction: form.direction,
+    lots: Number(form.lots),
+    entry_price: Number(form.entry_price),
+    entry_time: form.entry_time || undefined,
+    initial_stop: Number(form.initial_stop),
+    target: form.target ? Number(form.target) : null,
+    interval: form.exchange === "MCX" ? "60minute" : form.interval,
+    trail_atr: form.trail_atr ? Number(form.trail_atr) : undefined,
+    note: form.note || undefined,
+  };
+
+  // Risk, stop distance and overlap, shown before the trade is added (28 Dec 2026).
+  const ready = !!form.contract && Number(form.entry_price) > 0 && Number(form.initial_stop) > 0 && Number(form.lots) > 0;
+  const checkKey = ready ? JSON.stringify(payload) : "";
+  const [check, setCheck] = useState<{ key: string; result: Check } | null>(null);
+  useEffect(() => {
+    if (!checkKey) return;
+    const timer = setTimeout(() => {
+      checkMyTrade(JSON.parse(checkKey) as MyTradeInput)
+        .then((res) => setCheck({ key: checkKey, result: res as Check }))
+        .catch(() => setCheck(null)); // an incomplete entry is explained when you press Add
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [checkKey]);
+  const shown = check && check.key === checkKey ? check.result : null;
+
   const submit = async () => {
     setSaving(true);
     try {
-      const payload: MyTradeInput = {
-        symbol: form.symbol,
-        exchange: form.exchange,
-        contract: form.contract || undefined,
-        direction: form.direction,
-        lots: Number(form.lots),
-        entry_price: Number(form.entry_price),
-        entry_time: form.entry_time || undefined,
-        initial_stop: Number(form.initial_stop),
-        target: form.target ? Number(form.target) : null,
-        interval: form.exchange === "MCX" ? "60minute" : form.interval,
-        trail_atr: form.trail_atr ? Number(form.trail_atr) : undefined,
-        note: form.note || undefined,
-      };
       const t = (await addMyTrade(payload)) as Trade;
       toast.success(`${t.contract} ${t.direction} added, stop ${fmt(t.current_stop)}`);
       if (t.data_note) toast.warning(t.data_note);
@@ -327,6 +345,23 @@ export default function MyTradesPage() {
               {saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Plus className="mr-1 h-4 w-4" />} Add trade
             </Button>
           </div>
+          {shown && (
+            <div
+              className={`rounded border px-3 py-2 ${shown.warnings.length ? "border-amber-500/50 bg-amber-500/10" : "text-muted-foreground"}`}
+              role="status"
+            >
+              <p>
+                If the stop is hit you lose <b>₹{fmt(shown.risk_rupees, 0)}</b> ({fmt(shown.risk_pct)}% of your capital).
+              </p>
+              {shown.warnings.length > 0 && (
+                <ul className="mt-1 list-disc space-y-1 pl-5">
+                  {shown.warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

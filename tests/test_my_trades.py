@@ -102,6 +102,33 @@ class StoreTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual((closed["status"], closed["realised_r"], closed["realised_pnl"]), ("closed", 1.12, 4500.0))
         self.assertEqual(my_trades.open_contracts(), [])
 
+    def test_check_before_adding(self):
+        """28 Dec 2026: over the 1% limit, a stop inside one bar's normal move, and the same bet twice."""
+        from backend import my_trades
+        rows = [{"contract": f"{s}27JANFUT", "expiry": "2027-01-05", "lot_size": 1, "instrument_token": n,
+                 "active": True, "point_value": p} for s, n, p in (("GOLDM", 1, 10), ("SILVERM", 2, 5))]
+        history = hourly([(100, 1100, 100, 600)] * 20, start=datetime(2026, 11, 20, 9, 15))     # ATR 1,000
+        when = {"entry_time": "2026-11-23T10:05", "exchange": "MCX", "direction": "long", "lots": 1}
+        gold = {**when, "symbol": "GOLDM", "entry_price": 124600}
+        with mock.patch("backend.marketdata.candles.get_candles", return_value=history):
+            ok = my_trades.check({**gold, "initial_stop": 123600}, rows[:1])                    # exactly 1%, 1 ATR
+            self.assertEqual((ok["risk_rupees"], ok["stop_atr"], ok["warnings"]), (10000, 1.0, []))
+            wide = my_trades.check({**gold, "initial_stop": 123000}, rows[:1])
+            self.assertEqual((wide["risk_pct"], wide["max_lots"], len(wide["warnings"])), (1.6, 0, 1))
+            self.assertIn("even one lot is over it", wide["warnings"][0])
+            tight = my_trades.check({**gold, "initial_stop": 124430, "lots": 8}, rows[:1])
+            self.assertIn("the most is 5 lots", tight["warnings"][0])
+            self.assertIn("Normal movement can hit it", tight["warnings"][1])
+            my_trades.add_trade({**gold, "initial_stop": 123600}, rows[:1], fetch=False)
+            silver = {**when, "symbol": "SILVERM", "entry_price": 151500, "initial_stop": 150400}
+            both = my_trades.check(silver, rows[1:])
+            self.assertEqual(len(both["warnings"]), 1)
+            self.assertIn("already long in GOLDM (gold and silver usually move together)", both["warnings"][0])
+            short = my_trades.check({**silver, "direction": "short", "initial_stop": 152600}, rows[1:])
+            self.assertEqual(short["warnings"], [])
+            with self.assertRaises(ValueError):
+                my_trades.check({**gold, "initial_stop": 125000}, rows[:1])
+
     def test_api(self):
         with fresh_test_client() as client:
             login(client)
@@ -116,7 +143,13 @@ class StoreTests(IsolatedStateTestCase, unittest.TestCase):
                                                           "entry_price": 100, "initial_stop": 97},
                                   headers=csrf_headers(client))
                 self.assertEqual(bad.status_code, 400)
+                checked = client.post("/api/my-trades/check", json={"symbol": "RELIANCE", "direction": "short", "lots": 9,
+                                                                    "entry_price": 100, "initial_stop": 103,
+                                                                    "entry_time": "2026-11-23T10:05"},
+                                      headers=csrf_headers(client))
+                self.assertEqual((checked.status_code, checked.json()["max_lots"]), (200, 6), checked.text)
                 listed = client.get("/api/my-trades").json()
+                self.assertEqual(len(listed["trades"]), 1)                 # a check adds nothing
                 self.assertEqual(listed["trades"][0]["contract"], "RELIANCE26DECFUT")
                 self.assertEqual(listed["settings"]["trail_atr"], 2.0)
             tid = r.json()["id"]

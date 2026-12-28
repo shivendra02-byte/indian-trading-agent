@@ -300,6 +300,7 @@ export const listMyTrades = () => fetchAPI(`/api/my-trades`);
 export const getMyTradeContracts = (symbol: string, exchange: "NFO" | "BFO" | "MCX") =>
   fetchAPI(`/api/my-trades/contracts?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}`);
 export const addMyTrade = (data: MyTradeInput) => fetchAPI(`/api/my-trades`, { method: "POST", body: JSON.stringify(data) });
+export const checkMyTrade = (data: MyTradeInput) => fetchAPI(`/api/my-trades/check`, { method: "POST", body: JSON.stringify(data) });
 export const refreshMyTrades = () => fetchAPI(`/api/my-trades/refresh`, { method: "POST" });
 export const closeMyTrade = (id: number, exit_price: number) =>
   fetchAPI(`/api/my-trades/${id}/close`, { method: "POST", body: JSON.stringify({ exit_price }) });

@@ -53,6 +53,15 @@ def add(data: TradeRequest):
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.post("/check")
+def check(data: TradeRequest):
+    """Risk, stop distance and overlap of a trade before it is added. Warnings only."""
+    try:
+        return my_trades.check(data.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.post("/refresh")
 def refresh():
     """Recalculate: fetch each open trade's bars from Kite, then re-follow it."""

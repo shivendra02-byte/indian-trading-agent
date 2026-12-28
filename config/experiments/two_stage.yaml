@@ -42,8 +42,8 @@ global:
     max_ai_evaluations_day: 5
   drawdown:
     daily_loss_pct: 2.0            # stop new trades for the day
-    weekly_loss_pct: 4.0           # half size next week
-    peak_drawdown_pct: 10.0        # pause everything; manual review
+    weekly_loss_pct: 4.0           # stop new trades for the rest of the week
+    peak_drawdown_pct: 10.0        # not enforced: review by hand
   scoring:
     min_shortlist_score: 60
     min_rr: 2.0

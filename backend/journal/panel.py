@@ -202,7 +202,7 @@ def _counted(where: str) -> tuple[str, tuple]:
 
 def limit_block(today: date, segment: str = "stock_futures", new_risk_pct: float | None = None) -> str | None:
     """Why no new trade can be approved in ``segment``'s book right now, or None.
-    Trades per day/week and the daily loss stop count every book; open positions and
+    Trades per day/week and the daily and weekly loss stops count every book; open positions and
     open risk count the trade's own book (F&O: ``global.risk``; cash swing / cup &
     handle: their instrument block's ``max_open_positions`` / ``max_open_risk_pct`` /
     ``max_new_trades_day`` when set)."""
@@ -250,6 +250,12 @@ def limit_block(today: date, segment: str = "stock_futures", new_risk_pct: float
     stop = g.capital * g.drawdown.daily_loss_pct / 100
     if realised <= -stop:
         return f"daily loss stop hit (₹{realised:,.0f})"
+    with get_db() as conn:                 # 28 Dec 2026: the weekly limit was in the settings but never checked
+        week = conn.execute("SELECT COALESCE(SUM(pnl_rupees), 0) FROM trade_journal WHERE decision = ? "
+                            "AND track_status = 'closed' AND substr(exit_ts, 1, 10) BETWEEN ? AND ?",
+                            (APPROVED, week_start.isoformat(), today.isoformat())).fetchone()[0]
+    if week <= -g.capital * g.drawdown.weekly_loss_pct / 100:
+        return f"weekly loss stop hit (₹{week:,.0f}); new trades start again on Monday"
     return None
 
 

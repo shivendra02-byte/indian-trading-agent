@@ -41,8 +41,8 @@ global:
     one_open_trade_per_instrument: true   # agreed 22 Nov 2026: no stacking signals on an open position
   drawdown:
     daily_loss_pct: 2.0            # stop new trades for the day
-    weekly_loss_pct: 4.0           # half size next week
-    peak_drawdown_pct: 10.0        # pause everything; manual review
+    weekly_loss_pct: 4.0           # stop new trades for the rest of the week
+    peak_drawdown_pct: 10.0        # not enforced: review by hand
   scoring:
     min_shortlist_score: 60
     min_rr: 2.0
@@ -185,6 +185,7 @@ global:
     trail_start_r: 1.0             # then trail 2 ATR behind the best close
     trail_atr: 2.0
     notify_telegram: true          # Telegram when the stop moves or is hit
+    warn_stop_atr: 1.0             # the check before you add a trade warns when the stop is closer than this many ATR
   ideas: {enabled: false}         # ideas tracker retired 11 Dec 2026 (records and page kept)
   divergence:                      # RSI divergence alerts on daily bars, information only (asked 22 Nov 2026)
     enabled: false                 # retired 11 Dec 2026 with the alerts section
