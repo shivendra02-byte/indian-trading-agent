@@ -461,9 +461,12 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         if sweep_cfg:   # liquidity sweep + reclaim (shadow, 14 Dec 2026; stock futures + MCX, no index futures)
             # range fade: the instrument's own regime (MCX: the commodity's, NSE: the stock's daily)
             own = regime["regime"] if seg == "mcx" else (current_regime(daily)["regime"] if daily else None)
-            candidates += liquidity_sweep.candidates(hourly, daily, sweep_cfg, directions=tuple(icfg.directions),
-                                                     own_regime=own, regime=regime["regime"] if regime else None,
-                                                     nse=exchange == NSE)
+            sweeps = liquidity_sweep.candidates(hourly, daily, sweep_cfg, directions=tuple(icfg.directions),
+                                                own_regime=own, regime=regime["regime"] if regime else None,
+                                                nse=exchange == NSE)
+            for c in sweeps:   # its own exit (28 Dec 2026: no early exit), kept with the journal record
+                c["exit_rule"] = liquidity_sweep.exit_rule(seg, sweep_cfg)
+            candidates += sweeps
         vol_on = volatility.applies(seg)
         if vol_on:
             if exchange == NSE:   # the stock / index's own daily state; NIFTY's as the market
@@ -660,6 +663,6 @@ def _journal_row(r: dict, day: date, bar_start: datetime, fill_until: datetime, 
                                          "daily_context", "context_risk_mult", "regime_timeframe",
                                          "vol", "vol_size_mult", "size_mult",
                                          "near_miss", "penalties", "score_before_penalties", "second_trade",
-                                         "rs_rank")},
+                                         "rs_rank")} | ({"exit_rule": r["exit_rule"]} if r.get("exit_rule") else {}),
         "stages": r.get("stages"), "rule_version": r.get("rule_version"),
     }

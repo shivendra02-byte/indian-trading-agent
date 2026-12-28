@@ -23,7 +23,9 @@ little through a level many traders watch (where their stops sit) and closing ba
      ``range_regimes`` (SIDEWAYS).
 7. **Levels of the trade.** Stop beyond the sweep extreme ± ``stop_buffer_atr`` 1H ATR (at least
    ``min_stop_atr``, rejected wider than ``max_stop_atr``); target ``target_r`` R; then the
-   book's own exit (breakeven at 1R, trail) — MCX keeps its 3-day time stop.
+   book's own exit (breakeven at 1R, trail) — MCX keeps its 3-day time stop. ``early_exit: false``
+   leaves the book's early exit out. A stop closer than ``min_stop_pct`` % of the entry is not a trade
+   but stays trackable (28 Dec 2026: charges and ordinary moves eat such trades).
 8. **News.** NSE: no signal on an RBI / Budget day (``skip_event_days``); MCX: the hourly scan's
    US data windows already block entries (CPI / FOMC / EIA).
 
@@ -49,6 +51,7 @@ DEFAULTS = {
     "entry": "reclaim",
     "trend_ema_fast": 20, "trend_ema_slow": 50, "range_regimes": ["SIDEWAYS"],
     "atr_period": 14, "stop_buffer_atr": 0.25, "min_stop_atr": 0.5, "max_stop_atr": 3.0,
+    "min_stop_pct": 0.0, "early_exit": True,
     "target_r": 2.0, "max_hold_trading_days": 5, "min_daily_bars": 60, "skip_event_days": True,
 }
 VOLUME_MODES = ("none", "sweep", "reclaim")
@@ -75,6 +78,13 @@ def config_for(instrument_extra: dict | None) -> dict | None:
     """``instruments.<stock_futures|mcx>.liquidity_sweep`` when enabled, else None."""
     block = (instrument_extra or {}).get("liquidity_sweep")
     return params(block) if block and block.get("enabled") else None
+
+
+def exit_rule(segment: str, p: dict) -> dict:
+    """The book's exit rule, without its early exit when ``early_exit`` is off."""
+    from backend.decision.config import exit_rule_for, without_early_exit
+    rule = exit_rule_for(segment)
+    return rule if p["early_exit"] else without_early_exit(rule)
 
 
 def _levels(hourly: Sequence[dict], before: int, s: int, p: dict) -> list[dict]:
@@ -306,6 +316,11 @@ def build(hourly: Sequence[dict], daily: Sequence[dict], setup: str, direction: 
                     "depth_atr": round(sw["depth_atr"], 2), "volume_sweep": round(vol_sweep, 2),
                     "volume_reclaim": round(vol_reclaim, 2), "volume_rule": p["volume"], "entry_rule": p["entry"]},
     })
+    stop_pct = 100 * risk / entry
+    if stop_pct < p["min_stop_pct"]:         # tracked for comparison, never shortlisted or alerted
+        why = f"stop only {stop_pct:.2f}% away (minimum {p['min_stop_pct']:g}%)"
+        row.update(valid=False, reject_reason=why)
+        row["stages"].append(stage("construction", "fail", why))
     return row
 
 

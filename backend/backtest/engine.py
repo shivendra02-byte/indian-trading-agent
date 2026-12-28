@@ -563,7 +563,7 @@ def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segme
     ``hourly`` False: the bars are not 1H, so the 1H early exit is left out (18 Dec 2026)."""
     from backend.decision.config import without_early_exit
     keep = (lambda r: r) if hourly else without_early_exit
-    out = _simulate_rule(c, path, fill_until, time_stop, keep(exit_rule_for(segment)))
+    out = _simulate_rule(c, path, fill_until, time_stop, keep(c.get("exit_rule") or exit_rule_for(segment)))
     if variants := EXIT_VARIANTS.get():
         out["alt"] = {name: {k: r.get(k) for k in _ALT_KEYS} for name, rule in variants.items()
                       for r in [_simulate_rule(c, path, fill_until, time_stop, keep(rule))]}
@@ -2017,6 +2017,9 @@ def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
                         funnel.add(f"{setup} rejected: " + _reason_key(c.get("reject_reason")))
                         continue
                     funnel.add(f"{setup} triggered")
+                    if not c["valid"]:
+                        funnel.add(f"{setup} tracked only: " + _reason_key(c["reject_reason"]))
+                    c["exit_rule"] = liquidity_sweep.exit_rule("stock_futures", p)
                     trigger_day = date.fromisoformat(day)
                     hold = [trigger_day] + _next_days(trigger_day, c["max_hold_trading_days"] - 1)
                     path = mark_eod([x for x in hourly[j + 1:] if x["ts"][:10] <= hold[-1].isoformat()])
