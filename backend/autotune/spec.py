@@ -309,9 +309,17 @@ STRATEGIES: dict[str, dict] = {
                   "stop_line_atr": (0.5, 3.0), "max_stop_pct": (4.0, 15.0), "target_r": (1.5, 5.0), "min_rr": (1.0, 3.0),
                   "max_hold_trading_days": (5, 60), "short_max_hold_days": (5, 20)}},
 }
-INTEGER = {"min_bars", "max_bars", "max_hold_trading_days", "short_max_hold_days", "structure_bars", "top_n", "bottom_n", "box_bars", "lookback_days", "early_exit_bars", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
+
+
+def group_of(key: str) -> str:
+    """"books" for the strategies of the "Strategy from Books" page, else "live"."""
+    return (STRATEGIES.get(key) or {}).get("group", "live")
+
+
+INTEGER = {"gap_bars", "confirm_days", "entry_number", "swing_bars", "max_pullback_bars", "retest_bars", "dip_bars", "min_days", "max_days",
+           "far_min_days", "min_bars", "max_bars", "max_hold_trading_days", "short_max_hold_days", "structure_bars", "top_n", "bottom_n", "box_bars", "lookback_days", "early_exit_bars", "max_hold_days", "fast", "slow", "block_days", "blocks", "pullback_bars", "skip_days",
            "trigger_lookback", "range_bars", "lookback", "reclaim_bars", "touch_bars"}
-_EXIT_WORDS = {"max_hold_trading_days", "short_max_hold_days", "stop_line_atr", "stop_buffer_atr", "early_exit_bars", "early_exit_min_r", "stop_atr", "target_r", "trail", "trail_atr", "breakeven_at_r", "step_atr", "step_move_atr", "step_trail_r",
+_EXIT_WORDS = {"stop_pct", "min_stop_atr", "max_hold_trading_days", "short_max_hold_days", "stop_line_atr", "stop_buffer_atr", "early_exit_bars", "early_exit_min_r", "stop_atr", "target_r", "trail", "trail_atr", "breakeven_at_r", "step_atr", "step_move_atr", "step_trail_r",
                "take_profit_pct", "stop_multiple", "max_hold_days", "stop", "min_stop_daily_atr"}
 
 
@@ -447,3 +455,8 @@ def overrides(key: str, change: dict, live_rule: dict | None = None) -> dict:
     if rule:
         out[f"{spec['block']}.exit_management"] = rule
     return out
+
+
+from backend.autotune.spec_books import STRATEGIES as _BOOK_STRATEGIES  # noqa: E402 - needs the helpers above
+
+STRATEGIES.update(_BOOK_STRATEGIES)

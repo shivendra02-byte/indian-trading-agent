@@ -38,6 +38,7 @@ import {
   ChevronDown,
   ChevronRight,
   Image as ImageIcon,
+  Library,
 } from "lucide-react";
 
 type NavItem = {
@@ -83,6 +84,12 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads", status: "live" },
       { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option buying (shadow), history, IV" },
+    ],
+  },
+  {
+    title: "STRATEGY FROM BOOKS",          // asked 28 Dec 2026: own journal, backtests, Auto-Tune and weekly review
+    items: [
+      { href: "/books", label: "Strategy from Books", icon: Library, hint: "Six paper strategies from your books" },
     ],
   },
   {

@@ -1,0 +1,143 @@
+# "Strategy from Books" (asked 28 Dec 2026): six strategies taken from the trading books the owner shared.
+# backend/books/, page /books. PAPER ONLY: own journal (table book_trades), no Telegram, no AI review per trade,
+# nothing in the live books, limits or Today's P&L. Kept apart from decision_engine.yaml, so rule_version never moves.
+#
+# The books give ideas, not numbers. Every number below is ours and was fixed before the first backtest.
+
+version: 1
+journal_start: "2026-12-28"        # signals from this day on are journaled
+catch_up_days: 5                   # sessions the evening run goes back for when it missed some
+min_coverage: 0.8                  # share of the stocks that must have the day's bar before the day is processed
+
+universe:                          # NIFTY 200
+  index: "NIFTY 200"
+  min_symbols: 180
+  refresh_days: 28
+  urls:
+    - "https://nsearchives.nseindia.com/content/indices/ind_nifty200list.csv"
+    - "https://niftyindices.com/IndexConstituent/ind_nifty200list.csv"
+
+stocks:                            # shared by the four stock strategies; each has its own paper account
+  capital: 1000000
+  risk_pct: 0.5                    # 1R = Rs 5,000
+  max_position_pct: 10             # at most Rs 1 lakh in one stock
+  max_open: 10
+  max_new_per_day: 3               # the highest-ranked signals of an evening
+  max_entry_gap_days: 7            # no trade across a longer hole in the prices
+
+options:                           # shared by the two option strategies; each has its own paper account
+  capital: 1000000
+  risk_pct: 1.0                    # lots so that the loss at the stop is at most 1% ...
+  one_lot_max_risk_pct: 1.5        # ... but 1 lot is allowed up to 1.5%
+  max_loss_pct: 4.0                # the most a position can lose
+  min_volume: 1                    # every leg must have traded on the entry day
+
+pass_bar:                          # judged once per backtest; fixed before the first run
+  min_trades: 50                   # after the split
+  min_trades_options: 30
+  min_profit_factor: 1.2
+
+backtest:                          # the page's default dates
+  stocks: {start: "2016-01-01", split: "2022-01-01"}
+  options: {start: "2024-06-01", split: "2025-09-01"}
+
+review:
+  enabled: true                    # Saturday from 08:45; one AI call a week
+  min_trades: 30
+
+strategies:
+  iron_butterfly:
+    label: Iron butterfly
+    kind: options
+    enabled: true
+    book: "Danes, Options Trading Strategies"
+    symbols: [NIFTY, SENSEX]
+    regimes: [SIDEWAYS]            # the index's daily regime, known before the entry day
+    min_days: 5                    # calendar days to the weekly expiry that is sold
+    max_days: 9
+    wing_pct: 2.0                  # bought legs 2% of the index away
+    max_vix: 22
+    min_iv_pct: null               # IV percentile at least (null = off)
+    max_iv_pct: null
+    avoid_events: true             # no RBI / Budget before the expiry
+    take_profit_pct: 25            # % of the credit
+    stop_pct: 40
+  calendar_spread:
+    label: Calendar spread
+    kind: options
+    enabled: true
+    book: "Danes, Options Trading Strategies"
+    symbols: [NIFTY, SENSEX]
+    regimes: [SIDEWAYS]
+    min_days: 5
+    max_days: 9
+    far_min_days: 14               # the bought monthly expiry is at least this many days after the sold weekly
+    max_vix: 18
+    min_iv_pct: null
+    max_iv_pct: 50                 # only when options are cheaper than usual
+    avoid_events: true
+    take_profit_pct: 25            # % of the debit
+    stop_pct: 30
+  first_touch:
+    label: First touch of the 20-day average
+    kind: stocks
+    enabled: true
+    book: "Brooks, Trading Ranges (20 gap bars)"
+    gap_bars: 20                   # days in a row the whole bar stayed above the 20-day average
+    max_climax_atr: 5              # not after a close more than 5 ATR above that average (too steep)
+    confirm_days: 3                # then a close above the previous day's high within 3 days
+    stop_buffer_atr: 0.25
+    min_stop_atr: 1.0
+    max_stop_pct: 8.0
+    target_r: 2.0
+    max_hold_days: 20
+    exit: {mode: fixed}
+  second_entry:
+    label: Second-entry pullback (High 2)
+    kind: stocks
+    enabled: true
+    book: "Brooks, Trading Ranges (bar counting)"
+    swing_bars: 20                 # the pullback starts from a 20-day high
+    max_pullback_bars: 15
+    entry_number: 2                # skip the first bounce, buy the second
+    touch_atr: 0.5                 # the dip comes within 0.5 ATR of the 20-day average
+    stop_buffer_atr: 0.25
+    min_stop_atr: 1.0
+    max_stop_pct: 8.0
+    target_r: 2.0
+    max_hold_days: 20
+    exit: {mode: fixed}
+  panic_retest:
+    label: Panic low, then a quiet retest
+    kind: stocks
+    enabled: true
+    book: "Coulling, Volume Price Analysis"
+    fall_atr: 4                    # the panic low is at least 4 ATR below the 20-day high
+    panic_volume: 2.5              # x the 50-day average volume
+    min_wick: 0.5                  # lower wick at least half of the candle
+    retest_bars: 15
+    retest_atr: 0.5                # the retest comes within 0.5 ATR of the panic low
+    max_retest_volume: 1.0         # on no more than average volume
+    stop_buffer_atr: 0.25
+    min_stop_atr: 1.0
+    max_stop_pct: 10.0
+    target_r: 2.0
+    max_hold_days: 20
+    exit: {mode: fixed}
+  breakout_dip:
+    label: Breakout, then a small pullback
+    kind: stocks
+    enabled: true
+    book: "Brooks, Trading Ranges / Coulling, Volume Price Analysis"
+    range_bars: 30
+    max_range_atr: 8               # the range before the breakout is at most 8 ATR high
+    breakout_volume: 1.5
+    min_body: 0.5
+    dip_bars: 5                    # a dip and a new push up within 5 days
+    hold_atr: 0.25                 # lows stay above the old range top (0.25 ATR of slack)
+    stop_buffer_atr: 0.25
+    min_stop_atr: 1.0
+    max_stop_pct: 8.0
+    target_r: 2.0
+    max_hold_days: 30
+    exit: {mode: fixed}

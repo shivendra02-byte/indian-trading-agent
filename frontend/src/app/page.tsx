@@ -14,6 +14,7 @@ import { ConcentrationWidget } from "@/components/dashboard/ConcentrationWidget"
 import { RegimeBadge } from "@/components/dashboard/RegimeBadge";
 import { TodayPnl } from "@/components/dashboard/TodayPnl";
 import { Triangles } from "@/components/dashboard/Triangles";
+import { BooksToday } from "@/components/dashboard/BooksToday";
 import { SystemPerformance } from "@/components/dashboard/SystemPerformance";
 import { useStoredValue } from "@/lib/stored";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -91,6 +92,9 @@ export default function DashboardPage() {
 
       {/* Triangle shortlist and breakout trades, NIFTY 500, on trial (asked 24 Dec 2026) */}
       <Triangles />
+
+      {/* Paper trades of the strategies from the books (asked 28 Dec 2026) */}
+      <BooksToday />
 
       {/* How the system has done so far: numbers + running total (asked 17 Dec 2026) */}
       <SystemPerformance />

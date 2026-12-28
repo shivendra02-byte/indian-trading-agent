@@ -338,7 +338,7 @@ class WalkViewTests(unittest.TestCase):
 
 class DroppedStrategiesTests(unittest.TestCase):
     def test_eight_strategies_and_credit_versions_around_12(self):
-        self.assertEqual(len(S.STRATEGIES), 8)
+        self.assertEqual(sum(S.group_of(k) == "live" for k in S.STRATEGIES), 8)      # the book strategies have their own page
         self.assertNotIn("sweep_trend", S.STRATEGIES)
         self.assertNotIn("pullback_wide", S.STRATEGIES)
         credit = {v["key"]: v["set"]["min_credit_ratio_single"] for v in S.STRATEGIES["trend_spreads"]["variants"]
@@ -355,7 +355,7 @@ class SpecTests(unittest.TestCase):
             keys = [v["key"] for v in s["variants"]]
             for v in s["variants"]:
                 self.assertTrue(v.get("neighbour") is None or v["neighbour"] in keys, (key, v))
-                if s["kind"] != "trend":
+                if s["kind"] not in ("trend", "books"):         # books: tests/test_books.py
                     out = tuned.apply(raw, {**{f"{s['block']}.{k}": x for k, x in (s.get("base") or {}).items()},
                                             **S.overrides(key, v["set"], live)})
                     self.assertNotEqual(out, raw, (key, v["key"]))

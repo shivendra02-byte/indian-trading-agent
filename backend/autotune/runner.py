@@ -49,7 +49,7 @@ def run(key: str, changes: list[dict], start: date, end: date, progress: Progres
     """Trades for every change in ``changes`` ({} = the live rules), in order. One failing version is
     returned as its exception and never stops the others."""
     fn = {"trend": _trend, "momentum": _momentum, "spreads": _spreads, "mcx": _mcx, "proxy": _proxy,
-          "triangles": _triangles}[S.STRATEGIES[key]["kind"]]
+          "triangles": _triangles, "books": _books}[S.STRATEGIES[key]["kind"]]
     return fn(key, changes, start, end, progress)
 
 
@@ -201,6 +201,35 @@ def _triangles(key, changes, start, end, progress):
         return [_row(t["symbol"], t["setup"].removesuffix("_retest"), t["direction"], t["signal_ts"], t["exit_ts"], t["pnl_r"],
                      regime=t["regime"], exit=t["exit_reason"]) for t in trades if t["status"] == "closed"]
     return _each(changes, progress, one)
+
+
+def _books(key, changes, start, end, progress):
+    """The strategies from the books: their own backtest, account limits included."""
+    from backend.books import backtest as bb, config as bcfg, options as opt
+    base = bcfg.strategy(key)
+    stocks = base["kind"] == "stocks"
+    data = bb.StockData(progress) if stocks else opt.Data(end.isoformat())
+    if stocks:
+        split = _book_split(key)
+        if data.covered_from(split) < 50:
+            raise RuntimeError("older daily prices are missing: press 'Download older prices' on the Strategy from Books page first")
+
+    def one(ch):
+        cfg = bcfg.with_change(base, ch)
+        if stocks:
+            res = bb.run_stocks(key, cfg, start.isoformat(), end.isoformat(), data, progress, control=False)
+        else:
+            res = bb.run_options(key, cfg, start.isoformat(), end.isoformat(), data, progress)
+            if not res["picked"] and not res["skips"]:
+                raise RuntimeError("no option prices stored for these dates")
+        return [_row(t["symbol"], key, t["direction"], t["signal_date"], t["exit_date"], t["pnl_r"], regime=t["regime"], exit=t["exit_reason"])
+                for t in res["picked"] if t["status"] == "closed"]
+    return _each(changes, progress, one)
+
+
+def _book_split(key: str) -> str:
+    from backend.autotune.engine import _dates, config
+    return _dates(config())[key]["split"]
 
 
 def _proxy(key, changes, start, end, progress):

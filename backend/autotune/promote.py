@@ -43,9 +43,9 @@ def _update(cid: int, **f) -> None:
         conn.execute(f"UPDATE autotune_challengers SET {', '.join(k + ' = ?' for k in f)} WHERE id = ?", (*vals, cid))
 
 
-def list_all() -> list[dict]:
+def list_all(group: str = "live") -> list[dict]:
     return [{**c, "strategy_label": S.STRATEGIES[c["strategy"]]["label"], **readiness(c)} for c in _rows()
-            if c["strategy"] in S.STRATEGIES]
+            if c["strategy"] in S.STRATEGIES and S.group_of(c["strategy"]) == group]
 
 
 def approve_shadow(run_id: int, strategy: str) -> int:
@@ -154,6 +154,8 @@ def entry(c: dict) -> tuple[str, dict]:
     if spec["kind"] == "trend":
         from backend.research.config import strategy
         return "research", {**base, "set": S.research_set(c["change"], strategy(spec["research_key"]))}
+    if spec["kind"] == "books":
+        return "books", {**base, "set": c["change"]}
     live = dconf.exit_rule_for(spec["block"].split(".")[1]) if any(k.startswith("exit.") for k in c["change"]) else {}
     return "decision_engine", {**base, "set": S.overrides(c["strategy"], c["change"], live)}
 

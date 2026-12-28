@@ -785,8 +785,8 @@ export const runWinModel = (data: { source: "journal" | "backtest"; run_id?: num
   fetchAPI(`/api/research/lab/win-model`, { method: "POST", body: JSON.stringify(data) });
 
 // Auto-Tune (17 Dec 2026): baseline → small changes → AI suggestions → checks → shadow → pull request
-export const getAutoTune = () => fetchAPI(`/api/autotune`);
-export const startAutoTune = (data: { strategies?: string[]; use_ai: boolean }) =>
+export const getAutoTune = (group: "live" | "books" = "live") => fetchAPI(`/api/autotune?group=${group}`);
+export const startAutoTune = (data: { strategies?: string[]; use_ai: boolean; group?: "live" | "books" }) =>
   fetchAPI(`/api/autotune/run`, { method: "POST", body: JSON.stringify(data) });
 export const cancelAutoTune = () => fetchAPI(`/api/autotune/cancel`, { method: "POST" });
 export const getAutoTuneRun = (id: number) => fetchAPI(`/api/autotune/runs/${id}`);
@@ -797,6 +797,21 @@ export const stopAutoTuneShadow = (id: number) => fetchAPI(`/api/autotune/challe
 export const makeAutoTuneLive = (id: number) => fetchAPI(`/api/autotune/challengers/${id}/make-live`, { method: "POST" });
 export const saveAutoTuneToken = (token: string) =>
   fetchAPI(`/api/autotune/github-token`, { method: "POST", body: JSON.stringify({ token }) });
+
+// Strategy from Books (28 Dec 2026)
+export const getBooks = () => fetchAPI(`/api/books`);
+export const getBookTrades = (strategy?: string) =>
+  fetchAPI(`/api/books/journal${strategy ? `?strategy=${encodeURIComponent(strategy)}` : ""}`);
+export const getBooksToday = () => fetchAPI(`/api/books/today`);
+export const runBooksNow = () => fetchAPI(`/api/books/run`, { method: "POST" });
+export const getBookBacktests = () => fetchAPI(`/api/books/backtests`);
+export const startBookBacktest = (data: { strategies: string[]; start_date?: string; end_date?: string; split_date?: string }) =>
+  fetchAPI(`/api/books/backtests`, { method: "POST", body: JSON.stringify(data) });
+export const deleteBookBacktest = (id: number) => fetchAPI(`/api/books/backtests/${id}`, { method: "DELETE" });
+export const getBookReviews = () => fetchAPI(`/api/books/reviews`);
+export const runBookReview = (week_start?: string) =>
+  fetchAPI(`/api/books/reviews/run`, { method: "POST", body: JSON.stringify({ week_start: week_start ?? null }) });
+export const downloadOlderPrices = () => fetchAPI(`/api/rule-backtests/history?kind=older_daily`, { method: "POST" });
 
 // Chart learning (21 Dec 2026): screenshots with your trade marks → a rule → its lookalikes
 export type ChartMarkFields = {

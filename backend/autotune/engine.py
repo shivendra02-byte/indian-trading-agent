@@ -26,11 +26,15 @@ def config() -> dict:
     return yaml.safe_load(CONFIG.read_text())
 
 
-def active_strategies() -> list[str]:
+def _dates(cfg: dict) -> dict:
+    return {**(cfg.get("strategies") or {}), **(cfg.get("book_strategies") or {})}
+
+
+def active_strategies(group: str = "live") -> list[str]:
     """Strategies Auto-Tune runs: those with dates in config/autotune.yaml (21 Dec 2026: the live books only;
     a strategy taken out keeps its versions in spec.py and comes back by adding its line again)."""
-    listed = config().get("strategies") or {}
-    return [k for k in S.STRATEGIES if k in listed]
+    listed = _dates(config())
+    return [k for k in S.STRATEGIES if k in listed and S.group_of(k) == group]
 
 
 def ensure_tables() -> None:
@@ -74,11 +78,17 @@ def get_run(run_id: int) -> dict | None:
     return _decode(r, ("params", "results", "ai")) if r else None
 
 
-def list_runs(limit: int = 20) -> list[dict]:
+def list_runs(limit: int = 20, group: str = "live") -> list[dict]:
+    """The page's runs: a run belongs to the group of its strategies (28 Dec 2026: the book strategies have their own page)."""
     ensure_tables()
     with get_db() as conn:
-        return [dict(r) for r in conn.execute("SELECT id, created_at, status, progress, finished_at FROM autotune_runs "
-                                              "ORDER BY id DESC LIMIT ?", (limit,))]
+        rows = [dict(r) for r in conn.execute("SELECT id, created_at, status, progress, finished_at, params FROM autotune_runs ORDER BY id DESC")]
+    out = []
+    for r in rows:
+        keys = json.loads(r.pop("params") or "{}").get("strategies") or []
+        if (S.group_of(keys[0]) if keys else "live") == group:
+            out.append(r)
+    return out[:limit]
 
 
 def tried_before(strategy: str, run_id: int) -> list[str]:
@@ -97,14 +107,14 @@ def tried_before(strategy: str, run_id: int) -> list[str]:
 def busy() -> str | None:
     from backend.backtest import batch, engine as be
     if _lock.locked():
-        return "Auto-Tune is already running"
+        return "Auto-Tune or a backtest of the book strategies is already running"
     if batch._lock.locked() or be._run_lock.locked():
         return "another backtest is running; wait for it to finish"
     return None
 
 
-def start(strategies: list[str] | None = None, use_ai: bool = True) -> int:
-    keys = [k for k in active_strategies() if not strategies or k in strategies]
+def start(strategies: list[str] | None = None, use_ai: bool = True, group: str = "live") -> int:
+    keys = [k for k in active_strategies(group) if not strategies or k in strategies]
     if not keys:
         raise ValueError("no strategy selected")
     if why := busy():
@@ -158,7 +168,7 @@ def execute(run_id: int, keys: list[str], use_ai: bool, end: date, run_fn=None,
             return on_progress
 
         for n, key in enumerate(keys, 1):
-            spec, dates = S.STRATEGIES[key], cfg["strategies"][key]
+            spec, dates = S.STRATEGIES[key], _dates(cfg)[key]
             res = results[key] = {"label": spec["label"], "start": dates["start"], "split": dates["split"], "versions": [],
                                   "baseline": None}
             earlier = tried_before(key, run_id)
@@ -198,7 +208,7 @@ def execute(run_id: int, keys: list[str], use_ai: bool, end: date, run_fn=None,
                 mine = [s for s in ai.get("suggestions") or [] if s["strategy"] == key]
                 if not mine:
                     continue
-                dates = cfg["strategies"][key]
+                dates = _dates(cfg)[key]
                 versions = [{"key": f"ai_{i}", "label": s["label"], "change": s["change"], "source": "ai",
                              "reason": s["reason"]} for i, s in enumerate(mine, 1)]
                 try:
@@ -251,6 +261,9 @@ def live_settings(key: str) -> dict:
     """The strategy's live settings, as the AI reads them (no alert, shadow-setup or research blocks)."""
     from backend.decision.config import get_config
     spec = S.STRATEGIES[key]
+    if spec["kind"] == "books":
+        from backend.books.config import strategy
+        return {k: v for k, v in strategy(key).items() if k not in ("label", "book", "key", "enabled")}
     if spec["kind"] == "trend":
         from backend.research.config import strategy
         return {k: v for k, v in strategy(spec["research_key"]).items() if k not in ("alerts", "live", "label")}

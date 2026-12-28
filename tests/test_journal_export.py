@@ -87,7 +87,7 @@ class JournalExportTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
         wb = read(path)
         self.assertEqual(list(wb), ["Summary", "Trade journal", "Option spreads", "Shadow spreads",
-                                         "Research journal", "Notes"])
+                                         "Research journal", "Strategy from Books", "Notes"])
         self.assertTrue(wb["Trade journal"][2])
         trades = self.rows(wb, "Trade journal")
         self.assertEqual(len(trades), 4)

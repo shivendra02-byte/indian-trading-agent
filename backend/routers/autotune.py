@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -21,6 +23,7 @@ def _try(fn, *args):
 class RunRequest(BaseModel):
     strategies: list[str] | None = Field(default=None, max_length=20)
     use_ai: bool = True
+    group: Literal["live", "books"] = "live"        # 28 Dec 2026: the book strategies have their own page
 
 
 class ShadowRequest(BaseModel):
@@ -33,10 +36,10 @@ class TokenRequest(BaseModel):
 
 
 @router.get("")
-def overview():
-    runs = engine.list_runs()
-    return {"runs": runs, "latest": engine.get_run(runs[0]["id"]) if runs else None, "challengers": promote.list_all(),
-            "strategies": [{"key": k, "label": STRATEGIES[k]["label"]} for k in engine.active_strategies()],
+def overview(group: Literal["live", "books"] = "live"):
+    runs = engine.list_runs(group=group)
+    return {"runs": runs, "latest": engine.get_run(runs[0]["id"]) if runs else None, "challengers": promote.list_all(group),
+            "strategies": [{"key": k, "label": STRATEGIES[k]["label"]} for k in engine.active_strategies(group)],
             "github_ready": bool(promote.token()), "busy": engine.busy()}
 
 
@@ -50,7 +53,7 @@ def run(run_id: int):
 
 @router.post("/run")
 def start(data: RunRequest):
-    return {"id": _try(engine.start, data.strategies, data.use_ai), "status": "running"}
+    return {"id": _try(engine.start, data.strategies, data.use_ai, data.group), "status": "running"}
 
 
 @router.post("/cancel")

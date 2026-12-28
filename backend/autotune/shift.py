@@ -24,6 +24,15 @@ NAMES = {
     "strategies.breakout.volume_multiplier": ("Breakout volume at least", "× normal"),
     "exit.early_exit_bars": ("Early exit after", " bars"), "exit.early_exit_min_r": ("Early exit unless at least", "R"),
     "expansion_breakout.volume_mult": ("Expansion breakout volume at least", "× the same hour"),
+    # Strategy from Books (28 Dec 2026)
+    "gap_bars": ("Days above the average before the touch", ""), "max_climax_atr": ("Not after a rise steeper than", " ATR"),
+    "entry_number": ("Buy the pullback's entry number", ""), "touch_atr": ("The dip comes within", " ATR of the average"),
+    "panic_volume": ("Panic volume at least", "× normal"), "max_retest_volume": ("Retest volume at most", "× normal"),
+    "retest_atr": ("Retest within", " ATR of the low"), "max_range_atr": ("Range no higher than", " ATR"),
+    "range_bars": ("Range before the breakout", " days"), "breakout_volume": ("Breakout volume at least", "× normal"),
+    "max_hold_days": ("Out after", " trading days"), "stop_pct": ("Stop at a loss of", "%"), "wing_pct": ("Bought legs", "% away"),
+    "max_vix": ("India VIX at most", ""), "min_iv_pct": ("Volatility percentile at least", ""), "max_iv_pct": ("Volatility percentile at most", ""),
+    "min_days": ("Days to expiry at least", ""), "max_days": ("Days to expiry at most", ""), "far_min_days": ("Bought expiry at least", " days later"),
     "entry": ("Enter on", ""), "min_volume_ratio": ("Breakout volume at least", "× normal"),
     "min_touches": ("Touches of the line at least", ""), "max_last_gap": ("Last low within (share of the height)", ""),
     "min_bars": ("Pattern at least", " days long"), "stop_line_atr": ("Stop inside the line by", " ATR"),
@@ -47,7 +56,12 @@ def live_value(key: str, name: str):
         return None
     if name in (spec.get("base") or {}):
         return spec["base"][name]
-    if spec["kind"] == "trend":
+    if spec["kind"] == "books":
+        from backend.books.config import strategy
+        at = strategy(key)
+        if name.startswith("exit."):
+            at, name = at["exit"], name[5:]
+    elif spec["kind"] == "trend":
         from backend.research.config import strategy
         at = strategy(spec["research_key"])
     elif name.startswith("exit."):

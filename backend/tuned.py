@@ -9,6 +9,9 @@ review and easy to undo (delete the entry). Format::
     research:                   # settings of one research strategy
       - {id: t13, strategy: trend_ewma, note: "...", set: {step_atr: 0.5}}
 
+    books:                      # settings of one "Strategy from Books" strategy (28 Dec 2026)
+      - {id: t14, strategy: first_touch, note: "...", set: {gap_bars: 30}}
+
 Open trades keep the rules they started with: journal and momentum trades store their exit rule, and a
 research change counts only for trades entered after the server first saw the entry
 (``effective_from()``).
@@ -24,7 +27,7 @@ from pathlib import Path
 import yaml
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config" / "tuned.yaml"
-SECTIONS = ("decision_engine", "research")
+SECTIONS = ("decision_engine", "research", "books")
 
 
 def path() -> Path:
@@ -46,8 +49,8 @@ def parse(text: str) -> dict:
         for e in rows:
             if not isinstance(e, dict) or not e.get("id") or not isinstance(e.get("set"), dict) or not e["set"]:
                 raise ValueError(f"tuned.yaml: every {sec} entry needs id and set")
-            if sec == "research" and not e.get("strategy"):
-                raise ValueError("tuned.yaml: a research entry needs strategy")
+            if sec != "decision_engine" and not e.get("strategy"):
+                raise ValueError(f"tuned.yaml: a {sec} entry needs strategy")
         out[sec] = rows
     return out
 
