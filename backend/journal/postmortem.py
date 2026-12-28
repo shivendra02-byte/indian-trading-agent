@@ -71,6 +71,13 @@ BACKTEST_SEGMENT = {"cash_swing": "cash_swing", "cup_handle": "cup_handle", "wol
                     "winner_dip": "winner_dip", "lowvol_mom": "lowvol_mom", "sector_leaders": "sector_leaders",
                     "triangle": "triangles",
                     "stock_futures": "stock_futures_proxy", "index_futures": "index_futures_proxy"}
+# 28 Dec 2026: setups that share a journal segment but have a backtest of their own. They were measured against the
+# pullback / breakout backtest (all 7 live trades of 21-27 Dec were sweeps). MCX setups have no stored backtest.
+SETUP_BACKTEST = {("stock_futures", "sweep_range"): "sweep_proxy", ("stock_futures", "sweep_trend"): "sweep_proxy",
+                  ("stock_futures", "orb"): "orb_proxy", ("stock_futures", "nr7"): "nr7_proxy",
+                  ("stock_futures", "rsi14_fade"): "rsi_fade_proxy", ("stock_futures", "rsi2_fade"): "rsi_fade_proxy",
+                  ("stock_futures", "desc_triangle"): "triangles", ("triangle", "asc_triangle"): "triangles",
+                  ("index_futures", "fhm"): "fhm_proxy"}
 
 
 # --- weeks -------------------------------------------------------------------------------
@@ -344,26 +351,51 @@ def mcx_by_commodity_setup(rows: list[dict]) -> dict:
     return {"paper": _grouped([r for r in mcx if _book(r) == "paper"], key), "all": _grouped(mcx, key)}
 
 
-def _backtest_expectation(segments: set[str]) -> dict:
-    """Latest finished backtest per segment (same rule version preferred), after costs (28 Dec 2026;
-    ``basis`` says so, and says before_costs when the segment has no cost model)."""
+def _own_backtest(rec: dict) -> tuple[str, str] | None:
+    return (rec["segment"], rec["setup"]) if (rec["segment"], rec.get("setup")) in SETUP_BACKTEST else None
+
+
+def _comparison(rec: dict) -> str:
+    """The live-vs-backtest line a record belongs to: its segment, or segment and setup when the setup has its own backtest."""
+    own = _own_backtest(rec)
+    return " · ".join(own) if own else rec["segment"]
+
+
+def _backtest_expectation(rows: list[dict]) -> dict:
+    """Latest finished backtest behind each comparison line of these records (same rule version first, then the live
+    rule set), after costs (28 Dec 2026; ``basis`` says so, and says before_costs when the segment has no cost model).
+    Setups with their own backtest get a line only when they are in the live paper book."""
     from backend.backtest import costs
+    from backend.backtest.engine import block
+    from backend.research.config import cost_bps
+    wanted = {r["segment"]: (BACKTEST_SEGMENT.get(r["segment"]), None, None) for r in rows if not _own_backtest(r)}
+    for r in rows:
+        own = _own_backtest(r)
+        if own and _book(r) == "paper":
+            wanted[_comparison(r)] = (SETUP_BACKTEST[own], *own)
     live_version = get_config().rule_version
     out = {}
     try:
         with get_db() as conn:
-            for seg in sorted(segments):
-                bt = BACKTEST_SEGMENT.get(seg)
+            for seg, (bt, segment, setup) in sorted(wanted.items()):
                 if not bt:
                     continue
                 rows = conn.execute("SELECT id, rule_set, rule_version, start_date, end_date, summary, trades "
                                     "FROM rule_backtests WHERE segment = ? AND status = 'done' "
-                                    "ORDER BY (rule_version = ?) DESC, id DESC LIMIT 1", (bt, live_version)).fetchall()
+                                    "ORDER BY (rule_version = ?) DESC, (rule_set = 'current') DESC, id DESC LIMIT 1", (bt, live_version)).fetchall()
                 if not rows:
                     continue
                 r = rows[0]
-                got = costs.result(bt, json.loads(r["trades"] or "[]"), json.loads(r["summary"] or "{}"))
-                out[seg] = {"run_id": r["id"], "rule_set": r["rule_set"], "rule_version": r["rule_version"],
+                trades, summary = json.loads(r["trades"] or "[]"), json.loads(r["summary"] or "{}")
+                if setup:      # a run can hold more than one setup (both RSI fades, both triangle sides)
+                    trades = [t for t in trades if t.get("setup") == setup and not t.get("stacked_all")]
+                    closed = [t for t in trades if t.get("status") == "closed" and not t.get("shadow_setup")]
+                    summary = {"groups": {"shortlisted": block([t for t in closed if t.get("shortlisted")]),
+                                          "all_trackable": block(closed)}}
+                got = costs.result(bt, trades, summary)
+                if got["basis"] == costs.AFTER and segment in ("stock_futures", "index_futures"):
+                    got["bps_per_side"] = cost_bps(segment)            # what the live futures trades cost
+                out[seg] = {"run_id": r["id"], "backtest_segment": bt, "rule_set": r["rule_set"], "rule_version": r["rule_version"],
                             "same_rules_as_live": r["rule_version"] == live_version,
                             "period": f"{r['start_date']} to {r['end_date']}",
                             **got}
@@ -373,7 +405,7 @@ def _backtest_expectation(segments: set[str]) -> dict:
 
 
 def live_vs_backtest(rows: list[dict], expectation: dict) -> dict:
-    """Per segment: is the live paper book (shortlisted/approved, live setups) inside the range the
+    """Per comparison line (``_comparison``): is the live paper book (shortlisted/approved, live setups) inside the range the
     latest backtest of the same segment predicts for a sample this size? With few live trades this
     is the question that can be answered ("is this rule good?" needs hundreds). Range = backtest
     value ± 2 standard errors for ``n`` live trades: win rate from the binomial spread, average R
@@ -383,7 +415,7 @@ def live_vs_backtest(rows: list[dict], expectation: dict) -> dict:
     out = {}
     for seg, bt in sorted(expectation.items()):
         exp = bt.get("shortlisted") or {}
-        mine = [r for r in rows if r["segment"] == seg and _book(r) == "paper"]
+        mine = [r for r in rows if _comparison(r) == seg and _book(r) == "paper"]
         if bt.get("basis") == AFTER:
             bps = bt.get("bps_per_side")
             mine = [{**r, "pnl_r": net_r(r["pnl_r"], r.get("fill_price") or r.get("entry"), r.get("stop"), bps)}
@@ -549,7 +581,7 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
                 if not _is_shadow_strategy(r)]
     tag_counts = Counter(t for row in trades for t in row["tags"])
     paper_tags = Counter(t for row in trades if row["book"] == "paper" for t in row["tags"])
-    expectation = _backtest_expectation({r["segment"] for r in rolling_rows})
+    expectation = _backtest_expectation(rolling_rows)
 
     summary = {
         "week_start": start.isoformat(), "week_end": end.isoformat(),
@@ -711,7 +743,7 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "more per R than wins earn (MCX lots may risk up to 3.5% of capital), say so, since R then hides the ₹ result. "
         "'by_stage' / 'rolling.ai_value' compare AI-approved trades with ones the AI rejected or never saw "
         "(not_sent = limit, budget or lower score): that is how to judge whether the AI panel adds value. "
-        "'live_vs_backtest' says per segment whether the live paper book is inside the range the latest backtest "
+        "'live_vs_backtest' says per segment, and per setup where a setup has its own backtest (e.g. 'stock_futures · sweep_range'), whether the live paper book is inside the range the latest backtest "
         "predicts for that many trades (inside / below / above / too_few). "
         f"{review_memory.COSTS_NOTE}"
         "In 'live_vs_backtest' both sides are after the same costs when 'basis' is after_costs; the R of every other "
