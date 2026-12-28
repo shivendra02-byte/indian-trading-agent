@@ -345,7 +345,9 @@ def mcx_by_commodity_setup(rows: list[dict]) -> dict:
 
 
 def _backtest_expectation(segments: set[str]) -> dict:
-    """Latest finished backtest per segment (same rule version preferred)."""
+    """Latest finished backtest per segment (same rule version preferred), after costs (28 Dec 2026;
+    ``basis`` says so, and says before_costs when the segment has no cost model)."""
+    from backend.backtest import costs
     live_version = get_config().rule_version
     out = {}
     try:
@@ -354,19 +356,17 @@ def _backtest_expectation(segments: set[str]) -> dict:
                 bt = BACKTEST_SEGMENT.get(seg)
                 if not bt:
                     continue
-                rows = conn.execute("SELECT id, rule_set, rule_version, start_date, end_date, summary "
+                rows = conn.execute("SELECT id, rule_set, rule_version, start_date, end_date, summary, trades "
                                     "FROM rule_backtests WHERE segment = ? AND status = 'done' "
                                     "ORDER BY (rule_version = ?) DESC, id DESC LIMIT 1", (bt, live_version)).fetchall()
                 if not rows:
                     continue
                 r = rows[0]
-                summary = json.loads(r["summary"] or "{}")
+                got = costs.result(bt, json.loads(r["trades"] or "[]"), json.loads(r["summary"] or "{}"))
                 out[seg] = {"run_id": r["id"], "rule_set": r["rule_set"], "rule_version": r["rule_version"],
                             "same_rules_as_live": r["rule_version"] == live_version,
                             "period": f"{r['start_date']} to {r['end_date']}",
-                            "shortlisted": (summary.get("groups") or {}).get("shortlisted"),
-                            "all_trackable": (summary.get("groups") or {}).get("all_trackable"),
-                            "by_setup": summary.get("by_setup")}
+                            **got}
     except Exception as exc:   # no backtest table yet
         log.debug("backtest expectation unavailable: %s", exc)
     return out
@@ -377,12 +377,20 @@ def live_vs_backtest(rows: list[dict], expectation: dict) -> dict:
     latest backtest of the same segment predicts for a sample this size? With few live trades this
     is the question that can be answered ("is this rule good?" needs hundreds). Range = backtest
     value ± 2 standard errors for ``n`` live trades: win rate from the binomial spread, average R
-    from the backtest's spread of R (``sd_r``; older backtests without it get no R range)."""
+    from the backtest's spread of R (``sd_r``; older backtests without it get no R range).
+    When the backtest is after costs, the same cost is taken off the live trades (28 Dec 2026)."""
+    from backend.backtest.costs import AFTER, net_r
     out = {}
     for seg, bt in sorted(expectation.items()):
         exp = bt.get("shortlisted") or {}
-        live = _stats([r for r in rows if r["segment"] == seg and _book(r) == "paper"])
+        mine = [r for r in rows if r["segment"] == seg and _book(r) == "paper"]
+        if bt.get("basis") == AFTER:
+            bps = bt.get("bps_per_side")
+            mine = [{**r, "pnl_r": net_r(r["pnl_r"], r.get("fill_price") or r.get("entry"), r.get("stop"), bps)}
+                    for r in mine if r.get("pnl_r") is not None]
+        live = _stats(mine)
         item = {"backtest_run": bt.get("run_id"), "same_rules_as_live": bt.get("same_rules_as_live"),
+                "basis": bt.get("basis"), "backtest_before_costs": bt.get("before_costs"),
                 "backtest": {k: exp.get(k) for k in ("n", "win_rate", "avg_r", "sd_r")},
                 "live": {k: live.get(k) for k in ("n", "days", "win_rate", "avg_r")}}
         n = live["n"]
@@ -705,6 +713,9 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "(not_sent = limit, budget or lower score): that is how to judge whether the AI panel adds value. "
         "'live_vs_backtest' says per segment whether the live paper book is inside the range the latest backtest "
         "predicts for that many trades (inside / below / above / too_few). "
+        f"{review_memory.COSTS_NOTE}"
+        "In 'live_vs_backtest' both sides are after the same costs when 'basis' is after_costs; the R of every other "
+        "live group ('books', 'rolling', 'by_setup' …) is before charges while its rupees are after them. "
         "'ideas' are trade ideas the owner logged from other sources (posts, chats) with their record by source "
         "and pattern; say which sources or patterns are working only for groups with enough trades. "
         "'near_miss' (book, by_reason, by_setup) = setups that failed only the higher-timeframe, confirmation-"

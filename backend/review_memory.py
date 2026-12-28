@@ -64,6 +64,35 @@ def earlier_reviews(table: str, before: date, wanted: tuple[str, ...], n: int = 
     return out
 
 
+# 28 Dec 2026: the 21-27 Dec review called two losing sweep runs "mildly positive" from before-cost figures
+COSTS_NOTE = (
+    "Every backtest carries a 'basis': after_costs (brokerage, taxes and slippage taken off) or before_costs. Judge a "
+    "backtest only on its after_costs result: call it positive or negative by that number, never by "
+    "'before_costs', and say 'before costs, so not proof' when before_costs is all there is. Backtest results quoted in "
+    "reviews built before 2026-12-28 were before costs: use the figures given here instead, and correct an earlier claim "
+    "they contradict. "
+)
+
+
+def _headline(run: dict) -> dict | None:
+    """A finished run's shortlisted result after costs, with the before-cost average next to it."""
+    h, extra = run.get("headline"), {"basis": "before_costs"}
+    if run.get("status") == "done":
+        try:
+            from backend.backtest.costs import stored
+            got = stored(run["id"])
+            if got:
+                h = got["shortlisted"]
+                extra = {"basis": got["basis"]}
+                if got.get("before_costs"):
+                    extra["avg_r_before_costs"] = got["before_costs"]["avg_r"]
+        except Exception:      # the review never fails because of its memory
+            pass
+    if not h:
+        return None
+    return {**{k: h.get(k) for k in ("n", "win_rate", "avg_r", "total_r", "profit_factor", "max_drawdown_r")}, **extra}
+
+
 def rule_backtests_since(since: str, limit: int = 40) -> list[dict]:
     try:
         from backend.backtest.engine import list_runs
@@ -72,12 +101,10 @@ def rule_backtests_since(since: str, limit: int = 40) -> list[dict]:
         return []
     out = []
     for r in runs:
-        h = r.get("headline") or {}
         out.append({"id": r["id"], "made": (r.get("created_at") or "")[:10], "segment": r.get("segment"),
                     "rule_set": r.get("rule_set"), "period": [r.get("start_date"), r.get("end_date")],
                     "split_date": (r.get("options") or {}).get("split_date"), "status": r.get("status"),
-                    "shortlisted": {k: h.get(k) for k in ("n", "win_rate", "avg_r", "total_r", "profit_factor",
-                                                          "max_drawdown_r")} if h else None})
+                    "shortlisted": _headline(r)})
     return out
 
 
@@ -96,8 +123,9 @@ def research_backtests_since(since: str, limit: int = 40) -> list[dict]:
         out.append({"id": r["id"], "made": (r.get("created_at") or "")[:10], "strategy": r.get("strategy"),
                     "period": [p.get("start_date"), p.get("end_date")], "split_date": p.get("split_date"),
                     "preset": p.get("preset"), "status": r.get("status"),
-                    "all": {k: a.get(k) for k in ("n", "win_rate", "avg_r", "total_r", "profit_factor",
-                                                  "max_drawdown_r")} if a else None})
+                    # research strategies take their costs off every trade before any figure is made
+                    "all": {**{k: a.get(k) for k in ("n", "win_rate", "avg_r", "total_r", "profit_factor",
+                                                     "max_drawdown_r")}, "basis": "after_costs"} if a else None})
     return out
 
 
