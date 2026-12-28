@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Query
 
@@ -19,6 +20,13 @@ def pnl_today(day: date | None = Query(None, description="defaults to today")):
 def pnl_performance(days: int | None = Query(None, ge=1, le=3650, description="closed in the last N days; empty = all")):
     from backend.system_performance import performance
     return performance(days)
+
+
+@router.get("/trades")
+def pnl_trades(book: Literal["live", "shadow", "mine"] = "live"):
+    """Closed trades of one book, oldest first (Trade History page)."""
+    from backend.trade_history import history
+    return history(book)
 
 
 @router.get("/live-feed")

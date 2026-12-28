@@ -7,9 +7,14 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-heading: var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-instrument-serif), Georgia, serif;
+  --color-profit: var(--profit);
+  --color-loss: var(--loss);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --font-heading: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -48,75 +53,87 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Look of 27 Dec 2026 (asked, from a Trade History screenshot): warm grey page, white cards, navy text,
+   indigo accents, serif page titles. */
 :root {
   color-scheme: light;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  --background: #f0f0ef;
+  --foreground: #1d1b3a;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --primary: #1f2140;
+  --secondary: #f3f2f8;
+  --muted: #f3f2f8;
+  --accent: #eeebff;
+  --border: #e6e5ee;
+  --input: #dddbe8;
+  --ring: #a9a3e8;
+  --sidebar: #ffffff;
+  --card-foreground: #1d1b3a;
+  --popover-foreground: #1d1b3a;
+  --primary-foreground: #ffffff;
+  --secondary-foreground: #1d1b3a;
+  --muted-foreground: #6b6988;
+  --accent-foreground: #3d34c4;
+  --destructive: #dc2626;
+  --chart-1: #4f46e5;
+  --chart-2: #16a34a;
+  --chart-3: #e23d7f;
+  --chart-4: #f59e0b;
+  --chart-5: #0ea5e9;
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-foreground: #1d1b3a;
+  --sidebar-primary: #4f46e5;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eeebff;
+  --sidebar-accent-foreground: #3d34c4;
+  --sidebar-border: #e6e5ee;
+  --sidebar-ring: #a9a3e8;
+  --profit: #15803d;
+  --loss: #dc2626;
+  --brand: #4f46e5;
+  --brand-soft: #eeebff;
+  --put: #e23d7f;
 }
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #13131b;
+  --foreground: #f1f0f8;
+  --card: #1c1c27;
+  --popover: #262634;
+  --primary: #e6e4fb;
+  --secondary: #292938;
+  --muted: #292938;
+  --accent: #2d2a52;
+  --border: #30303f;
+  --input: #3c3c4e;
+  --ring: #7a72e6;
+  --sidebar: #1c1c27;
+  --card-foreground: #f1f0f8;
+  --popover-foreground: #f1f0f8;
+  --primary-foreground: #1d1b3a;
+  --secondary-foreground: #f1f0f8;
+  --muted-foreground: #a3a1b8;
+  --accent-foreground: #c9c4ff;
+  --destructive: #f87171;
+  --chart-1: #8b83ff;
+  --chart-2: #34c26b;
+  --chart-3: #f0689d;
+  --chart-4: #fbbf24;
+  --chart-5: #38bdf8;
+  --sidebar-foreground: #f1f0f8;
+  --sidebar-primary: #8b83ff;
+  --sidebar-primary-foreground: #13131b;
+  --sidebar-accent: #2d2a52;
+  --sidebar-accent-foreground: #c9c4ff;
+  --sidebar-border: #30303f;
+  --sidebar-ring: #7a72e6;
+  --profit: #34c26b;
+  --loss: #f87171;
+  --brand: #8b83ff;
+  --brand-soft: #2d2a52;
+  --put: #f0689d;
 }
 
 @layer base {
@@ -125,20 +142,36 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   }
   html {
     @apply font-sans;
-    font-family: var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   }
+}
+
+/* Every page title in the serif face, whatever size the page gave it. */
+main h1 {
+  font-family: var(--font-instrument-serif), Georgia, serif;
+  font-size: 2.25rem;
+  line-height: 1.1;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+/* Pages that set no padding of their own touched the edges, which shows now that cards sit on grey. */
+main > div:not([class~="p-4"], [class~="p-6"], [class~="p-8"]) {
+  padding: 1.5rem;
+}
+main table {
+  background: var(--card);
 }
 
 /* Phones and portrait tablets (asked 23 Nov 2026). Pages are built for a desktop width;
    these rules keep them usable without rewriting every page. */
 @media (max-width: 767px) {
   /* Page wrappers: less padding so content gets the width. */
-  main > div[class~="p-6"],
-  main > div[class~="p-8"] {
+  main > div:not([class~="p-4"]) {
     padding: 0.75rem;
   }
   /* Wide tables scroll sideways inside their card instead of squeezing every column. */
