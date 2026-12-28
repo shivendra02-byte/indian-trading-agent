@@ -361,7 +361,7 @@ class SpecTests(unittest.TestCase):
                     self.assertNotEqual(out, raw, (key, v["key"]))
                     dconf.DecisionConfig.model_validate(out)
         self.assertTrue(set(engine.config()["strategies"]) <= set(S.STRATEGIES))   # 21 Dec: live books only
-        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads", "winner_dip", "triangles"])
+        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads", "winner_dip"])
 
     def test_ai_can_only_change_listed_settings_inside_their_limits(self):
         self.assertEqual(S.check_change("mcx_1h", {"exit.step_atr": 0.4}), {"exit.step_atr": 0.4})
@@ -780,7 +780,7 @@ class ApiTests(IsolatedStateTestCase, unittest.TestCase):
     def test_overview_and_token_is_never_sent_back(self):
         from backend.routers import autotune as r
         out = r.overview()
-        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (6, False, None))   # 21 Dec: live books; 24 Dec: + triangles; 28 Dec: + dip
+        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (5, False, None))   # 21 Dec: live books; 24 Dec: + triangles; 28 Dec: + dip
         self.assertEqual(r.github_token(r.TokenRequest(token="secret-value")), {"github_ready": True})
         self.assertNotIn("secret-value", json.dumps(r.overview()))
 

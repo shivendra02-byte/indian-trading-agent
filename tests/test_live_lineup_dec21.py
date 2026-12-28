@@ -113,7 +113,7 @@ class ResearchBooksTests(unittest.TestCase):
 class AutoTuneTests(unittest.TestCase):
     def test_runs_the_live_books_only(self):
         from backend.autotune import engine
-        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads", "winner_dip", "triangles"])
+        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads", "winner_dip"])
 
 
 if __name__ == "__main__":

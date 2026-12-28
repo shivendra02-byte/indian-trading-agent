@@ -30,6 +30,7 @@ from typing import Callable
 
 from backend.research import config as rcfg
 from backend.research.data import daily_bars, segments
+from backend.research.rolls import Rolls
 from backend.research.stats import stats
 from backend.research.trend import _close_trade, _ctx, _excursion, _mark_open, _open_trade, intrabar_exit
 from backend.signals.indicators import atr as wilder_atr, sma
@@ -263,6 +264,8 @@ def run_variant(variant: str, p: dict, start: str | None, end: str | None, symbo
         ctx = _ctx(symbol)
         ctx["cost_bps"] *= cost_mult
         ctx["roll_bps"] *= cost_mult
+        if timeframe == "day":           # the 1H series is already adjusted for contract changes
+            ctx["rolls"] = Rolls(symbol)
         parts = segments(bars, gap) if gap else [bars]
         for n, part in enumerate(parts, 1):
             if len(part) > 260:
@@ -354,8 +357,8 @@ def status() -> dict:
 
 LIMITS = [
     "Backtest only: nothing here runs live, sends an alert or is journaled.",
-    "Daily: the continuous daily series (MCX front contract joined at expiry, not back-adjusted; one roll cost a "
-    "month); NIFTY / BANKNIFTY on the index. Holes longer than max_gap_days close the trade at the last price.",
+    "Daily: the continuous daily series (MCX front contract joined at expiry; the price jump between contracts is "
+    "taken out of each result since 28 Dec 2026, not out of the buy-and-hold line; one roll cost a month); NIFTY / BANKNIFTY on the index. Holes longer than max_gap_days close the trade at the last price.",
     "1H: GOLDM / SILVERM stitched 1H bars (back-adjusted across rolls), only about a year — too short to judge alone.",
     "Signals on a bar's close fill at the next bar's open; stop / target inside the bar, stop first when both "
     "are touched. Costs from research.yaml (a model); a doubled-cost run is shown for the TTM rules.",

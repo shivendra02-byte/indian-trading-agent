@@ -114,7 +114,7 @@ global:
     prompt_daily_bars: 60          # 9 Dec 2026: price history the AI sees (was 20 daily / 12 intraday)
     prompt_intraday_bars: 30
     shadow_ideas:                  # 7 Dec 2026: shadow-strategy trades sent as labelled ideas (rules only, unproven; no limits, no stop-move messages)
-      enabled: true                # 24 Dec 2026: triangle breakouts only (setups below); every other shadow book stays silent
+      enabled: false               # 28 Dec 2026: triangles retired, nothing else was sent
       max_per_day: 6
       max_per_scan: 6
       setups: [asc_triangle, desc_triangle]
@@ -298,6 +298,7 @@ global:
 
 instruments:
   stock_futures:
+    tracking_off: [pullback, breakout, range_reversal]   # 28 Dec 2026: no longer scanned (lost about 17R over 163 trades after costs); breakout_10 stays tracked, backtests still test all
     relative_strength_filter: {enabled: true, lookback_days: 63, top_n: 20, bottom_n: 20, min_excess_pct: 0.0, setups: [pullback, breakout]}   # 18 Dec 2026: pullback / breakout longs only in the 20 F&O stocks beating NIFTY most over 63 days, shorts only in the 20 trailing it most; others journaled soft_rejected + shadow-tracked
     min_stop_daily_atr: null       # 10 Dec 2026 experiment (off live): no stop closer than this many daily ATR(14) (hourly-ATR stops held overnight are gapped through); sizing keeps 1% risk
     shortlist_requires_permission: true   # 4 Dec 2026: a setup the regime does not permit (regime fit 0/10) is never shortlisted, even in scored mode (still journaled + shadow-tracked)
@@ -1091,7 +1092,7 @@ instruments:
         urls: ["https://nsearchives.nseindia.com/content/indices/ind_niftysmallcap100list.csv",
                "https://niftyindices.com/IndexConstituent/ind_niftysmallcap100list.csv"]
   triangle:                        # ascending / descending triangle breakouts, NIFTY 500, daily, own book, ON TRIAL (asked 24 Dec 2026)
-    enabled: true                  # backend/signals/triangles.py; shortlist + trades on the Today page
+    enabled: false                 # RETIRED 28 Dec 2026: -39.6R over 397 trades and no version held up; backend/signals/triangles.py kept
     results_check: false           # results / RBI / Budget are named, not blocking
     event_block: false
     primary_tf: day

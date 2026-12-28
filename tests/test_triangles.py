@@ -7,7 +7,7 @@ from unittest import mock
 
 from backend.backtest import triangles as bt
 from backend.signals import triangles as tr
-from tests._support import IsolatedStateTestCase
+from tests._support import DroppedDec28On, IsolatedStateTestCase
 from tradingagents.utils.market_calendar import is_trading_day
 
 LAST = date(2026, 12, 22)
@@ -157,7 +157,7 @@ class BacktestTests(unittest.TestCase):
         self.assertIn("30 of 60", s["notes"][0])
 
 
-class ScanTests(IsolatedStateTestCase, unittest.TestCase):
+class ScanTests(DroppedDec28On, IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         from backend.marketdata import ensure_marketdata_tables
@@ -289,7 +289,7 @@ class AutoTuneTests(IsolatedStateTestCase, unittest.TestCase):
 
 
 class WiringTests(unittest.TestCase):
-    def test_on_trial_and_testable(self):
+    def test_retired_and_out_of_the_live_books(self):
         from backend.backtest import batch, engine
         from backend.decision.config import get_config
         from backend.journal import panel, postmortem, tracker
@@ -300,9 +300,15 @@ class WiringTests(unittest.TestCase):
         for mod in (panel, postmortem, tracker):
             self.assertIn("triangle", mod.CASH_SEGMENTS)
         self.assertNotIn("triangle", CASH_BOOKS)                   # never blocks a live cash trade
-        self.assertIn("triangles", engine.SEGMENTS)
+        self.assertIn("triangles", engine.RETIRED_SEGMENTS)
         self.assertNotIn("triangles", dict(batch.JOBS))
-        RunRequest(segment="triangles", rule_set="current", start_date="2024-06-01", end_date="2026-12-22")
+        with self.assertRaises(ValueError):
+            RunRequest(segment="triangles", rule_set="current", start_date="2024-06-01", end_date="2026-12-22")
+        from backend.retire import retired_books
+        segments, setups = retired_books()
+        self.assertIn("triangle", segments)
+        self.assertTrue({("stock_futures", tr.DESC), ("stock_futures", "pullback")} <= setups)
+        self.assertFalse({("stock_futures", "breakout_10"), ("mcx", "pullback"), ("index_futures", "breakout")} & setups)
 
 
 if __name__ == "__main__":

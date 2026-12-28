@@ -66,7 +66,7 @@ type Status = "live" | "shadow";
 const navGroups: NavGroup[] = [
   {
     items: [
-      { href: "/", label: "Today", icon: Home, hint: "P&L, triangles, what happened today" },
+      { href: "/", label: "Today", icon: Home, hint: "P&L, what happened today" },
       { href: "/journal", label: "Trade Journal", icon: History, hint: "Every signal, AI decision, outcome" },
       { href: "/trade-history", label: "Trade History", icon: BarChart3, hint: "Results by day, setup, risk, calendar" },
     ],

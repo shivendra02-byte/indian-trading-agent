@@ -25,7 +25,8 @@ from backend.db import get_db
 SETUP_SWITCHES = {"nr7_enabled": "nr7", "orb_enabled": "orb"}
 FUTURES_BOOKS = ("stock_futures", "index_futures", "mcx")
 # instrument blocks whose trades are journaled in other segments: block → (setup, segments)
-OTHER_SEGMENT_SETUPS = {"fhm": ("fhm", ("index_futures", "mcx"))}   # the books a variant setup (setups.VARIANT_SETUPS) can run in
+OTHER_SEGMENT_SETUPS = {"fhm": ("fhm", ("index_futures", "mcx")),
+                        "triangle": ("desc_triangle", ("stock_futures",))}   # the books a variant setup (setups.VARIANT_SETUPS) can run in
 
 
 def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
@@ -41,6 +42,7 @@ def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
         for key, setup in SETUP_SWITCHES.items():
             if extra.get(key) is False:
                 setups.add((name, setup))
+        setups.update((name, s) for s in extra.get("tracking_off") or ())      # 28 Dec 2026
     # a block whose setup journals into other segments (first-half-hour momentum → index futures / MCX)
     for block, (setup, books) in OTHER_SEGMENT_SETUPS.items():
         if block in segments:

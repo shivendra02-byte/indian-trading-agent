@@ -12,6 +12,7 @@ version: 1
 capital: 1000000                   # ₹10,00,000 paper capital per strategy (same as the live books)
 risk_pct: 1.0                      # 1R = 1% of capital
 live_start: "2026-11-27"           # the journal keeps trades entered on/after this date
+late_after_days: 4                 # 28 Dec 2026: a trade that first appears this many days after its entry is shown but not counted
 cost_bps:                          # one side (entry or exit), % of traded value × 100
   mcx: 3.0                         # CTT 0.01% sell side + brokerage + 1-2 ticks slippage
   index_futures: 2.0
@@ -270,7 +271,7 @@ strategies:
   # Time-series momentum (Moskowitz et al.; Sepp & Lucic's best M = L = 10): the sign of each of
   # the last M blocks of L days of volatility-scaled returns, averaged; rebalanced weekly.
   tsmom:
-    enabled: true
+    enabled: false                 # retired 28 Dec 2026: its good part (gold, silver) is live as tsmom_metals; the indices lost in both periods
     label: "Trend book — time-series momentum 10×10"
     instruments: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI, NIFTY, BANKNIFTY]
     blocks: 10                     # M
@@ -425,7 +426,7 @@ strategies:
   # filtered MCX books have to beat. Look-backs are in DAYS (20 days = 300 hourly MCX bars). The backtest
   # runs the same rules on daily bars, the only long MCX history.
   ma_cross_1h:
-    enabled: true
+    enabled: false                 # retired 28 Dec 2026: no stop, a 39R drop, and mostly the same 2025 gold / silver buys
     label: "Classic — 5/20-day average crossover on 1H bars (MCX)"
     instruments: [GOLDM, SILVERM, CRUDEOILM, ZINCMINI]
     fast_days: 5                   # simple average of closes (75 hourly bars)
@@ -448,7 +449,7 @@ strategies:
     stop_atr: 2.0                  # fixed stop 2 N from the entry = 1R
     backtest_timeframe: day
     long_enabled: true
-    short_enabled: true
+    short_enabled: false           # 28 Dec 2026: buys only (2018-2026 sells lost 21R, buys made 94R, most of it in 2025; chosen after seeing that)
     max_gap_days: 10               # no trade is carried over a longer hole in the price history
     journal_from: "2026-12-15"
 

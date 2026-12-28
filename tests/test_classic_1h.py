@@ -41,7 +41,7 @@ def hourly(n_days, seed=1):
 
 
 def P(key, **over):
-    return {**rcfg.strategy(key), **over}
+    return {**rcfg.strategy(key), "short_enabled": True, **over}
 
 
 def run(key, bars, tf="day", ctx=None, **over):
@@ -168,7 +168,8 @@ class BookTests(IsolatedStateTestCase, unittest.TestCase):
         from backend.research.registry import all_entries
         for key in c1.KEYS:
             e, p = all_entries()[key], rcfg.strategy(key)
-            self.assertTrue(e["enabled"] and e["hourly"])
+            self.assertTrue(e["hourly"])
+            self.assertEqual((e["enabled"], p["short_enabled"]), (key == "donchian_1h", key != "donchian_1h"))    # 28 Dec 2026
             self.assertEqual(p["instruments"], ["GOLDM", "SILVERM", "CRUDEOILM", "ZINCMINI"])
             self.assertNotIn("alerts", p)
 

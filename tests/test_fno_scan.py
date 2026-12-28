@@ -4,7 +4,7 @@ import math
 import unittest
 from datetime import date, datetime, timedelta
 
-from tests._support import LineUpBeforeDec21, IsolatedStateTestCase, RelativeStrengthOff
+from tests._support import DroppedDec28On, LineUpBeforeDec21, IsolatedStateTestCase, RelativeStrengthOff
 from tests.test_signals import make_bars, uptrend
 from tradingagents.utils.market_calendar import is_trading_day
 
@@ -51,7 +51,7 @@ class FakeQuoteKite:
         return out
 
 
-class HourlyScanTests(LineUpBeforeDec21, RelativeStrengthOff, IsolatedStateTestCase, unittest.TestCase):
+class HourlyScanTests(DroppedDec28On, LineUpBeforeDec21, RelativeStrengthOff, IsolatedStateTestCase, unittest.TestCase):
     NOW = datetime(2026, 11, 23, 12, 20)
 
     def setUp(self):
@@ -72,6 +72,7 @@ class HourlyScanTests(LineUpBeforeDec21, RelativeStrengthOff, IsolatedStateTestC
         save_candles(501, "day", [{**b, "date": b["ts"]} for b in
                                   make_bars(uptrend(300, start=50, step=0.004), end=date(2026, 11, 20))])
         save_candles(601, "60minute", breakout_hourly())
+        save_candles(501, "60minute", breakout_hourly())      # a stock's volume is read from the share (28 Dec 2026)
         refresh_ban_list(fetch=lambda: "Securities in Ban For Trade Date 23-NOV-2026:\n")
         events.refresh_results(["STOCK1"], fetch=lambda s: date(2027, 1, 20), today=date(2026, 11, 23))
 
@@ -108,6 +109,26 @@ class HourlyScanTests(LineUpBeforeDec21, RelativeStrengthOff, IsolatedStateTestC
         call = next(c for c in sweep.call_args_list if c.kwargs["nse"])
         self.assertEqual({b["volume"] for b in call.kwargs["volume_bars"]}, {777})
         self.assertEqual(call.kwargs["volume_bars"][-1]["ts"], call.args[0][-1]["ts"])
+
+    def test_dropped_setups_are_not_scanned(self):
+        """28 Dec 2026: stock futures no longer track pullback, breakout and range reversal."""
+        from backend.decision.config import get_config
+        from backend.journal.store import list_records
+        off = ["pullback", "breakout", "range_reversal"]
+        get_config().instruments["stock_futures"].model_extra["tracking_off"] = off
+        self.assertEqual(self.scan()["status"], "ok")
+        self.assertFalse({r["setup"] for r in list_records("segment = 'stock_futures'")} & set(off))
+
+    def test_volume_across_a_contract_change(self):
+        from backend.signals.fno import usable_volume
+        from backend.signals.setups import volume_ratio
+        bars = [{"ts": f"2026-12-{d:02d}T10:15:00", "volume": 10 if d < 23 else 1000} for d in range(1, 29)]
+        self.assertGreater(volume_ratio(bars, 20, True), 3)                       # the new contract's empty past
+        index = usable_volume("index_futures", bars, {"expiry": "2027-01-25"}, None)
+        self.assertEqual(volume_ratio(index, 20, True), 1.0)
+        spot = [{"ts": b["ts"], "volume": 500} for b in bars]
+        self.assertEqual(volume_ratio(usable_volume("stock_futures", bars, {}, spot), 20, True), 1.0)
+        self.assertEqual(volume_ratio(usable_volume("stock_futures", bars, {}, spot[:-1]), 20, True), 0.0)
 
     def test_scan_stores_a_funnel(self):
         """10 Dec 2026: instruments left after each check, in order (``detail.funnel``)."""
@@ -227,7 +248,7 @@ class HourlyScanTests(LineUpBeforeDec21, RelativeStrengthOff, IsolatedStateTestC
         self.assertIn("RBI policy 2026-11-25 inside the holding window", brk["extra"]["event_note"])
 
 
-class FuturesTrackingTests(IsolatedStateTestCase, unittest.TestCase):
+class FuturesTrackingTests(DroppedDec28On, IsolatedStateTestCase, unittest.TestCase):
     def test_hourly_tracking_lots_and_futures_charges(self):
         from backend.journal.simulate import futures_charges
         from backend.journal.store import add_records, list_records

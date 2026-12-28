@@ -60,12 +60,12 @@ class ResearchTests(IsolatedStateTestCase, unittest.TestCase):
         base = {"direction": "long", "entry_date": "2026-12-02", "entry_price": 100.0, "stop": 95.0,
                 "status": "open", "pnl_r": 0.4, "extra": {"last_close": 102.0}}
         sync("htf_pullback", [{**base, "symbol": "INFY"}], "2026-11-27")
-        sync("tsmom", [{**base, "symbol": "GOLDM"}], "2026-11-27")
+        sync("tsmom_metals", [{**base, "symbol": "GOLDM"}], "2026-11-27")
         self.assertEqual(close_retired_research(date(2026, 12, 11)), {"closed": 1})
         infy = list_trades("htf_pullback")[0]
         self.assertEqual((infy["status"], infy["exit_reason"], infy["exit_price"], infy["exit_date"]),
                          ("closed", "retired", 102.0, "2026-12-11"))
-        self.assertEqual(list_trades("tsmom")[0]["status"], "open")
+        self.assertEqual(list_trades("tsmom_metals")[0]["status"], "open")
         with get_db() as conn:
             extra = json.loads(conn.execute("SELECT extra FROM research_trades WHERE symbol='INFY'").fetchone()[0])
         self.assertEqual(extra["retired_on"], "2026-12-11")

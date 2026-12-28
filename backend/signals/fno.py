@@ -240,6 +240,21 @@ def _min_daily_bars() -> int:
     return need()
 
 
+def usable_volume(segment: str, hourly: list[dict], contract: dict, spot_1h: list[dict] | None) -> list[dict]:
+    """The contract's 1H bars with a volume that can be compared across a contract change (28 Dec 2026: right
+    after one, normal volume looked 10-100x too high because the new contract had hardly traded before).
+    Stocks: the share's own volume, as in the backtests. Index futures (the index has no volume): only bars since
+    this contract became the traded one. A bar without a usable volume carries None."""
+    if segment == "stock_futures":
+        spot = {b["ts"]: b.get("volume") for b in spot_1h or []}
+        return [{**b, "volume": spot.get(b["ts"])} for b in hourly]
+    if not contract.get("expiry"):
+        return hourly
+    from backend.marketdata.instruments import front_since
+    first = front_since(date.fromisoformat(str(contract["expiry"])[:10])).isoformat()
+    return [b if b["ts"][:10] >= first else {**b, "volume": None} for b in hourly]
+
+
 def run_hourly_scan(group: str, now: datetime | None = None, client=None, force: bool = False) -> dict:
     if group not in GROUPS:
         raise ValueError(group)
@@ -377,6 +392,10 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                 reject(why)
                 continue
         eligibility = stage("eligibility", "pass")
+        oi = oi_signal(hourly)
+        spot_1h = get_candles(inst["spot"]["instrument_token"], "60minute", limit=400) if exchange == NSE else None
+        if exchange == NSE:
+            hourly = usable_volume(seg, hourly, contract, spot_1h)
 
         context = {"day": daily}
         token = contract["instrument_token"]
@@ -393,7 +412,6 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         if seg == "stock_futures":
             rs = {d: _relative_strength_points(daily, nifty_daily, 1 if d == "long" else -1)
                   for d in ("long", "short")}
-        oi = oi_signal(hourly)
         context_bars = {tf: context.get(tf) or tf_bars(tf) for tf in icfg.context_must_not_oppose}
         must_not_oppose = {tf: htf_trend(b) or 0.0 for tf, b in context_bars.items()}
         candidates = evaluate(hourly, htf_bars, regime["regime"], directions=tuple(icfg.directions),
@@ -406,6 +424,9 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                               selection_mode=(icfg.model_extra or {}).get("selection_mode"),
                               require_permission=bool((icfg.model_extra or {}).get("shortlist_requires_permission")),
                               book=seg, daily_atr=_last_atr(daily), htf_label=icfg.scored_htf or "4h")
+        # setups no longer tracked in this book (stock futures, 28 Dec 2026); backtests still test them
+        off = set((icfg.model_extra or {}).get("tracking_off") or ())
+        candidates = [c for c in candidates if c["setup"] not in off]
         # per-book setup blocks, e.g. no breakout longs in a SIDEWAYS NIFTY (experiment, 2 Dec 2026)
         apply_blocked_setups(candidates, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
         if seg == "stock_futures":   # 18 Dec 2026: longs in the strongest stocks vs NIFTY, shorts in the weakest
@@ -421,6 +442,7 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
                                breakdown_shorts=breakdown_shorts(seg), selection_mode="scored",
                                require_permission=False, htf_mode="penalty", book=seg,
                                daily_atr=_last_atr(daily), htf_label=icfg.scored_htf or "4h")
+            relaxed = [c for c in relaxed if c["setup"] not in off]
             apply_blocked_setups(relaxed, (icfg.model_extra or {}).get("blocked_setups"), regime["regime"], sym)
             if seg == "stock_futures":
                 rel_strength.apply(relaxed, rs_ranks.get(sym), rs_cfg)
@@ -461,8 +483,6 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         if sweep_cfg:   # liquidity sweep + reclaim (shadow, 14 Dec 2026; stock futures + MCX, no index futures)
             # range fade: the instrument's own regime (MCX: the commodity's, NSE: the stock's daily)
             own = regime["regime"] if seg == "mcx" else (current_regime(daily)["regime"] if daily else None)
-            # a stock's volume from its own bars: a new contract's earlier volume is tiny (28 Dec 2026)
-            spot_1h = get_candles(inst["spot"]["instrument_token"], "60minute", limit=400) if exchange == NSE else None
             sweeps = liquidity_sweep.candidates(hourly, daily, sweep_cfg, directions=tuple(icfg.directions),
                                                 volume_bars=spot_1h,
                                                 own_regime=own, regime=regime["regime"] if regime else None,

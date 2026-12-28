@@ -405,10 +405,29 @@ def futures_context(underlying: str, today: date, days: int = 30) -> tuple[dict 
     rows = get_candles(fut["instrument_token"], "5minute", since=since, limit=None)
     today_bars = {b["ts"]: b for b in rows if b["ts"][:10] == today.isoformat()}
     history: dict[str, dict[str, float]] = {}
+    # 28 Dec 2026: only days this contract was the traded one; for earlier days the contract recorded then
+    first = _front_since(fut)
     for b in rows:
-        if b["ts"][:10] < today.isoformat() and (b.get("volume") or 0) > 0:
+        if first <= b["ts"][:10] < today.isoformat() and (b.get("volume") or 0) > 0:
             history.setdefault(b["ts"][:10], {})[b["ts"][11:16]] = b["volume"]
+    for day in _recorded_days(underlying, since.date().isoformat(), first):
+        history[day] = {b["ts"][11:16]: b["volume"] for b in futures_bars(underlying, day) if (b.get("volume") or 0) > 0}
     return fut, today_bars, history
+
+
+def _front_since(fut: dict) -> str:
+    from backend.marketdata.instruments import front_since
+    return front_since(date.fromisoformat(str(fut["expiry"])[:10])).isoformat() if fut.get("expiry") else ""
+
+
+def _recorded_days(underlying: str, first: str, before: str) -> list[str]:
+    from backend.options.premium_recorder import futures_day_tokens
+    return [d for d in futures_day_tokens(underlying) if first <= d < before]
+
+
+def futures_bars(underlying: str, day: str) -> list[dict]:
+    from backend.options.premium_recorder import futures_bars as recorded
+    return recorded(underlying, day)
 
 
 def pick_option(underlying: str, spot: float, direction: str, today: date, pb: dict, step: int) -> dict | None:
@@ -442,6 +461,7 @@ def pullback_scan(bars: list[dict], today: date, end: datetime, spot: dict, cfg:
     pb = cfg["pullback"]
     if end.time() < op.hm(pb["first_signal"]) or end.time() > op.hm(pb["last_signal"]):
         return [], []
+    restate_forward()
     fut, fut_today, fut_history = futures_context(cfg["underlying"], today, int(pb["vol_days"]) + 10)
     rows, records = [], []
     for c in op.candidates(bars, fut_today, fut_history, pb):
@@ -477,7 +497,8 @@ def pullback_scan(bars: list[dict], today: date, end: datetime, spot: dict, cfg:
                       "strike": opt["strike"], "option_type": opt["instrument_type"], "expiry": opt["expiry"],
                       "dte": trading_days_left(today, date.fromisoformat(opt["expiry"])),
                       "lot_size": int(opt.get("lot_size") or cfg["lot_size"]),
-                      "futures_token": fut["instrument_token"] if fut else None},
+                      "futures_token": fut["instrument_token"] if fut else None,
+                      "futures_expiry": str(fut["expiry"])[:10] if fut and fut.get("expiry") else None},
             "stages": [*c["stages"], stage("ai_panel", "not_sent", "shadow strategy"),
                        stage("final_approval", "not_applicable")],
             "rule_version": get_config().rule_version,
@@ -510,10 +531,13 @@ def track_premium(rec: dict, today: date | None = None) -> dict:
                                                since=datetime.fromisoformat(f"{day}T00:00:00"), limit=None)
                if b["ts"][:10] == day}
     idx_by_ts = {b["ts"]: b for b in idx}
+    from backend.marketdata.instruments import front_expiry
+    fut_expiry = extra.get("futures_expiry") or front_expiry(date.fromisoformat(day)).isoformat()
 
     def delta_fn(premium: float, at: datetime) -> tuple[float, float | None]:
         ts = at.isoformat(timespec="seconds")
-        fwd = (fut.get(ts) or {}).get("open") or (idx_by_ts.get(ts) or {}).get("open")
+        fwd = option_buy.option_forward((idx_by_ts.get(ts) or {}).get("open"), (fut.get(ts) or {}).get("open"),
+                                        extra["expiry"], fut_expiry, at)
         return option_buy.entry_delta(premium, fwd, float(extra["strike"]), extra["option_type"], extra["expiry"], at)
 
     res = option_buy.simulate(
@@ -538,6 +562,23 @@ def track_premium(rec: dict, today: date | None = None) -> dict:
     return {**fields, "track_status": "closed", "exit_ts": res["exit_ts"], "exit_price": exit_bar.get("close"),
             "exit_reason": res["exit_reason"], "pnl_r": res["premium_r_net"],
             "qty": res["lots"] * res["lot_size"], "charges": res["charges"], "pnl_rupees": res["pnl_rupees"]}
+
+
+def restate_forward() -> int:
+    """Once per trade closed before 28 Dec 2026: its result again with the forward of the option's own expiry
+    (``option_buy.option_forward``). A trade whose bars are gone keeps its old result."""
+    from backend.journal.store import list_records, update_record
+    done = 0
+    for rec in list_records("segment = ? AND track_status = 'closed' AND signal_date <= '2026-12-28'", (SEGMENT,), limit=500):
+        extra = rec.get("extra") or {}
+        if not extra.get("premium_book") or extra.get("forward_restated"):
+            continue
+        new = track_premium(rec)
+        fields = new if new.get("track_status") == "closed" else {"extra": extra}
+        fields["extra"] = {**fields["extra"], "forward_restated": True, "pnl_r_before": rec.get("pnl_r")}
+        update_record(rec["id"], fields)
+        done += 1
+    return done
 
 
 def live_books() -> dict:
