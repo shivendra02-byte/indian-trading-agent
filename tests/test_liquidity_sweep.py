@@ -145,6 +145,101 @@ class SweepTests(unittest.TestCase):
                 ls.params(bad)
 
 
+class MinimumStopTests(unittest.TestCase):
+    """28 Dec 2026: a stop closer than ``min_stop_pct`` is tracked only; sweeps leave out the early exit."""
+    def test_a_close_stop_is_tracked_but_not_a_trade(self):
+        daily, hourly, _ = scenario()
+        row = ls.build(hourly, daily, "sweep_trend", "long", P)
+        pct = 100 * row["risk_per_unit"] / row["entry"]
+        self.assertTrue(row["valid"])
+        self.assertTrue(ls.build(hourly, daily, "sweep_trend", "long", ls.params({"min_stop_pct": pct - 0.05}))["valid"])
+        tight = ls.build(hourly, daily, "sweep_trend", "long", ls.params({"min_stop_pct": pct + 0.05}))
+        self.assertFalse(tight["valid"])
+        self.assertTrue(tight["trackable"])
+        self.assertIn("stop only", tight["reject_reason"])
+        self.assertEqual([tight[k] for k in ("entry", "stop", "target")], [row[k] for k in ("entry", "stop", "target")])
+        from backend.signals.near_miss import soft_only
+        self.assertFalse(soft_only(tight))                       # no "strong setup held back" alert either
+
+    def test_live_settings_stock_futures_only(self):
+        from backend.decision.config import exit_rule_for, get_config
+        sf, mcx = (ls.config_for(get_config().instrument(s).model_extra) for s in ("stock_futures", "mcx"))
+        self.assertEqual((sf["min_stop_pct"], sf["early_exit"], mcx["min_stop_pct"]), (1.0, False, 0))
+        own = ("min_stop_pct", "max_volume_mult", "same_bar_reclaim")   # stock futures only
+        self.assertEqual([sf[k] for k in own], [1.0, 2.5, True])
+        self.assertEqual([mcx[k] for k in own], [0, 0, False])
+        self.assertEqual({k: v for k, v in sf.items() if k not in own}, {k: v for k, v in mcx.items() if k not in own})
+        book, sweep = exit_rule_for("stock_futures"), ls.exit_rule("stock_futures", sf)
+        self.assertEqual(book["early_exit_bars"], 4)             # the rest of the book keeps it
+        self.assertNotIn("early_exit_bars", sweep)
+        self.assertEqual((sweep["mode"], sweep["trail_atr"]), (book["mode"], book["trail_atr"]))
+
+    def test_the_journal_keeps_the_sweeps_own_exit(self):
+        from datetime import datetime
+        from backend.journal.store import with_exit_rule
+        from backend.journal.tracker import _rule_for
+        from backend.signals.fno import NSE, _journal_row
+        daily, hourly, _ = scenario()
+        rule = ls.exit_rule("stock_futures", ls.params({"early_exit": False}))
+        row = {**ls.build(hourly, daily, "sweep_trend", "long", ls.params({"min_stop_pct": 50})), "segment": "stock_futures",
+               "symbol": "AAA", "token": 1, "exit_rule": rule}
+        now = datetime(2026, 12, 29, 10, 15)
+        rec = _journal_row(row, now.date(), now, now, now.date(), NSE)
+        self.assertEqual(rec["decision"], "soft_rejected")
+        rec["extra"] = with_exit_rule("stock_futures", rec["extra"])
+        self.assertNotIn("early_exit_bars", _rule_for(rec))
+        plain = _journal_row({**row, "exit_rule": None}, now.date(), now, now, now.date(), NSE)
+        self.assertEqual(with_exit_rule("stock_futures", plain["extra"])["exit_rule"]["early_exit_bars"], 4)
+
+
+class VolumeAndReclaimTests(unittest.TestCase):
+    """28 Dec 2026: a future's volume check reads the stock's own bars; very heavy volume and a late close
+    back are tracked only."""
+
+    def new_contract(self, hourly):
+        return [{**b, "volume": 20} for b in hourly[:-1]] + [{**hourly[-1], "volume": 1000}]
+
+    def test_a_new_contracts_tiny_history_no_longer_passes_the_volume_check(self):
+        daily, hourly, _ = scenario(sweep_volume=1100)              # an ordinary hour for the stock
+        future = self.new_contract(hourly)
+        self.assertEqual(ls.build(future, daily, "sweep_trend", "long", P)["pattern"]["volume_sweep"], 50.0)
+        row = ls.build(future, daily, "sweep_trend", "long", P, volume_bars=hourly)
+        self.assertFalse(row["trackable"])
+        self.assertIn("volume 1.1x", row["reject_reason"])
+        _, busy, _ = scenario()
+        self.assertEqual(ls.build(future, daily, "sweep_trend", "long", P, volume_bars=busy)["pattern"]["volume_sweep"], 2.5)
+
+    def test_missing_stock_volume_is_not_a_trade(self):
+        daily, hourly, _ = scenario()
+        for bars in ([], hourly[:-1], hourly[:-1] + [{**hourly[-1], "volume": 0}]):
+            row = ls.build(hourly, daily, "sweep_trend", "long", P, volume_bars=bars)
+            self.assertFalse(row["trackable"])
+            self.assertIn("volume is missing", row["reject_reason"])
+
+    def test_very_heavy_volume_is_tracked_only(self):
+        from backend.signals.near_miss import soft_only
+        daily, hourly, _ = scenario(sweep_volume=2500)
+        p = ls.params({"max_volume_mult": 2.5})
+        self.assertTrue(ls.build(hourly, daily, "sweep_trend", "long", p)["valid"])      # exactly 2.5x is allowed
+        _, heavy, _ = scenario(sweep_volume=2600)
+        row = ls.build(heavy, daily, "sweep_trend", "long", p)
+        self.assertEqual((row["valid"], row["trackable"]), (False, True))
+        self.assertIn("real break", row["reject_reason"])
+        self.assertFalse(soft_only(row))
+        with self.assertRaises(ValueError):
+            ls.params({"max_volume_mult": 1.5})
+
+    def test_a_late_close_back_is_tracked_only(self):
+        daily, hourly, low = scenario(reclaim=False)
+        nxt = {"ts": hourly[-1]["ts"][:10] + "T13:15:00", "open": low - 0.1, "high": low + 0.6, "low": low - 0.2,
+               "close": low + 0.4, "volume": 1000}
+        row = ls.build(hourly + [nxt], daily, "sweep_trend", "long", ls.params({"same_bar_reclaim": True}))
+        self.assertEqual((row["valid"], row["trackable"]), (False, True))
+        self.assertIn("not on the same bar", row["reject_reason"])
+        daily, hourly, _ = scenario()
+        self.assertTrue(ls.build(hourly, daily, "sweep_trend", "long", ls.params({"same_bar_reclaim": True}))["valid"])
+
+
 class LiveConfigTests(SweepOn, LineUpBeforeDec21, unittest.TestCase):
     def test_shadow_on_stock_futures_and_mcx_not_index_futures(self):
         from backend.decision.config import get_config
@@ -173,7 +268,8 @@ class BacktestTests(SweepOn, unittest.TestCase):
                               "low": price - 0.4, "close": price, "volume": 1000})
         bars = {"day": daily, "60minute": hourly + after}
         real = ls.config_for
-        both = lambda extra: {**real(extra), "setups": list(ls.SETUPS)}   # 14 Dec 2026: sweep_trend retired live
+        minimum = getattr(self, "minimum", 0)
+        both = lambda extra: {**real(extra), "setups": list(ls.SETUPS), "min_stop_pct": minimum}   # 14 Dec 2026: sweep_trend retired live
         with mock.patch.object(engine, "get_candles", lambda token, interval, limit=0: bars[interval]), \
                 mock.patch.object(ls, "config_for", both):
             trades = engine.run_sweep(date(2026, 1, 1), date(2027, 1, 1), [{"symbol": "TEST", "spot_token": 1}], [])
@@ -185,6 +281,12 @@ class BacktestTests(SweepOn, unittest.TestCase):
         self.assertEqual(t["status"], "closed")
         self.assertGreater(t["pnl_r"], 0)
         self.assertIn("rsi_divergence", t)                       # noted on every trade, never a filter
+        engine.apply_position_books(trades, 999)
+        self.assertEqual((t["decision"], t["shortlisted"]), ("soft_rejected", False) if minimum else ("passed", True))
+
+    def test_a_close_stop_is_followed_but_never_shortlisted(self):
+        self.minimum = 50                                        # % of the price: every stop is too close
+        self.test_runner_trades_the_sweep_one_book_per_setup()
 
     def test_only_current_segments_are_offered(self):
         from backend.backtest import batch, engine

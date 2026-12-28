@@ -392,7 +392,9 @@ instruments:
       reclaim_bars: 3              # reclaim: a 1H close back beyond the level on the sweep bar or the next 2
       volume: none                 # none | sweep (sweep bar) | reclaim (reclaim bar): same-slot volume >= volume_mult x
       volume_mult: 1.5
-      volume_lookback: 20
+      volume_lookback: 20          # stock futures: the stock's own volume, not the contract's (28 Dec 2026: ratios of 10-100x after a contract switch)
+      max_volume_mult: 2.5         # 28 Dec 2026: heavier = more like a real break; tracked only (0 = no limit)
+      same_bar_reclaim: true       # 28 Dec 2026: the close back must come on the sweep bar itself; later ones are tracked only
       entry: reclaim               # reclaim = at the reclaim close; confirm = the next 1H close beyond the reclaim bar's high/low
       trend_ema_fast: 20           # sweep_trend: daily EMA20 beyond EMA50 and close beyond EMA50
       trend_ema_slow: 50
@@ -401,6 +403,8 @@ instruments:
       stop_buffer_atr: 0.25        # stop beyond the sweep extreme + 0.25 1H ATR (at least 0.5, at most 3 ATR)
       min_stop_atr: 0.5
       max_stop_atr: 3.0
+      min_stop_pct: 1.0            # 28 Dec 2026: a stop under 1% of the price is never shortlisted or alerted, only tracked (backtest #93, after costs: under 1% -106R over 691 trades, 1% or more +35R over 527)
+      early_exit: false            # 28 Dec 2026: sweeps don't use the book's 4-bar early exit (it lowered the result before and after June 2026)
       target_r: 2.0                # then the book's exit (breakeven at 1R, 1.5 ATR trail; MCX 3-day time stop)
       max_hold_trading_days: 5     # backtest safety exit (stock futures proxy)
       min_daily_bars: 60
@@ -489,7 +493,7 @@ instruments:
       long_regimes: [STRONG_UP, MODERATE_UP, HIGH_VOL]        # moderate uptrend allowed since 27 Nov 2026
     reversal: *reversal_intraday     # each commodity's own daily stage (continuous daily bars)
     rsi_extreme: {<<: *rsi_extreme, enabled: true}   # RSI fade on each commodity's continuous daily + stitched 1H (6 Dec 2026); stays on MCX after the stock-futures retirement (22 Dec 2026)
-    liquidity_sweep: *liquidity_sweep   # liquidity sweep on each commodity's stitched 1H (shadow, 14 Dec 2026)
+    liquidity_sweep: {<<: *liquidity_sweep, min_stop_pct: 0, max_volume_mult: 0, same_bar_reclaim: false}   # liquidity sweep on each commodity's stitched 1H (shadow, 14 Dec 2026); no minimum stop: only 17 backtest trades
     expansion_breakout: {enabled: true, regimes: [UNSTABLE], box_bars: 4, box_max_atr: 2.0, breakout_lookback: 10, max_extension_atr: 1.0, volume_mult: 1.5, volume_lookback: 20, close_position: 0.75, stop_buffer_atr: 0.25, min_stop_atr: 1.0, max_stop_atr: 3.0, target_r: 2.0, max_hold_trading_days: 3}   # 18 Dec 2026 (live): 4-bar 1H coil, close beyond the 10-bar high/low on 1.5x same-hour volume, in the outer quarter of the bar; only in an UNSTABLE 4H regime (backend/signals/expansion.py)
   fhm:                             # first-half-hour momentum (asked 7 Dec 2026; backend/signals/fhm.py), RETIRED 22 Dec 2026 (shadow since 9 Dec) — journal segments index_futures / mcx
     enabled: false                 # Gao, Han, Li & Zhou (JFE 2018): the first half hour's move from the previous close predicts the last half hour

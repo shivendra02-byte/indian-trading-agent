@@ -563,7 +563,7 @@ def _simulate(c: dict, path: list[dict], fill_until: str, time_stop: date, segme
     ``hourly`` False: the bars are not 1H, so the 1H early exit is left out (18 Dec 2026)."""
     from backend.decision.config import without_early_exit
     keep = (lambda r: r) if hourly else without_early_exit
-    out = _simulate_rule(c, path, fill_until, time_stop, keep(exit_rule_for(segment)))
+    out = _simulate_rule(c, path, fill_until, time_stop, keep(c.get("exit_rule") or exit_rule_for(segment)))
     if variants := EXIT_VARIANTS.get():
         out["alt"] = {name: {k: r.get(k) for k in _ALT_KEYS} for name, rule in variants.items()
                       for r in [_simulate_rule(c, path, fill_until, time_stop, keep(rule))]}
@@ -1970,6 +1970,7 @@ def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
     at its close (limit for ``entry_valid_bars`` bars) and followed on spot 1H bars with the
     stock-futures exit, up to ``max_hold_trading_days``. Each setup is its own book. Signal bars
     ending in the last 30 minutes are skipped, like the live scan."""
+    from backend.backtest.sweep_filters import Readings, tighter_stops
     from backend.backtest.sweep_momentum import Momentum
     from backend.signals import liquidity_sweep
 
@@ -1990,6 +1991,7 @@ def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
         d_index = [b["ts"][:10] for b in daily]
         labels = label_series(daily)
         momentum = Momentum(hourly)      # RSI divergence / falling ADX at each sweep (28 Dec 2026): noted, never a filter
+        readings = Readings(hourly, daily)   # the trend before each sweep: noted, never a filter
         for direction in ("long", "short"):
             bars_to_check = sorted({w + x for w in liquidity_sweep.sweep_bars(hourly, direction, p)
                                     for x in range(reach + 1) if w + x < len(hourly)})
@@ -2017,6 +2019,9 @@ def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
                         funnel.add(f"{setup} rejected: " + _reason_key(c.get("reject_reason")))
                         continue
                     funnel.add(f"{setup} triggered")
+                    if not c["valid"]:
+                        funnel.add(f"{setup} tracked only: " + _reason_key(c["reject_reason"]))
+                    c["exit_rule"] = liquidity_sweep.exit_rule("stock_futures", p)
                     trigger_day = date.fromisoformat(day)
                     hold = [trigger_day] + _next_days(trigger_day, c["max_hold_trading_days"] - 1)
                     path = mark_eod([x for x in hourly[j + 1:] if x["ts"][:10] <= hold[-1].isoformat()])
@@ -2031,7 +2036,10 @@ def run_sweep(start: date, end: date, symbols: list[dict], nifty: list[dict],
                                level_kind=pat.get("level_kind"), depth_atr=pat.get("depth_atr"),
                                volume_sweep=pat.get("volume_sweep"), volume_reclaim=pat.get("volume_reclaim"),
                                stop_type="beyond the sweep extreme", target_type=f"{p['target_r']:g}R",
-                               **momentum.tags(j, pat, direction))
+                               **momentum.tags(j, pat, direction), **readings.tags(j, k, pat, direction),
+                               tight_stop_r=tighter_stops(c, lambda x: _simulate(
+                                   x, path, fill_until.isoformat(timespec="seconds"), hold[-1], "stock_futures"))
+                               if c["valid"] else None)
                     trades.append(rec)
         if n % 10 == 0:
             progress(f"Liquidity sweep {n}/{len(symbols)} stocks")
@@ -2146,7 +2154,8 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"premium": premium_summary([t for t in closed if not t.get("premium_book")]),
             "option_buying_v2": _v2_summary(closed_all, split_date)} if segment == "nifty_options_proxy" else {}),
         **({"after_costs": after_costs(closed, segment, split_date),
-            "sweep_momentum": sweep_momentum_summary(trades_all, split_date)} if segment == "sweep_proxy" else {}),
+            "sweep_momentum": sweep_momentum_summary(trades_all, split_date),
+            "sweep_filters": sweep_filters_summary(trades_all, split_date)} if segment == "sweep_proxy" else {}),
         **({"after_costs": after_costs(closed, segment, split_date),
             "selection_gap": selection_gap(closed, segment, split_date)}
            if segment in ("stock_futures_proxy", "index_futures_proxy") else {}),
@@ -2300,6 +2309,11 @@ def triangles_summary(trades: list[dict], split_date: str | None) -> dict:
 
 def sweep_momentum_summary(trades: list[dict], split_date: str | None) -> dict | None:
     from backend.backtest.sweep_momentum import summary
+    return summary(trades, split_date)
+
+
+def sweep_filters_summary(trades: list[dict], split_date: str | None) -> dict | None:
+    from backend.backtest.sweep_filters import summary
     return summary(trades, split_date)
 
 

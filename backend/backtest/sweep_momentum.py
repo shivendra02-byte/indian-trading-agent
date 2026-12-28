@@ -112,6 +112,8 @@ def summary(trades: list[dict], split_date: str | None = None, cfg: dict | None 
     bps = cost_bps(COST_KIND["sweep_proxy"])
     rows = []
     for t in trades:
+        if t.get("decision", "passed") != "passed":       # tracked only (28 Dec 2026: stop too close)
+            continue
         c = cost_r(t.get("entry"), t.get("stop"), bps) or 0.0
         rows.append({**t, "cost_r": c, "pnl_r": t["pnl_r"] - c if t.get("pnl_r") is not None else None})
 

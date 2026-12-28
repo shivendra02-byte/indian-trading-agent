@@ -686,6 +686,9 @@ def exit_by_book() -> dict:
             val = getattr(inst, key, extra.get(key))
             if val is not None:
                 row[key] = val
+        sweep = extra.get("liquidity_sweep") or {}
+        if sweep.get("enabled"):                    # 28 Dec 2026: sweeps differ from the rest of the book
+            row["liquidity_sweep"] = {k: sweep[k] for k in ("early_exit", "min_stop_pct") if k in sweep}
         out[name] = row
     return out
 

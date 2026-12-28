@@ -13,7 +13,10 @@ little through a level many traders watch (where their stops sit) and closing ba
 3. **Reclaim.** A 1H close back beyond the level on the sweep bar or within the next
    ``reclaim_bars`` − 1 bars; only the first reclaim counts.
 4. **Volume** (``volume``): ``none``, ``sweep`` (the sweep bar's same-slot volume ≥
-   ``volume_mult``×) or ``reclaim`` (the reclaim bar's). Compared by backtest.
+   ``volume_mult``×) or ``reclaim`` (the reclaim bar's). Compared by backtest. For a stock future it is
+   the **stock's own** volume (``volume_bars``): right after a contract switch the new contract's earlier
+   volume is tiny, so its ratio reads 10-100x (28 Dec 2026). ``max_volume_mult``: a sweep bar above it
+   is more like a real break (tracked only).
 5. **Entry** (``entry``): ``reclaim`` = at the reclaim close; ``confirm`` = the next 1H bar must
    close beyond the reclaim bar's high (low for shorts), entry at that close.
 6. **Two setups**, each its own book:
@@ -23,7 +26,10 @@ little through a level many traders watch (where their stops sit) and closing ba
      ``range_regimes`` (SIDEWAYS).
 7. **Levels of the trade.** Stop beyond the sweep extreme ± ``stop_buffer_atr`` 1H ATR (at least
    ``min_stop_atr``, rejected wider than ``max_stop_atr``); target ``target_r`` R; then the
-   book's own exit (breakeven at 1R, trail) — MCX keeps its 3-day time stop.
+   book's own exit (breakeven at 1R, trail) — MCX keeps its 3-day time stop. ``early_exit: false``
+   leaves the book's early exit out. A stop closer than ``min_stop_pct`` % of the entry is not a trade
+   but stays trackable (28 Dec 2026: charges and ordinary moves eat such trades); ``same_bar_reclaim``
+   does the same with a reclaim on a later bar than the sweep.
 8. **News.** NSE: no signal on an RBI / Budget day (``skip_event_days``); MCX: the hourly scan's
    US data windows already block entries (CPI / FOMC / EIA).
 
@@ -46,9 +52,11 @@ DEFAULTS = {
     "swing_bars": 2, "level_lookback": 60, "prev_day_levels": True,
     "min_depth_atr": 0.1, "max_depth_atr": 0.5, "reclaim_bars": 3,
     "volume": "sweep", "volume_mult": 1.5, "volume_lookback": 20,
+    "max_volume_mult": 0.0, "same_bar_reclaim": False,
     "entry": "reclaim",
     "trend_ema_fast": 20, "trend_ema_slow": 50, "range_regimes": ["SIDEWAYS"],
     "atr_period": 14, "stop_buffer_atr": 0.25, "min_stop_atr": 0.5, "max_stop_atr": 3.0,
+    "min_stop_pct": 0.0, "early_exit": True,
     "target_r": 2.0, "max_hold_trading_days": 5, "min_daily_bars": 60, "skip_event_days": True,
 }
 VOLUME_MODES = ("none", "sweep", "reclaim")
@@ -68,6 +76,8 @@ def params(block: dict | None) -> dict:
         raise ValueError("liquidity_sweep: min_depth_atr must be below max_depth_atr")
     if int(p["reclaim_bars"]) < 1:
         raise ValueError("liquidity_sweep.reclaim_bars must be at least 1")
+    if p["max_volume_mult"] and p["max_volume_mult"] <= p["volume_mult"]:
+        raise ValueError("liquidity_sweep.max_volume_mult must be above volume_mult (0 = no limit)")
     return p
 
 
@@ -75,6 +85,13 @@ def config_for(instrument_extra: dict | None) -> dict | None:
     """``instruments.<stock_futures|mcx>.liquidity_sweep`` when enabled, else None."""
     block = (instrument_extra or {}).get("liquidity_sweep")
     return params(block) if block and block.get("enabled") else None
+
+
+def exit_rule(segment: str, p: dict) -> dict:
+    """The book's exit rule, without its early exit when ``early_exit`` is off."""
+    from backend.decision.config import exit_rule_for, without_early_exit
+    rule = exit_rule_for(segment)
+    return rule if p["early_exit"] else without_early_exit(rule)
 
 
 def _levels(hourly: Sequence[dict], before: int, s: int, p: dict) -> list[dict]:
@@ -197,10 +214,22 @@ def _event_day(day: str) -> str | None:
     return ev[0]["event"] if ev else None
 
 
+def _slot_volume(bars: Sequence[dict], ts: str, lookback: int) -> float | None:
+    """Volume of the bar that starts at ``ts`` against the same hour on earlier days; None without that bar."""
+    for i in range(len(bars) - 1, -1, -1):
+        if bars[i]["ts"][:16] == ts[:16]:
+            return volume_ratio(bars[:i + 1], lookback, True) if bars[i].get("volume") else None
+        if bars[i]["ts"][:16] < ts[:16]:
+            break
+    return None
+
+
 def build(hourly: Sequence[dict], daily: Sequence[dict], setup: str, direction: str, p: dict, *,
-          own_regime: str | None = None, regime: str | None = None, nse: bool = True) -> dict:
+          own_regime: str | None = None, regime: str | None = None, nse: bool = True,
+          volume_bars: Sequence[dict] | None = None) -> dict:
     """One setup × direction at the last 1H bar → a row like ``setups.evaluate()``.
     ``own_regime``: the instrument's own regime (range fade); ``regime``: the regime stored on the row.
+    ``volume_bars``: 1H bars to read the volume from (the stock's own for a future); None = ``hourly``.
     Rows with no reclaim at this bar are marked ``quiet`` (the normal case)."""
     s = 1 if direction == "long" else -1
     row = {"setup": setup, "direction": direction, "valid": False, "trackable": False, "regime": regime,
@@ -258,8 +287,12 @@ def build(hourly: Sequence[dict], daily: Sequence[dict], setup: str, direction: 
                                   f"{', '.join(p['range_regimes'])}")
         row["stages"].append(stage("regime", "pass", f"own regime {own_regime}"))
 
-    vol_sweep = volume_ratio(hourly[:sw["sweep_index"] + 1], int(p["volume_lookback"]), True)
-    vol_reclaim = volume_ratio(hourly[:reclaim + 1], int(p["volume_lookback"]), True)
+    source = hourly if volume_bars is None else volume_bars
+    vol_sweep = _slot_volume(source, hourly[sw["sweep_index"]]["ts"], int(p["volume_lookback"]))
+    vol_reclaim = _slot_volume(source, hourly[reclaim]["ts"], int(p["volume_lookback"]))
+    if volume_bars is not None and p["volume"] != "none" and None in (vol_sweep, vol_reclaim):
+        return fail("volume", "the stock's own 1H volume is missing for this bar")
+    vol_sweep, vol_reclaim = vol_sweep or 0.0, vol_reclaim or 0.0
     if p["volume"] != "none":
         v = vol_sweep if p["volume"] == "sweep" else vol_reclaim
         if v < p["volume_mult"]:
@@ -306,13 +339,26 @@ def build(hourly: Sequence[dict], daily: Sequence[dict], setup: str, direction: 
                     "depth_atr": round(sw["depth_atr"], 2), "volume_sweep": round(vol_sweep, 2),
                     "volume_reclaim": round(vol_reclaim, 2), "volume_rule": p["volume"], "entry_rule": p["entry"]},
     })
+    # Tracked for comparison, never shortlisted or alerted (28 Dec 2026).
+    stop_pct, tracked = 100 * risk / entry, []
+    if stop_pct < p["min_stop_pct"]:
+        tracked.append(("construction", f"stop only {stop_pct:.2f}% away (minimum {p['min_stop_pct']:g}%)"))
+    if p["max_volume_mult"] and vol_sweep > p["max_volume_mult"]:
+        tracked.append(("volume", f"sweep bar volume {vol_sweep:.1f}x is more like a real break "
+                                  f"(maximum {p['max_volume_mult']:g}x)"))
+    if p["same_bar_reclaim"] and reclaim != sw["sweep_index"]:
+        tracked.append(("trigger", f"closed back {reclaim - sw['sweep_index']} bar(s) after the sweep, not on the same bar"))
+    if tracked:
+        row.update(valid=False, reject_reason="; ".join(why for _, why in tracked))
+        row["stages"] += [stage(step, "fail", why) for step, why in tracked]
     return row
 
 
 def candidates(hourly: Sequence[dict], daily: Sequence[dict], p: dict, *, directions=("long", "short"),
-               own_regime: str | None = None, regime: str | None = None, nse: bool = True) -> list[dict]:
+               own_regime: str | None = None, regime: str | None = None, nse: bool = True,
+               volume_bars: Sequence[dict] | None = None) -> list[dict]:
     """Every enabled setup × direction at the last 1H bar (hourly futures / MCX scan, MCX replay).
     Rows with no sweep reclaimed on this bar (most instruments, most bars) are left out."""
-    rows = [build(hourly, daily, setup, d, p, own_regime=own_regime, regime=regime, nse=nse)
+    rows = [build(hourly, daily, setup, d, p, own_regime=own_regime, regime=regime, nse=nse, volume_bars=volume_bars)
             for setup in p["setups"] for d in directions]
     return [r for r in rows if not r.get("quiet")]
