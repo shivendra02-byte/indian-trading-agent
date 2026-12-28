@@ -88,6 +88,33 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(signals("breakout_dip", self.breakout(dip_low=99.5)), [])          # fell back into the range
         self.assertEqual(signals("breakout_dip", self.breakout(), breakout_volume=3.0), [])
 
+    def test_details_read_off_the_charts(self):
+        """Optional settings, off in config/books.yaml; each only removes or adds what its chart shows."""
+        for key in stk.KEYS:
+            self.assertFalse({"buy_stop", "target_top_min_r", "min_close_pos", "max_red_run", "climax_days", "test_candle", "clear_atr",
+                              "max_dip_volume"} & set(bcfg.strategy(key)), key)
+        dip = bars_from(self.pullback())
+        self.assertEqual(signals("second_entry", dip)[0]["top"], dip[80]["high"])
+        self.assertEqual(len(signals("second_entry", dip, min_close_pos=0.75)), 1)
+        self.assertEqual(signals("second_entry", dip, min_close_pos=0.99), [])
+        self.assertEqual(len(signals("second_entry", dip, max_red_run=2)), 1)
+        self.assertEqual(signals("second_entry", dip, max_red_run=1), [])
+        quiet = self.breakout()
+        self.assertEqual(len(signals("breakout_dip", quiet, max_dip_volume=1.0)), 1)
+        self.assertEqual(signals("breakout_dip", quiet, max_dip_volume=0.5), [])
+        self.assertEqual(len(signals("breakout_dip", quiet, clear_atr=0.5)), 1)
+        self.assertEqual(signals("breakout_dip", quiet, clear_atr=3.0), [])
+        # The test candle: red, small body, deep wick, some way above the panic low.
+        rows = [(b["open"], b["high"], b["low"], b["close"], b["volume"]) for b in self.panic()[:67]]
+        test = bars_from(rows + [(88.5, 88.6, 84, 88, 700)])
+        self.assertEqual(signals("panic_retest", test), [])
+        self.assertEqual([s["t"] for s in signals("panic_retest", test, test_candle=True, retest_atr=2.0)], [67])
+        # Heavy volume the day before the wick candle.
+        late = self.panic()
+        late[64]["volume"], late[65]["volume"] = 4000, 1200
+        self.assertEqual(signals("panic_retest", late), [])
+        self.assertEqual(len(signals("panic_retest", late, climax_days=3)), 1)
+
     def test_signals_never_change_when_later_bars_arrive(self):
         rnd = random.Random(4)
         price, rows = 100.0, []
@@ -104,6 +131,12 @@ class PatternTests(unittest.TestCase):
             for cut in (300, 451, 600):
                 self.assertEqual([(s["t"], s["low"]) for s in signals(key, bars[:cut], **loose)], [f for f in full if f[0] < cut], key)
         self.assertGreater(total, 10)
+        for key, chart in {"first_touch": {"gap_bars": 8, "min_close_pos": .75}, "second_entry": {"max_red_run": 2, "min_close_pos": .75},
+                           "panic_retest": {"panic_volume": 1.5, "fall_atr": 2, "min_wick": .3, "climax_days": 3, "test_candle": True, "retest_atr": 2},
+                           "breakout_dip": {"clear_atr": .2, "max_dip_volume": 1.2, "breakout_volume": 1.2}}.items():
+            full = [(s["t"], s.get("top")) for s in signals(key, bars, **chart)]
+            for cut in (300, 451, 600):
+                self.assertEqual([(s["t"], s.get("top")) for s in signals(key, bars[:cut], **chart)], [f for f in full if f[0] < cut], key)
 
 
 class FollowTests(unittest.TestCase):
@@ -122,6 +155,24 @@ class FollowTests(unittest.TestCase):
         self.assertEqual((done["status"], done["exit_reason"], done["qty"]), ("closed", "target", 1000))     # Rs 1 lakh at most in one stock
         self.assertAlmostEqual(done["pnl_r"], 2 - 2 * 12 / 1e4 * 100 / 2.5, places=3)
         self.assertAlmostEqual(done["pnl_rupees"], done["pnl_r"] * 2.5 * 1000, delta=1)
+
+    def test_buy_stop_and_old_high_target(self):
+        bars = bars_from([(100, 101, 99, 100.5, 1000)] * 60 + [(100.5, 101.5, 100, 101, 1000), (101.2, 104.5, 101, 104, 1000), (104, 104.2, 103, 103.5, 1000)])
+        base = bcfg.strategy("second_entry")
+        sig = {"t": 59, "low": 98, "first": 57, "rank": 0, "why": "", "top": 106}
+        p = stk.plan(sig, bars, 1.0, bcfg.with_change(base, {"buy_stop": True}))
+        got = stk.follow(p, bars, [])
+        self.assertEqual((got["entry_price"], got["entry_date"]), (101, bars[60]["ts"][:10]))        # the signal day's high
+        self.assertEqual(got["status"], "open")
+        self.assertEqual(stk.follow(p, bars[:60], [])["status"], "waiting")
+        flat = bars[:60] + [{**bars[60], "high": 100.9}]
+        self.assertEqual(stk.follow(p, flat, [])["status"], "not_entered")
+        gap = bars[:60] + [{**bars[60], "open": 102, "high": 102.5, "low": 101.8}]
+        self.assertEqual(stk.follow(p, gap, [])["entry_price"], 102)                                # a gap fills at the open
+        cfg = bcfg.with_change(base, {"target_top_min_r": 1.0})
+        self.assertEqual(stk.follow(stk.plan(sig, bars, 1.0, cfg), bars, [])["target"], 106)
+        near = stk.follow(stk.plan({**sig, "top": 101.5}, bars, 1.0, cfg), bars, [])
+        self.assertEqual((near["status"], near["exit_reason"]), ("not_entered", "the old high is too close"))
 
     def test_not_entered_and_void(self):
         rows = [(100, 101, 99, 100, 1)] * 5
@@ -307,6 +358,16 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
         view = journal.today_view(self.day[-1])
         self.assertEqual(len(view["open"]), sum(t["status"] == "open" for t in journal.trades()))
         self.assertEqual(view["record"]["n"], sum(t["status"] == "closed" for t in journal.trades()))
+
+    def test_journal_equals_the_backtest_with_the_chart_settings_on(self):
+        data = bcfg.load()
+        for key, ch in {"first_touch": {"buy_stop": True}, "second_entry": {"buy_stop": True, "target_top_min_r": .5},
+                        "breakout_dip": {"buy_stop": True}}.items():
+            data["strategies"][key].update(ch)
+        bcfg.set_override(data)
+        self.addCleanup(bcfg.set_override, None)
+        self.test_day_by_day_journal_equals_the_backtest()
+        self.assertTrue(any(t["exit_reason"] == "never traded above the signal day's high" for t in journal.trades(status="not_entered")))
 
     def test_a_rule_change_touches_neither_open_nor_closed_trades(self):
         for n in range(200, 240):

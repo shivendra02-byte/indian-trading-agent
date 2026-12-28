@@ -11,6 +11,16 @@ rule that needs judgement is written here as an exact condition, so it is our re
                  fall, then a return near that low on ordinary volume that closes up.
   breakout_dip   a strong candle on heavy volume out of a range, a dip that holds above the range, then a close
                  above the previous high.
+
+Details read off the books' chart pictures are optional settings, off unless a rule sets them (Auto-Tune tests them):
+  buy_stop          order at the signal day's high for the next session, not the next open (Brooks, Reversals fig. 22.2)
+  target_top_min_r  target = the high before the dip, skipped when it is nearer than this many R (Brooks, Trends)
+  min_close_pos     the signal day closes at least this far up its range (Brooks: a signal bar closing near its high)
+  max_red_run       no second entry after more red days in a row than this (Brooks, Trading Ranges fig. 17.1)
+  climax_days       heavy volume on any of the last n days up to the panic candle (Coulling fig. 6.17, 10.10)
+  test_candle       the retest is a small body with a deep lower wick, any colour (Coulling fig. 5.12)
+  clear_atr         the breakout closes this many ATR above the range ("clear water", Coulling fig. 7.16)
+  max_dip_volume    average volume of the dip after a breakout, x normal (Coulling fig. 7.16)
 """
 
 from __future__ import annotations
@@ -44,6 +54,10 @@ def _sig(bars: list[dict], t: int, start: int, rank: float, why: str) -> dict:
     return {"t": t, "low": min(b["low"] for b in bars[start:t + 1]), "first": start, "rank": round(rank, 4), "why": why}
 
 
+def _strong_close(b: dict, cfg: dict) -> bool:
+    return b["close"] - b["low"] >= (cfg.get("min_close_pos") or 0) * (b["high"] - b["low"])
+
+
 def _strength(bars: list[dict], t: int) -> float:
     """Return over about six months: which signals come first when an evening has too many."""
     k = max(0, t - 126)
@@ -67,8 +81,9 @@ def first_touch(bars: list[dict], x: dict, cfg: dict) -> list[dict]:
         for t in range(k, min(len(bars), k + int(cfg["confirm_days"]) + 1)):
             if not _uptrend(bars, x, t):
                 break
-            if bars[t]["close"] > bars[t - 1]["high"] and bars[t]["close"] > bars[t]["open"]:
-                out.append(_sig(bars, t, k, _strength(bars, t), f"first touch after {gap} days above the 20-day average"))
+            if bars[t]["close"] > bars[t - 1]["high"] and bars[t]["close"] > bars[t]["open"] and _strong_close(bars[t], cfg):
+                out.append({**_sig(bars, t, k, _strength(bars, t), f"first touch after {gap} days above the 20-day average"),
+                            "top": max(b["high"] for b in bars[k - gap:k])})
                 break
     return out
 
@@ -80,11 +95,13 @@ def second_entry(bars: list[dict], x: dict, cfg: dict) -> list[dict]:
         top = bars[h]["high"]
         if top <= max(b["high"] for b in bars[h - n:h]):
             continue
-        count, down = 0, False
+        count, down, red, longest = 0, False, 0, 0
         for t in range(h + 1, min(len(bars), h + 1 + int(cfg["max_pullback_bars"]))):
             b, prev = bars[t], bars[t - 1]
             if b["high"] > top or not _uptrend(bars, x, t):
                 break
+            red = red + 1 if b["close"] < b["open"] else 0
+            longest = max(longest, red)
             if b["high"] <= prev["high"] and b["low"] < prev["low"]:
                 down = True
             elif down and b["high"] > prev["high"]:
@@ -93,10 +110,18 @@ def second_entry(bars: list[dict], x: dict, cfg: dict) -> list[dict]:
                     continue
                 s = _sig(bars, t, h + 1, _strength(bars, t), f"entry {want} of the pullback from {bars[h]['ts'][:10]}")
                 a = x["atr"][t]
-                if a and s["low"] <= x["ema20"][t] + cfg["touch_atr"] * a and b["close"] > b["open"]:
-                    out.append(s)
+                if a and s["low"] <= x["ema20"][t] + cfg["touch_atr"] * a and b["close"] > b["open"] \
+                        and _strong_close(b, cfg) and longest <= (cfg.get("max_red_run") or 99):
+                    out.append({**s, "top": top})
                 break
     return out
+
+
+def _retest_candle(c: dict, cfg: dict) -> bool:
+    if not cfg.get("test_candle"):
+        return c["close"] > c["open"]
+    size = c["high"] - c["low"]
+    return size > 0 and abs(c["close"] - c["open"]) <= size / 3 and min(c["open"], c["close"]) - c["low"] >= size / 2
 
 
 def panic_retest(bars: list[dict], x: dict, cfg: dict) -> list[dict]:
@@ -104,6 +129,8 @@ def panic_retest(bars: list[dict], x: dict, cfg: dict) -> list[dict]:
     for k in range(50, len(bars)):
         b, a, v = bars[k], x["atr"][k - 1], x["vol"][k]
         size = b["high"] - b["low"]
+        if v is not None and cfg.get("climax_days"):
+            v = max(w or 0 for w in x["vol"][k - int(cfg["climax_days"]) + 1:k + 1])
         if not a or v is None or v < cfg["panic_volume"] or size <= 0:
             continue
         past = bars[k - 20:k]
@@ -115,7 +142,7 @@ def panic_retest(bars: list[dict], x: dict, cfg: dict) -> list[dict]:
             c = bars[t]
             if min(bars[t]["close"], bars[t - 1]["close"]) < b["low"]:
                 break
-            if c["low"] <= b["low"] + cfg["retest_atr"] * a and c["close"] > c["open"] \
+            if c["low"] <= b["low"] + cfg["retest_atr"] * a and _retest_candle(c, cfg) \
                     and x["vol"][t] is not None and x["vol"][t] <= cfg["max_retest_volume"]:
                 out.append(_sig(bars, t, k, v, f"retest of the {b['ts'][:10]} low ({v:.1f}x volume) on {x['vol'][t]:.1f}x"))
                 break
@@ -129,7 +156,7 @@ def breakout_dip(bars: list[dict], x: dict, cfg: dict) -> list[dict]:
         if not a or v is None or v < cfg["breakout_volume"]:
             continue
         top = max(p["high"] for p in bars[k - n:k])
-        if b["close"] <= top or top - min(p["low"] for p in bars[k - n:k]) > cfg["max_range_atr"] * a:
+        if b["close"] <= top + (cfg.get("clear_atr") or 0) * a or top - min(p["low"] for p in bars[k - n:k]) > cfg["max_range_atr"] * a:
             continue
         if b["close"] - b["open"] < cfg["min_body"] * (b["high"] - b["low"]):
             continue
@@ -138,6 +165,9 @@ def breakout_dip(bars: list[dict], x: dict, cfg: dict) -> list[dict]:
             if bars[t]["low"] < top - cfg["hold_atr"] * a:
                 break
             if dipped and bars[t]["close"] > bars[t - 1]["high"]:
+                quiet = [w or 0 for w in x["vol"][k + 1:t]]
+                if cfg.get("max_dip_volume") and sum(quiet) / len(quiet) > cfg["max_dip_volume"]:
+                    break
                 out.append(_sig(bars, t, k + 1, _strength(bars, t),
                                 f"dip after the {b['ts'][:10]} breakout above {top:.2f} on {v:.1f}x volume"))
                 break
@@ -181,6 +211,8 @@ def plan(sig: dict, bars: list[dict], atr: float, cfg: dict) -> dict:
             "atr": atr, "why": sig["why"], "rank": sig["rank"], "cost_bps": cost_bps("cash"),
             "gap_days": acc["max_entry_gap_days"], "one_r": acc["capital"] * acc["risk_pct"] / 100,
             "max_value": acc["capital"] * acc["max_position_pct"] / 100,
+            **({"buy_above": bars[sig["t"]]["high"]} if cfg.get("buy_stop") else {}),
+            **({"top": sig["top"], "target_top_min_r": cfg["target_top_min_r"]} if cfg.get("target_top_min_r") and sig.get("top") else {}),
             **{k: cfg[k] for k in ("stop_buffer_atr", "min_stop_atr", "max_stop_pct", "target_r", "max_hold_days", "exit")}}
 
 
@@ -202,6 +234,10 @@ def follow(p: dict, bars: list[dict], splits: list[int]) -> dict:
     if (date.fromisoformat(day) - date.fromisoformat(p["signal_date"])).days > p["gap_days"]:
         return {"status": "not_entered", "exit_reason": "hole in the prices"}
     entry = path[0]["open"]
+    if p.get("buy_above"):
+        if path[0]["high"] <= p["buy_above"]:
+            return {"status": "not_entered", "exit_reason": "never traded above the signal day's high"}
+        entry = max(entry, p["buy_above"])
     stop = p["low"] - p["stop_buffer_atr"] * p["atr"]
     if entry <= stop:
         return {"status": "not_entered", "exit_reason": "opened below the stop"}
@@ -213,8 +249,12 @@ def follow(p: dict, bars: list[dict], splits: list[int]) -> dict:
     if qty < 1:
         return {"status": "not_entered", "exit_reason": "one share is over the size limit"}
     target = entry + p["target_r"] * risk
+    if p.get("top"):
+        target = p["top"]
+        if target < entry + p["target_top_min_r"] * risk:
+            return {"status": "not_entered", "exit_reason": "the old high is too close"}
     out = simulate(direction="long", entry=entry, stop=stop, target=target, atr=p["atr"], bars=path,
-                   fill_until=f"{day}T23:59:59", exit_rule=p["exit"],
+                   fill_until=f"{day}T23:59:59", exit_rule=p["exit"], entry_type="stop" if p.get("buy_above") else "limit",
                    time_stop_date=path[-1]["ts"][:10] if len(path) == hold else "9999-12-31")
     cost = 2 * p["cost_bps"] / 1e4 * entry / risk
     closed = out["status"] == "closed"
