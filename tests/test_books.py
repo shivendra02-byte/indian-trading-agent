@@ -296,6 +296,61 @@ class OptionTests(IsolatedStateTestCase, unittest.TestCase):
             journal.run("options")
         self.assertEqual([t["updated_at"] for t in journal.trades("iron_butterfly")], [t["updated_at"] for t in rows])
 
+    def _hours(self, moves):
+        """1H NIFTY bars: flat at 26000 on 1 Dec, then ``moves`` (closes) on 2 Dec."""
+        bars = lambda day, closes: [{"ts": f"{day}T{h:02d}:15:00", "open": c, "high": c, "low": c, "close": c} for h, c in enumerate(closes, 9)]   # noqa: E731
+        by = {"2026-12-01": bars("2026-12-01", [26000] * 7), "2026-12-02": bars("2026-12-02", moves)}
+        data = opt.Data()
+        data.hourly = mock.Mock(bars=lambda s, d: (by.get(d, []), None))
+        return data
+
+    def test_backtest_sees_a_stop_inside_the_day(self):
+        for d in ("2026-12-01", "2026-12-02"):
+            save_chain(d, "NIFTY", 26000, [self.NEAR, "2026-12-15", self.FAR])
+        for key, change in (("iron_butterfly", {}), ("calendar_spread", {"max_iv_pct": None})):
+            pos, _ = self.open(key, **change)
+            data = self._hours([26010, 26050, 26900, 26800, 26000, 26000, 26000])     # a spike that is gone by the close
+            self.assertEqual(opt.follow(pos, ["2026-12-02"], data)["status"], "open", key)
+            out = opt.follow(pos, ["2026-12-02"], data, hourly=True)
+            self.assertEqual((out["exit_reason"], out["exit_date"], out["extra"]["at"]), ("stop", "2026-12-02", "12:15"), key)
+            self.assertEqual(opt.follow(pos, ["2026-12-02"], self._hours([26000] * 6 + [26900]), hourly=True)["status"], "open")   # 15:15 bar: the close
+            quiet = opt.follow(pos, ["2026-12-02"], opt.Data(), hourly=True)
+            self.assertEqual((quiet["status"], quiet["extra"]["days_seen"], quiet["extra"]["days_hourly"]), ("open", 1, 0))
+
+    def test_hourly_check_on_live_quotes(self):
+        save_chain("2026-12-01", "NIFTY", 26000, [self.NEAR, "2026-12-15", self.FAR])
+        contracts = lambda name, e: [{"strike": k, "instrument_type": t, "exchange": "NFO", "tradingsymbol": f"{e}-{k}-{t}"}   # noqa: E731
+                                     for k in range(25000, 27001, 50) for t in ("CE", "PE")]
+        ids = {}
+        for key, change in (("iron_butterfly", {}), ("calendar_spread", {"max_iv_pct": None})):
+            pos, _ = self.open(key, **change)
+            journal.ensure_tables()
+            ids[key] = (pos, journal._add(key, "NIFTY", "neutral", "2026-12-01", "SIDEWAYS", pos, opt.follow(pos, [], opt.Data())))
+        fly, cal = ids["iron_butterfly"][0], ids["calendar_spread"][0]
+
+        def check(at, move, drop=None):
+            q = {f"NFO:{g['expiry']}-{g['strike']:g}-{g['type']}": {"last_price": g["price"]} for p in (fly, cal) for g in p["legs"]}
+            q[f"NFO:{self.NEAR}-26500-CE"] = {"last_price": fly["legs"][2]["price"] + move}
+            q.pop(drop, None)
+            client = mock.Mock(quote=lambda ks: {k: q[k] for k in ks if k in q})
+            with mock.patch("backend.marketdata.instruments.option_contracts", contracts):
+                return journal.check_options(datetime.fromisoformat(at), client)
+
+        first = lambda: next(t for t in journal.trades("iron_butterfly"))   # noqa: E731
+        self.assertEqual(check("2026-12-01T12:17", 0)["checked"], 0)                      # not on the entry day
+        self.assertEqual(check("2026-12-02T15:32", 0)["status"], "skipped")
+        self.assertEqual(check("2026-12-02T10:17", 0)["checked"], 2)                      # the calendar's two expiries priced apart
+        self.assertEqual((first()["status"], first()["extra"]["at"]), ("open", "10:17"))
+        self.assertAlmostEqual(first()["extra"]["gross_points"], 0)
+        self.assertEqual(check("2026-12-02T11:17", 999, drop=f"NFO:{self.NEAR}-26500-CE")["no_quotes"], ["NIFTY"])
+        res = check("2026-12-02T12:17", fly["target"] + 1)
+        self.assertEqual(res["closed"], [{"strategy": "iron_butterfly", "symbol": "NIFTY", "reason": "take_profit"}])
+        self.assertEqual((first()["status"], first()["exit_date"], first()["extra"]["at"]), ("closed", "2026-12-02", "12:17"))
+        self.assertEqual(check("2026-12-07T14:17", 0)["closed"], [])
+        self.assertEqual(check("2026-12-07T15:17", 0)["closed"][0]["reason"], "day_before_expiry")
+        with mock.patch("backend.system_state.is_paused", return_value=True):
+            self.assertEqual(check("2026-12-07T15:17", 0)["reason"], "paused")
+
     def test_backtest_and_auto_tune_versions(self):
         from backend.autotune import runner
         d = days(24, "2026-12-01")

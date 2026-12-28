@@ -23,6 +23,7 @@ type Summary = {
   checks: { check: string; ok: boolean; detail: string }[];
   passed: boolean | null;
   coverage?: { stocks: number; source: string; ready_at_start: number; ready_at_split: number | null };
+  hourly?: { days: number; checked: number; exits: number };
   limitations: string[];
 };
 type Run = {
@@ -104,6 +105,12 @@ function Result({ run, label, onDelete }: { run: Run; label: string; onDelete: (
                       {Object.entries(s.skips).slice(0, 14).map(([k, n]) => <li key={k}>{k.replaceAll("_", " ")}: {n}</li>)}
                     </ul>
                   </div>
+                )}
+                {s.hourly && (
+                  <p className="text-xs text-muted-foreground">
+                    Checked every hour on {s.hourly.checked} of {s.hourly.days} trade days; {s.hourly.exits} trades ended at an hourly check. The other days had no hourly
+                    prices and were checked at the close only.
+                  </p>
                 )}
                 {s.coverage && (
                   <p className="text-xs text-muted-foreground">

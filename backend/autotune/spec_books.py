@@ -28,7 +28,7 @@ _STOCK_RULES = (
 _UPTREND = "Uptrend (20-day average above a rising 50-day average, price above the 50-day). "
 _OPTION_RULES = (
     " NIFTY and SENSEX, one open position each, entered at the close of a day whose daily regime, known before the day, is sideways. Weekly "
-    "expiry min_days to max_days days away, India VIX at most max_vix, no RBI or Budget before the expiry. Checked once a day on closing prices; "
+    "expiry min_days to max_days days away, India VIX at most max_vix, no RBI or Budget before the expiry. Checked at every hourly close and on closing prices; "
     "out at a gain of take_profit_pct % or a loss of stop_pct % of the credit or cost, or the day before the expiry. 1R = the loss at the stop.")
 _OPTION_KNOBS = {"take_profit_pct": (10.0, 60.0), "stop_pct": (15.0, 80.0), "max_vix": (12.0, 30.0), "min_days": (3, 8), "max_days": (6, 12),
                  "min_iv_pct": (0.0, 80.0), "max_iv_pct": (20.0, 100.0)}

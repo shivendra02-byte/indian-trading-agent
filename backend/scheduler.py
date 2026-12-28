@@ -355,6 +355,7 @@ class MarketDataScheduler:
                 if key == "nse_1h":
                     self._momentum("hourly", now)
                     self._spreads_follow(now)
+                    self._books("check", now)
                     self._nr7("trigger", now)
                 self._research_hourly("nse" if key == "nse_1h" else "mcx", now)
                 if result.get("status") not in ("error", "busy") and result.get("reason") != "paused":
@@ -546,12 +547,12 @@ class MarketDataScheduler:
 
     def _books(self, kind: str, now: datetime) -> None:
         """Strategies from the books (paper only, 28 Dec 2026): stocks after the NSE close, options after the
-        evening option files."""
+        evening option files; "check" = open option trades after each NSE 1H bar."""
         if os.getenv("TRADINGAGENTS_RESEARCH", "on").lower() == "off":
             return
         try:
-            from backend.books.journal import run
-            result = run(kind)
+            from backend.books.journal import check_options, run
+            result = check_options(now) if kind == "check" else run(kind)
         except Exception as exc:  # never let it stop the scheduler
             result = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
         self.last_results[f"books:{kind}"] = {"at": now.isoformat(timespec="seconds"), **_brief(result)}
