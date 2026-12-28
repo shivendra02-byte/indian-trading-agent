@@ -107,6 +107,7 @@ type Summary = {
   gap_stops_by_setup?: Record<string, Stats>;
   triangles?: Record<"ascending" | "descending", TriangleSide>;
   sweep_momentum?: TriangleSide | null;
+  sweep_filters?: TriangleSide | null;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -458,6 +459,17 @@ function SweepMomentum({ v }: { v: TriangleSide }) {
   );
 }
 
+function SweepFilters({ v }: { v: TriangleSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="Skipping sweeps against a trend, and tighter stops. After costs" side={v} />
+      <p className="text-xs text-muted-foreground">
+        Against the trend: buying while price is below falling 20 and 50 averages (selling while above rising ones). Sharp move: at least 2 days&apos; normal range against the trade within 5 days. Tighter stops keep the same target price.
+      </p>
+    </div>
+  );
+}
+
 function RunDetailCard({ run }: { run: RunDetail }) {
   const s = run.summary;
   if (!s) return null;
@@ -520,6 +532,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         )}
         {s.triangles && <TrianglesTable v={s.triangles} />}
         {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
+        {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
         {s.by_score_band && Object.keys(s.by_score_band).length > 0 && (

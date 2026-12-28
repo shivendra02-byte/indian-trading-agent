@@ -112,6 +112,17 @@ turning_points:
 sweep_momentum:
   pass_bar: {min_trades: 100}      # and: positive after costs, and better than the sweeps left out, in both periods
 
+# Sweeps against a trend, and tighter stops (asked 28 Dec 2026; backend/backtest/sweep_filters.py, same Rule Backtest
+# segment). BACKTEST ONLY. Set before the first run; don't change it on its result.
+sweep_filters:
+  ema_fast: 20                     # against a trend = the close beyond EMA20 beyond EMA50, the wrong way for the trade
+  ema_slow: 50
+  slope_bars: 10                   # ... with EMA50 itself moving that way over this many bars (else any dip in a flat range counts)
+  move_days: 5                     # a sharp move = this many completed days ...
+  move_atr: 2.0                    # ... moving at least this many daily ATR(14) against the trade
+  stop_fractions: [0.75, 0.5]      # the same trades with the stop at 75% / 50% of its distance (same target price)
+  pass_bar: {min_trades: 100, min_removed: 20}   # and: profit in both periods, better than now in both, and the removed trades lose in both
+
 # Daily bottoms, round 2 (asked 23 Dec 2026; backend/backtest/bottoms_round2.py, Rule Backtest segment
 # "bottoms_round2"). BACKTEST ONLY. Round 1's best rule and five single changes to it, judged on 2016-2023, which no
 # version had been tested on. Everything not listed here comes from turning_points above. The dates, the list and

@@ -165,7 +165,10 @@ class MinimumStopTests(unittest.TestCase):
         from backend.decision.config import exit_rule_for, get_config
         sf, mcx = (ls.config_for(get_config().instrument(s).model_extra) for s in ("stock_futures", "mcx"))
         self.assertEqual((sf["min_stop_pct"], sf["early_exit"], mcx["min_stop_pct"]), (1.0, False, 0))
-        self.assertEqual({k: v for k, v in sf.items() if k != "min_stop_pct"}, {k: v for k, v in mcx.items() if k != "min_stop_pct"})
+        own = ("min_stop_pct", "max_volume_mult", "same_bar_reclaim")   # stock futures only
+        self.assertEqual([sf[k] for k in own], [1.0, 2.5, True])
+        self.assertEqual([mcx[k] for k in own], [0, 0, False])
+        self.assertEqual({k: v for k, v in sf.items() if k not in own}, {k: v for k, v in mcx.items() if k not in own})
         book, sweep = exit_rule_for("stock_futures"), ls.exit_rule("stock_futures", sf)
         self.assertEqual(book["early_exit_bars"], 4)             # the rest of the book keeps it
         self.assertNotIn("early_exit_bars", sweep)
@@ -187,6 +190,54 @@ class MinimumStopTests(unittest.TestCase):
         self.assertNotIn("early_exit_bars", _rule_for(rec))
         plain = _journal_row({**row, "exit_rule": None}, now.date(), now, now, now.date(), NSE)
         self.assertEqual(with_exit_rule("stock_futures", plain["extra"])["exit_rule"]["early_exit_bars"], 4)
+
+
+class VolumeAndReclaimTests(unittest.TestCase):
+    """28 Dec 2026: a future's volume check reads the stock's own bars; very heavy volume and a late close
+    back are tracked only."""
+
+    def new_contract(self, hourly):
+        return [{**b, "volume": 20} for b in hourly[:-1]] + [{**hourly[-1], "volume": 1000}]
+
+    def test_a_new_contracts_tiny_history_no_longer_passes_the_volume_check(self):
+        daily, hourly, _ = scenario(sweep_volume=1100)              # an ordinary hour for the stock
+        future = self.new_contract(hourly)
+        self.assertEqual(ls.build(future, daily, "sweep_trend", "long", P)["pattern"]["volume_sweep"], 50.0)
+        row = ls.build(future, daily, "sweep_trend", "long", P, volume_bars=hourly)
+        self.assertFalse(row["trackable"])
+        self.assertIn("volume 1.1x", row["reject_reason"])
+        _, busy, _ = scenario()
+        self.assertEqual(ls.build(future, daily, "sweep_trend", "long", P, volume_bars=busy)["pattern"]["volume_sweep"], 2.5)
+
+    def test_missing_stock_volume_is_not_a_trade(self):
+        daily, hourly, _ = scenario()
+        for bars in ([], hourly[:-1], hourly[:-1] + [{**hourly[-1], "volume": 0}]):
+            row = ls.build(hourly, daily, "sweep_trend", "long", P, volume_bars=bars)
+            self.assertFalse(row["trackable"])
+            self.assertIn("volume is missing", row["reject_reason"])
+
+    def test_very_heavy_volume_is_tracked_only(self):
+        from backend.signals.near_miss import soft_only
+        daily, hourly, _ = scenario(sweep_volume=2500)
+        p = ls.params({"max_volume_mult": 2.5})
+        self.assertTrue(ls.build(hourly, daily, "sweep_trend", "long", p)["valid"])      # exactly 2.5x is allowed
+        _, heavy, _ = scenario(sweep_volume=2600)
+        row = ls.build(heavy, daily, "sweep_trend", "long", p)
+        self.assertEqual((row["valid"], row["trackable"]), (False, True))
+        self.assertIn("real break", row["reject_reason"])
+        self.assertFalse(soft_only(row))
+        with self.assertRaises(ValueError):
+            ls.params({"max_volume_mult": 1.5})
+
+    def test_a_late_close_back_is_tracked_only(self):
+        daily, hourly, low = scenario(reclaim=False)
+        nxt = {"ts": hourly[-1]["ts"][:10] + "T13:15:00", "open": low - 0.1, "high": low + 0.6, "low": low - 0.2,
+               "close": low + 0.4, "volume": 1000}
+        row = ls.build(hourly + [nxt], daily, "sweep_trend", "long", ls.params({"same_bar_reclaim": True}))
+        self.assertEqual((row["valid"], row["trackable"]), (False, True))
+        self.assertIn("not on the same bar", row["reject_reason"])
+        daily, hourly, _ = scenario()
+        self.assertTrue(ls.build(hourly, daily, "sweep_trend", "long", ls.params({"same_bar_reclaim": True}))["valid"])
 
 
 class LiveConfigTests(SweepOn, LineUpBeforeDec21, unittest.TestCase):

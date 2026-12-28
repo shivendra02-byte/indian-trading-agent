@@ -97,6 +97,18 @@ class HourlyScanTests(LineUpBeforeDec21, RelativeStrengthOff, IsolatedStateTestC
         self.assertTrue(blk.call_args_list)
         self.assertEqual(blk.call_args.args[1], [{"setup": "breakout", "directions": ["long"], "regimes": ["SIDEWAYS"]}])
 
+    def test_sweep_volume_comes_from_the_stocks_own_bars(self):
+        """28 Dec 2026: right after a contract switch the future's own volume history is tiny."""
+        from unittest import mock
+        from backend.marketdata.candles import save_candles
+        from backend.signals import liquidity_sweep
+        save_candles(501, "60minute", [{**b, "volume": 777, "oi": 0} for b in breakout_hourly()])
+        with mock.patch.object(liquidity_sweep, "candidates", return_value=[]) as sweep:
+            self.assertEqual(self.scan()["status"], "ok")
+        call = next(c for c in sweep.call_args_list if c.kwargs["nse"])
+        self.assertEqual({b["volume"] for b in call.kwargs["volume_bars"]}, {777})
+        self.assertEqual(call.kwargs["volume_bars"][-1]["ts"], call.args[0][-1]["ts"])
+
     def test_scan_stores_a_funnel(self):
         """10 Dec 2026: instruments left after each check, in order (``detail.funnel``)."""
         from backend.signals.cash_swing import latest_run

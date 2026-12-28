@@ -461,7 +461,10 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
         if sweep_cfg:   # liquidity sweep + reclaim (shadow, 14 Dec 2026; stock futures + MCX, no index futures)
             # range fade: the instrument's own regime (MCX: the commodity's, NSE: the stock's daily)
             own = regime["regime"] if seg == "mcx" else (current_regime(daily)["regime"] if daily else None)
+            # a stock's volume from its own bars: a new contract's earlier volume is tiny (28 Dec 2026)
+            spot_1h = get_candles(inst["spot"]["instrument_token"], "60minute", limit=400) if exchange == NSE else None
             sweeps = liquidity_sweep.candidates(hourly, daily, sweep_cfg, directions=tuple(icfg.directions),
+                                                volume_bars=spot_1h,
                                                 own_regime=own, regime=regime["regime"] if regime else None,
                                                 nse=exchange == NSE)
             for c in sweeps:   # its own exit (28 Dec 2026: no early exit), kept with the journal record
