@@ -32,12 +32,16 @@ type Stats = {
 type LiveVsBacktest = {
   backtest_run: number | null;
   same_rules_as_live: boolean | null;
+  // 28 Dec 2026: after_costs = the same cost taken off both sides (older reports: before costs)
+  basis?: "after_costs" | "before_costs" | null;
+  backtest_before_costs?: { avg_r: number } | null;
   backtest: { n: number | null; win_rate: number | null; avg_r: number | null };
   live: { n: number; days: number | null; win_rate: number | null; avg_r: number | null };
   win_rate_range?: [number, number];
   avg_r_range?: [number, number];
   verdict: "inside" | "below" | "above" | "too_few" | "no_backtest";
 };
+const COSTS = { after_costs: "after costs", before_costs: "before costs" };
 type Rolling = {
   weeks: number;
   from: string;
@@ -58,6 +62,7 @@ type Expectation = {
   rule_set: string;
   same_rules_as_live: boolean;
   period: string;
+  basis?: "after_costs" | "before_costs";
   shortlisted: Stats | null;
   all_trackable: Stats | null;
 };
@@ -422,7 +427,7 @@ export default function PostmortemPage() {
                 ),
                 ["Previous 4 weeks: shortlisted", s.previous_4_weeks.paper],
                 ...Object.entries(s.backtest_expectation).map(([seg, e]) => [
-                  `Backtest #${e.run_id} ${seg} (${e.rule_set}${e.same_rules_as_live ? "" : ", older rules"}): shortlisted`,
+                  `Backtest #${e.run_id} ${seg} (${e.rule_set}${e.same_rules_as_live ? "" : ", older rules"}): shortlisted, ${COSTS[e.basis ?? "before_costs"]}`,
                   e.shortlisted,
                 ] as [string, Stats | null]),
               ]} />
@@ -466,14 +471,15 @@ export default function PostmortemPage() {
                 </div>
                 {s.live_vs_backtest && Object.keys(s.live_vs_backtest).length > 0 && (
                   <div className="space-y-1">
-                    <p className="text-xs font-medium">Live paper book vs its backtest</p>
+                    <p className="text-xs font-medium">Live paper book vs its backtest <span className="font-normal text-muted-foreground">(the same costs taken off both, so live R here is lower than in the tables)</span></p>
                     <ul className="space-y-1 text-xs">
                       {Object.entries(s.live_vs_backtest).map(([seg, v]) => (
                         <li key={seg}>
                           <span className="font-medium">{seg}</span>: live {v.live.n} trades
                           {v.live.n ? ` (${v.live.days} days), ${v.live.win_rate}% win, ${v.live.avg_r}R` : ""} · backtest
                           #{v.backtest_run}{v.same_rules_as_live ? "" : " (older rules)"} {v.backtest.win_rate ?? "—"}% win,{" "}
-                          {v.backtest.avg_r ?? "—"}R
+                          {v.backtest.avg_r ?? "—"}R {COSTS[v.basis ?? "before_costs"]}
+                          {v.basis === "after_costs" && v.backtest_before_costs ? ` (${v.backtest_before_costs.avg_r}R before)` : ""}
                           {v.win_rate_range ? ` · expected win ${v.win_rate_range[0]}–${v.win_rate_range[1]}%` : ""}
                           {v.avg_r_range ? `, ${v.avg_r_range[0]}R to ${v.avg_r_range[1]}R` : ""}
                           {" · "}<span className={VERDICT[v.verdict].cls}>{VERDICT[v.verdict].label}</span>

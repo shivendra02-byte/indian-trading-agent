@@ -95,13 +95,16 @@ def postmortem_sheets(item: dict) -> list[tuple[str, list[list]]]:
         [names.get(t.get(k), t.get(k)) if k == "book" else t.get(k) for k in other_keys]
         for t in other.get("trades") or []]
     lvb = [["Segment", "Verdict", "Backtest run", "Same rules as live", "Backtest trades", "Backtest win %",
-            "Backtest avg R", "Live trades", "Live days", "Live win %", "Live avg R", "Win % range", "Avg R range"]]
+            "Backtest avg R", "Live trades", "Live days", "Live win %", "Live avg R", "Win % range", "Avg R range",
+            "Costs", "Backtest avg R before costs"]]
     for seg, v in (s.get("live_vs_backtest") or {}).items():
         b, live = v.get("backtest") or {}, v.get("live") or {}
         lvb.append([seg, v.get("verdict"), v.get("backtest_run"), v.get("same_rules_as_live"), b.get("n"),
                     b.get("win_rate"), b.get("avg_r"), live.get("n"), live.get("days"), live.get("win_rate"),
                     live.get("avg_r"), "–".join(map(str, v.get("win_rate_range") or [])) or None,
-                    "–".join(map(str, v.get("avg_r_range") or [])) or None])
+                    "–".join(map(str, v.get("avg_r_range") or [])) or None,
+                    {"after_costs": "after costs (both sides)"}.get(v.get("basis"), "before costs"),
+                    (v.get("backtest_before_costs") or {}).get("avg_r")])
     trade_keys = ["signal_ts", "segment", "symbol", "setup", "direction", "book", "stage", "decision", "regime",
                   "score", "entry", "stop", "target", "fill_ts", "exit_ts", "exit_reason", "pnl_r", "mfe_r", "mae_r",
                   "pnl_rupees", "tags", "user_action", "user_fill_price", "user_exit_price", "user_r", "deviation_r",
