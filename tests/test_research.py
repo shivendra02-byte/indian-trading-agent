@@ -449,17 +449,32 @@ class StoredResearchTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(rows[0]["first_seen"], first)
         self.assertEqual(len(journal.closed_between("2026-12-14", "2026-12-20")), 1)
 
+    def test_a_trade_added_days_later_is_shown_but_not_counted(self):
+        """28 Dec 2026: 4 of the 4H book's 6 closed trades appeared 13-24 days after their entry."""
+        from backend.db import get_db
+        from backend.research import journal
+        from backend.research.stats import summary
+        t = {"direction": "long", "entry_date": "2026-12-01", "exit_date": "2026-12-08", "status": "closed", "pnl_r": 1.0, "extra": {}}
+        journal.sync("trend_4h", [{**t, "symbol": "AAA"}, {**t, "symbol": "BBB", "pnl_r": 3.0}], "2026-11-27")
+        with get_db() as conn:
+            conn.execute("UPDATE research_trades SET first_seen = '2026-12-01 10:20:00' WHERE symbol = 'AAA'")
+            conn.execute("UPDATE research_trades SET first_seen = '2026-12-22 10:20:00' WHERE symbol = 'BBB'")
+        rows = journal.list_trades("trend_4h")
+        self.assertEqual({r["symbol"]: r.get("late_days") for r in rows}, {"AAA": None, "BBB": 21})
+        s = summary(rows)
+        self.assertEqual((s["all"]["n"], s["all"]["total_r"], s["late_added"]), (1, 1.0, 1))
+
     def test_run_live_skips_when_paused_and_isolates_errors(self):
         from backend.research import registry
         with mock.patch("backend.system_state.is_paused", return_value=True):
             self.assertEqual(registry.run_live("nse")["status"], "skipped")
 
         def runner(entry):
-            if entry["key"] == "tsmom":
+            if entry["key"] == "tsmom_metals":
                 raise RuntimeError("boom")
             return {"status": "ok"}
         out = registry.run_live("mcx", runner=runner)
-        self.assertEqual(out["strategies"]["tsmom"]["status"], "error")
+        self.assertEqual(out["strategies"]["tsmom_metals"]["status"], "error")
         self.assertEqual(out["strategies"]["trend_ewma"]["status"], "ok")
         self.assertIn("trend_4h", out["strategies"])              # MCX group
         self.assertNotIn("pairs_metals", out["strategies"])       # pairs retired 11 Dec 2026
@@ -478,7 +493,8 @@ class StoredResearchTests(IsolatedStateTestCase, unittest.TestCase):
         def fake(prompt):
             prompts.append(prompt)
             return "## This week\nok", "fake-model"
-        with mock.patch("backend.research.risk_switch.history", return_value=[]):
+        with mock.patch("backend.research.risk_switch.history", return_value=[]), \
+                mock.patch.object(journal, "_late_days", return_value=None):
             out = postmortem.run(date(2026, 11, 23), llm_call=fake)
         self.assertEqual(out["ai_status"], "ok")
         self.assertEqual(out["closed"], 1)
@@ -542,8 +558,8 @@ class StoredResearchTests(IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual(registry.run_hourly("mcx")["status"], "skipped")
         seen = []
         out = registry.run_hourly("mcx", runner=lambda e: seen.append(e["key"]) or {"status": "ok"})
-        self.assertEqual(set(seen), {"trend_ewma", "tsmom", "tsmom_metals", "donchian_squeeze", "trend_4h",
-                                     "trend_portfolio", "ma_cross_1h", "donchian_1h", "ewma_micro", "ewma_long"})    # htf_pullback retired 7 Dec 2026; squeeze 14 Dec; portfolio + classic 1H 15 Dec; MCX micro book 18 Dec
+        self.assertEqual(set(seen), {"trend_ewma", "tsmom_metals", "donchian_squeeze", "trend_4h",
+                                     "trend_portfolio", "donchian_1h", "ewma_micro", "ewma_both"})    # htf_pullback retired 7 Dec 2026; squeeze 14 Dec; portfolio + classic 1H 15 Dec; MCX micro book 18 Dec
         self.assertEqual(out["strategies"]["trend_4h"]["status"], "ok")
 
     def test_partial_today_from_stitched_mcx_hours(self):

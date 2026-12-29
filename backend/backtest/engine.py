@@ -43,14 +43,14 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # 14 Dec 2026 ("remove from rule backtest all the retired strategy"): retired books are off the menu and
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_leaders",
-            "triangles",
             "sweep_proxy",         # liquidity sweep back on the menu, 28 Dec 2026: the book is live
             "nifty_options_proxy")   # NIFTY option buying back as shadow, 21 Dec 2026
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nr7_proxy",
                     "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",
                     # 24 Dec 2026 ("remove all not required options"): the finished one-off tests
-                    "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2")
+                    "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2",
+                    "triangles")   # 28 Dec 2026: none of 19 changes held up in both periods
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",
@@ -1013,7 +1013,8 @@ def run_wolfe(start: date, end: date, symbols: list[dict], nifty: list[dict],
 def _run_daily_pattern(segment: str, settings: dict, find: Callable[..., list[dict]],
                        pattern_keys: tuple[str, ...], start: date, end: date, symbols: list[dict],
                        nifty: list[dict], progress: Callable[[str], None], daily_only: bool,
-                       funnel: Funnel | None = None, pass_stock: bool = False) -> list[dict]:
+                       funnel: Funnel | None = None, pass_stock: bool = False,
+                       bars_for: Callable[[int], list[dict]] | None = None) -> list[dict]:
     """Daily cash pattern books (reversal, VCP): signals from ``find(daily, first_index, on_reject)``,
     buy limit at the signal close next session (hourly bars where stored, else the daily bar), then
     daily bars with the book's own exit; safety exit after ``max_hold_trading_days``.
@@ -1041,7 +1042,7 @@ def _run_daily_pattern(segment: str, settings: dict, find: Callable[..., list[di
     nifty_vol = _vol_states(nifty, segment)
     trades = []
     for n, stock in enumerate(symbols, 1):
-        daily = get_candles(stock["spot_token"], "day", limit=5000)
+        daily = bars_for(stock["spot_token"]) if bars_for else get_candles(stock["spot_token"], "day", limit=5000)
         own_vol = _vol_states(daily, segment)
         hourly = [] if daily_only else get_candles(stock["spot_token"], "60minute", limit=20000)
         h_index = [b["ts"] for b in hourly]
@@ -1145,8 +1146,10 @@ def run_high52(start: date, end: date, symbols: list[dict], nifty: list[dict],
 
 def run_winner_dip(start: date, end: date, symbols: list[dict], nifty: list[dict],
                    progress: Callable[[str], None] = lambda m: None, daily_only: bool = False,
-                   funnel: Funnel | None = None) -> list[dict]:
-    """Dip-in-a-winner cash buys on daily bars (F&O + NIFTY 500), point in time (8 Dec 2026)."""
+                   funnel: Funnel | None = None,
+                   bars_for: Callable[[int], list[dict]] | None = None) -> list[dict]:
+    """Dip-in-a-winner cash buys on daily bars (F&O + NIFTY 500), point in time (8 Dec 2026). ``bars_for``:
+    other daily prices by token (Auto-Tune's longer history)."""
     from backend.signals import winner_dip
 
     wc = winner_dip.settings()
@@ -1154,7 +1157,7 @@ def run_winner_dip(start: date, end: date, symbols: list[dict], nifty: list[dict
                               lambda daily, first, on_reject=None: winner_dip.find_all(daily, wc, start=first,
                                                                                        on_reject=on_reject, nifty=nifty),
                               ("momentum_pct", "rs_vs_nifty_pct", "depth_atr", "trigger_volume"),
-                              start, end, symbols, nifty, progress, daily_only, funnel)
+                              start, end, symbols, nifty, progress, daily_only, funnel, bars_for=bars_for)
 
 
 def run_sector_leaders(start: date, end: date, symbols: list[dict], nifty: list[dict],

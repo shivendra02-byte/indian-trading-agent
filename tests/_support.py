@@ -272,3 +272,18 @@ class RetiredDec22On:
                   mock.patch.object(batch, "RETIRED", batch.RETIRED - set(back))):
             p.start()
             self.addCleanup(p.stop)
+
+
+class DroppedDec28On:
+    """28 Dec 2026: triangles and the 1H stock-futures pullback / breakout / range setups are no longer scanned.
+    Tests of how they work switch them back on."""
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from backend.decision.config import get_config
+        cfg = get_config()
+        tri, ideas = cfg.instruments["triangle"], cfg.global_.ai_panel.shadow_ideas
+        for p in (mock.patch.dict(cfg.instruments["stock_futures"].model_extra, {"tracking_off": []}),
+                  mock.patch.object(tri, "enabled", True), mock.patch.object(ideas, "enabled", True)):
+            p.start()
+            self.addCleanup(p.stop)

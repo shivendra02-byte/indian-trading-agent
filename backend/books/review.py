@@ -62,7 +62,7 @@ def build_summary(start: date, end: date) -> dict:
         bt = next((r for r in runs if r["strategy"] == key and r["status"] == "done"), None)
         out["closed_this_week"] += len(week)
         out["strategies"][key] = {
-            "label": s["label"], "enabled": s["enabled"], "kind": s["kind"],
+            "label": s["label"], "copy_of": s.get("copy_of"), "enabled": s["enabled"], "kind": s["kind"],
             "settings": {k: v for k, v in s.items() if k not in ("key", "label", "kind", "account", "book", "enabled", "off_since")},
             "this_week": stats(week, need), "since_start": stats([t for t in rows if t["status"] == "closed" and t["exit_date"] <= hi], need),
             "since_start_by_exit": grouped([t for t in rows if t["status"] == "closed" and t["exit_date"] <= hi], lambda t: t["exit_reason"]),
@@ -76,10 +76,10 @@ def build_summary(start: date, end: date) -> dict:
 
 def _prompt(summary: dict, earlier: list[dict]) -> str:
     return (
-        "You review one week of six PAPER strategies for an Indian trader who does not program. The ideas come from trading "
+        "You review one week of PAPER strategies for an Indian trader who does not program. The ideas come from trading "
         "books (Danes on options; Al Brooks on price action; Coulling on volume); the exact numbers are our own reading of "
-        "them. Options: iron butterfly and calendar spread on NIFTY and SENSEX. Stocks: four buy setups on NIFTY 200 daily "
-        "bars. Nothing here is traded or alerted. R = result after costs / the amount risked. 'ordinary' = buying the same "
+        "them. Options: iron butterfly and calendar spread on NIFTY and SENSEX. Stocks: buy setups on NIFTY 200 daily "
+        "bars. A strategy with copy_of is a test copy of that one with the changes in its note: compare the two, never add them up. Nothing here is traded or alerted. R = result after costs / the amount risked. 'ordinary' = buying the same "
         "stocks on ordinary days: a setup is only worth something if it beats that. 'signals' = every signal, 'account' = "
         "the ones that fitted the paper account.\n\n"
         "Write markdown with exactly these headings:\n## Earlier suggestions\n## This week\n## Paper record against the backtest\n"

@@ -337,8 +337,8 @@ class WalkViewTests(unittest.TestCase):
 
 
 class DroppedStrategiesTests(unittest.TestCase):
-    def test_eight_strategies_and_credit_versions_around_12(self):
-        self.assertEqual(sum(S.group_of(k) == "live" for k in S.STRATEGIES), 8)      # the book strategies have their own page
+    def test_nine_strategies_and_credit_versions_around_12(self):
+        self.assertEqual(sum(S.group_of(k) == "live" for k in S.STRATEGIES), 9)      # the book strategies have their own page
         self.assertNotIn("sweep_trend", S.STRATEGIES)
         self.assertNotIn("pullback_wide", S.STRATEGIES)
         credit = {v["key"]: v["set"]["min_credit_ratio_single"] for v in S.STRATEGIES["trend_spreads"]["variants"]
@@ -361,7 +361,7 @@ class SpecTests(unittest.TestCase):
                     self.assertNotEqual(out, raw, (key, v["key"]))
                     dconf.DecisionConfig.model_validate(out)
         self.assertTrue(set(engine.config()["strategies"]) <= set(S.STRATEGIES))   # 21 Dec: live books only
-        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads", "triangles"])
+        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads", "winner_dip"])
 
     def test_ai_can_only_change_listed_settings_inside_their_limits(self):
         self.assertEqual(S.check_change("mcx_1h", {"exit.step_atr": 0.4}), {"exit.step_atr": 0.4})
@@ -564,9 +564,9 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
         data = tuned.parse(promote.new_file("", c))
         self.assertEqual(data["decision_engine"][0]["set"],
                          {"instruments.mcx.blocked_setups": [{"setup": "breakout", "directions": ["long"]}]})
-        c = {"id": 9, "strategy": "trend_ewma", "label": "x", "change": {"skip": [{"symbol": "NIFTY"}, {"direction": "short"}]}}
+        c = {"id": 9, "strategy": "trend_ewma", "label": "x", "change": {"skip": [{"symbol": "GOLDM"}, {"direction": "short"}]}}
         data = tuned.parse(promote.new_file("", c))["research"][0]["set"]
-        self.assertEqual((data["short_enabled"], "NIFTY" in data["instruments"], len(data["instruments"])), (False, False, 5))
+        self.assertEqual((data["short_enabled"], "GOLDM" in data["instruments"], len(data["instruments"])), (False, False, 3))
 
     def test_trend_spreads_never_block_the_condors(self):
         from backend.options.spreads import blocked_strategy, settings
@@ -780,7 +780,7 @@ class ApiTests(IsolatedStateTestCase, unittest.TestCase):
     def test_overview_and_token_is_never_sent_back(self):
         from backend.routers import autotune as r
         out = r.overview()
-        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (5, False, None))   # 21 Dec: live books; 24 Dec: + triangles
+        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (5, False, None))   # 21 Dec: live books; 24 Dec: + triangles; 28 Dec: + dip
         self.assertEqual(r.github_token(r.TokenRequest(token="secret-value")), {"github_ready": True})
         self.assertNotIn("secret-value", json.dumps(r.overview()))
 

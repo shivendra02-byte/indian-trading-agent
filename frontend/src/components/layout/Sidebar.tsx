@@ -66,7 +66,7 @@ type Status = "live" | "shadow";
 const navGroups: NavGroup[] = [
   {
     items: [
-      { href: "/", label: "Today", icon: Home, hint: "P&L, triangles, what happened today" },
+      { href: "/", label: "Today", icon: Home, hint: "P&L, what happened today" },
       { href: "/journal", label: "Trade Journal", icon: History, hint: "Every signal, AI decision, outcome" },
       { href: "/trade-history", label: "Trade History", icon: BarChart3, hint: "Results by day, setup, risk, calendar" },
     ],
@@ -74,7 +74,6 @@ const navGroups: NavGroup[] = [
   {
     title: "LIVE",
     items: [
-      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Cash: dips in 12-month winners" },
       { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "EWMA and gold / silver live, rest research" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
     ],
@@ -89,7 +88,7 @@ const navGroups: NavGroup[] = [
   {
     title: "STRATEGY FROM BOOKS",          // asked 28 Dec 2026: own journal, backtests, Auto-Tune and weekly review
     items: [
-      { href: "/books", label: "Strategy from Books", icon: Library, hint: "Six paper strategies from your books" },
+      { href: "/books", label: "Strategy from Books", icon: Library, hint: "Paper strategies from your books" },
     ],
   },
   {
@@ -98,6 +97,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "All research trades" },
       { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Only the range sweep is live", status: "shadow" },
+      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Dips in 12-month winners, no alerts", status: "shadow" },
       { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks", status: "shadow" },
       { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Leaders of trending sectors", status: "shadow" },
       { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "4H trend trades", status: "shadow" },

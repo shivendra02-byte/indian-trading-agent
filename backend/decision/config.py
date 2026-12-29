@@ -210,12 +210,15 @@ class LiveOnlyCfg(_Strict):
     enabled: bool = False
     since: str | None = None        # records signalled before this day keep the label they had
     books: dict[str, list[str]] = {}
+    ended: dict[str, str] = {}      # 28 Dec 2026: listed book -> first day it is tracked only again (older records stay live)
 
     def active(self, on: str | None = None) -> bool:
         return self.enabled and not (on and self.since and str(on)[:10] < self.since)
 
-    def allows(self, segment: str, setup: str | None) -> bool:
+    def allows(self, segment: str, setup: str | None, on: str | None = None) -> bool:
         if segment not in self.books:
+            return False
+        if segment in self.ended and not (on and str(on)[:10] < self.ended[segment]):
             return False
         allowed = self.books[segment]
         return not allowed or (setup is not None and setup in allowed)
@@ -550,7 +553,7 @@ class GlobalCfg(_Strict):
         """``on`` = the record's signal day, when judging an old record (None = now). ``rules_only``: ignore
         ``live_only`` (which only decides what is reviewed and alerted), as replays of the trading rules do."""
         if not rules_only and self.live_only.active(on):
-            return not self.live_only.allows(segment, setup)
+            return not self.live_only.allows(segment, setup, on)
         names = set(self.shadow_strategies)
         if segment in names or (setup is not None and setup in names):
             return True

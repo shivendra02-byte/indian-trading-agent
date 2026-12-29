@@ -77,7 +77,7 @@ type GroupStats = {
   total_r?: number;
   avg_cost_r?: number;
 };
-type TriangleSide = {
+type VersionsSide = {
   groups: Record<string, GroupStats>;
   checks: { check: string; result: string; ok: boolean }[];
   verdicts: Record<string, boolean>;
@@ -105,9 +105,8 @@ type Summary = {
   by_stop_type?: Record<string, Stats>;
   by_vol_state?: Record<string, Stats>;
   gap_stops_by_setup?: Record<string, Stats>;
-  triangles?: Record<"ascending" | "descending", TriangleSide>;
-  sweep_momentum?: TriangleSide | null;
-  sweep_filters?: TriangleSide | null;
+  sweep_momentum?: VersionsSide | null;
+  sweep_filters?: VersionsSide | null;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -133,11 +132,10 @@ type HistoryProgress = {
 };
 
 const SEGMENT_LABEL: Record<string, string> = {
-  winner_dip: "Dip in a winner (daily, cash) — live",
+  winner_dip: "Dip in a winner (daily, cash) — tracked only",
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
-  stock_futures_proxy: "Stock futures 1H: pullback, breakout, range, 10-bar breakout — shadow (pullback wide retired)",
+  stock_futures_proxy: "Stock futures 1H: 10-bar breakout tracked; pullback, breakout and range retired",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — shadow",
-  triangles: "Ascending / descending triangle breakouts (daily, NIFTY 500) — on trial",
   sweep_proxy: "Liquidity sweep 1H (stock futures, range) — live, no AI review",
   nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums — shadow",
 };
@@ -408,7 +406,7 @@ function GroupsTable({ groups }: { groups: Record<string, GroupStats> }) {
   );
 }
 
-function VersionsTable({ title, side }: { title: string; side: TriangleSide }) {
+function VersionsTable({ title, side }: { title: string; side: VersionsSide }) {
   return (
     <div className="space-y-2">
       <p className="text-xs font-medium">{title}</p>
@@ -436,19 +434,7 @@ function VersionsTable({ title, side }: { title: string; side: TriangleSide }) {
   );
 }
 
-function TrianglesTable({ v }: { v: Record<"ascending" | "descending", TriangleSide> }) {
-  return (
-    <div className="space-y-4">
-      <VersionsTable title="Ascending triangles (buy) against ordinary breakouts, after costs" side={v.ascending} />
-      <VersionsTable title="Descending triangles (short, F&O stocks) against ordinary breakouts, after costs" side={v.descending} />
-      <p className="text-xs text-muted-foreground">
-        “Breakout” buys (shorts) the session after the first close beyond the line, as the evening scan does. “Return to the line” waits for price to come back to it first. “± luck” is how far an average could move by chance alone.
-      </p>
-    </div>
-  );
-}
-
-function SweepMomentum({ v }: { v: TriangleSide }) {
+function SweepMomentum({ v }: { v: VersionsSide }) {
   return (
     <div className="space-y-2">
       <VersionsTable title="Does fading momentum make a sweep better? After costs" side={v} />
@@ -459,7 +445,7 @@ function SweepMomentum({ v }: { v: TriangleSide }) {
   );
 }
 
-function SweepFilters({ v }: { v: TriangleSide }) {
+function SweepFilters({ v }: { v: VersionsSide }) {
   return (
     <div className="space-y-2">
       <VersionsTable title="Skipping sweeps against a trend, and tighter stops. After costs" side={v} />
@@ -530,7 +516,6 @@ function RunDetailCard({ run }: { run: RunDetail }) {
             <EarlyExitTable rows={s.early_exit} />
           </div>
         )}
-        {s.triangles && <TrianglesTable v={s.triangles} />}
         {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
         {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}

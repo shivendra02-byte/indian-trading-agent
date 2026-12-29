@@ -33,7 +33,8 @@ def _max_drawdown(rs: list[float]) -> float:
 
 
 def stats(trades: Iterable[dict], min_sample: int = MIN_SAMPLE) -> dict:
-    closed = sorted((t for t in trades if t.get("status", "closed") == "closed" and t.get("pnl_r") is not None),
+    closed = sorted((t for t in trades if t.get("status", "closed") == "closed" and t.get("pnl_r") is not None
+                     and not t.get("late_days")),       # added to the journal days after the entry (28 Dec 2026)
                     key=lambda t: (str(t.get("exit_date") or ""), str(t.get("entry_date") or "")))
     n = len(closed)
     if not n:
@@ -131,6 +132,7 @@ def summary(trades: list[dict], split_date: str | None = None, index_bars: list[
     out = {
         "all": stats(trades),
         "open": sum(1 for t in trades if t.get("status") == "open"),
+        "late_added": sum(1 for t in closed if t.get("late_days")),
         "open_r": round(sum(float(t.get("pnl_r") or 0) for t in trades if t.get("status") == "open"), 2),
         "by_year": grouped(closed, lambda t: str(t.get("entry_date"))[:4]),
         "by_symbol": grouped(closed, lambda t: t.get("symbol")),

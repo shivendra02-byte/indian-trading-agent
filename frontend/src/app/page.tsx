@@ -13,7 +13,6 @@ import { CalendarBanner } from "@/components/dashboard/CalendarBanner";
 import { ConcentrationWidget } from "@/components/dashboard/ConcentrationWidget";
 import { RegimeBadge } from "@/components/dashboard/RegimeBadge";
 import { TodayPnl } from "@/components/dashboard/TodayPnl";
-import { Triangles } from "@/components/dashboard/Triangles";
 import { BooksToday } from "@/components/dashboard/BooksToday";
 import { SystemPerformance } from "@/components/dashboard/SystemPerformance";
 import { useStoredValue } from "@/lib/stored";
@@ -89,9 +88,6 @@ export default function DashboardPage() {
 
       {/* Today's P&L — your futures trades + the system's paper trades (asked 24 Nov 2026) */}
       <TodayPnl />
-
-      {/* Triangle shortlist and breakout trades, NIFTY 500, on trial (asked 24 Dec 2026) */}
-      <Triangles />
 
       {/* Paper trades of the strategies from the books (asked 28 Dec 2026) */}
       <BooksToday />

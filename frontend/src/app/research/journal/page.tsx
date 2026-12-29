@@ -135,6 +135,11 @@ export default function ResearchJournalPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           {summary && <StatsTable rows={[["Closed trades", summary.all]]} />}
+          {!!summary?.late_added && (
+            <p className="text-xs text-amber-600">
+              {summary.late_added} closed trades first appeared here days after their entry, so nobody could have taken them. They are listed but not counted.
+            </p>
+          )}
           <TradesTable trades={trades} showStrategy={!strategy} />
         </CardContent>
       </Card>

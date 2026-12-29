@@ -12,10 +12,12 @@ from typing import Callable
 from backend.research import config as rcfg
 
 LIMITS_FUTURES = [
-    "MCX: Kite's continuous daily series is the front contract joined at each expiry, not back-adjusted — "
-    "rolls can show as small price jumps.",
-    "NIFTY/BANKNIFTY: traded on the index's own daily bars (spot); futures basis not modelled, a monthly "
-    "roll cost is charged instead.",
+    "MCX: Kite's continuous daily series joins each contract to the next at expiry. Since 28 Dec 2026 the price jump "
+    "at each change is taken out of a trade's result: measured from both contracts where their hourly bars are stored "
+    "(from Dec 2026), before that an estimate for gold and silver (0.45% a month) and nothing for crude and natural "
+    "gas. Signals and stops still read the joined series, so older results stay approximate.",
+    "NIFTY/BANKNIFTY: traded on the index's own daily bars (spot); the futures premium is an estimate (0.4% a month, "
+    "taken from buys and added to sells), plus a roll cost each month.",
     "Daily trend books: holes in the price history longer than max_gap_days (a contract that wasn't "
     "traded) are never traded across: the trade closes at the last price before the hole (data_gap) and the rule "
     "warms up again.",
@@ -47,7 +49,8 @@ def _trend(key: str, limits: list[str] | None = None) -> dict:
 def _entries() -> dict[str, dict]:
     out = {"trend_ewma": _trend("trend_ewma"), "tsmom": _trend("tsmom"), "tsmom_metals": _trend("tsmom_metals"),
            "donchian_squeeze": _trend("donchian_squeeze"), "trend_portfolio": _trend("trend_portfolio"),
-           "ewma_micro": _trend("ewma_micro", LIMITS_MICRO), "ewma_long": _trend("ewma_long")}
+           "ewma_micro": _trend("ewma_micro", LIMITS_MICRO), "ewma_long": _trend("ewma_long"),
+           "ewma_both": _trend("ewma_both")}
     try:
         from backend.research import intraday
         for key in intraday.HOURLY_KEYS:

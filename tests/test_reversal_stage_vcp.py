@@ -384,6 +384,7 @@ class HourlyScanReversalTests(LineUpBeforeDec21, RelativeStrengthOff, unittest.T
             self.assertEqual(captured["args"][2], ("long", "short"))
         finally:
             case.tearDown()
+            case.doCleanups()
 
 
 from tests._support import AlertsOn, IsolatedStateTestCase  # noqa: E402

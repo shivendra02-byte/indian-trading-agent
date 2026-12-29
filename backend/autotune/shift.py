@@ -14,7 +14,7 @@ NAMES = {
     "lookback_blend": ("Blended lookbacks", " blocks"), "slow": ("Slow average", " days"),
     "entry_buffer_atr": ("Entry buffer", " ATR"), "pullback_touch_atr": ("Pullback comes within", " ATR of the 20 EMA"),
     "structure_bars": ("Enter beyond the last", " bars"), "top_n": ("Strongest stocks used", ""),
-    "lookbacks_days": ("Ranked on the return over", " days"), "short_enabled": ("Shorts the weakest", ""),
+    "lookbacks_days": ("Ranked on the return over", " days"), "short_enabled": ("Sells too", ""), "instruments": ("Markets", ""),
     "step_trail_r": ("Stop shifts in steps of", "R"), "take_profit_pct": ("Take profit at", "% of the credit"),
     "stop_multiple": ("Stop at", "× the credit"), "short_delta": ("Short leg delta", ""),
     "min_credit_ratio_single": ("Minimum credit (share of the width)", ""),
@@ -36,6 +36,12 @@ NAMES = {
     "buy_stop": ("Buy only above the signal day's high", ""), "target_top_min_r": ("Target the high before the dip, at least", "R away"),
     "min_close_pos": ("Signal day closes this far up its range", ""), "max_red_run": ("Red days in a row in the dip at most", ""),
     "climax_days": ("Heavy volume within the last", " panic days"), "test_candle": ("Retest shaped as the book draws it", ""),
+    # Dip in a winner (28 Dec 2026)
+    "nifty_filter": ("NIFTY has to be", ""), "shortlist_per_scan": ("Stocks bought a day at most", ""),
+    "ema_rise_bars": ("20-day average measured over", " days"), "min_ema_rise_atr": ("20-day average rose at least", " ATR"),
+    "min_depth_atr": ("Dip at least", " ATR deep"), "max_dip_volume_ratio": ("Volume in the dip at most", "× normal"),
+    "min_momentum_pct": ("Up over 12 months at least", "%"), "min_rs_pct": ("Stronger than NIFTY by", " points"),
+    "min_stop_atr": ("Stop no closer than", " ATR"),
     "clear_atr": ("Breakout closes above the range by", " ATR"), "max_dip_volume": ("Volume in the dip at most", "× normal"),
     "entry": ("Enter on", ""), "min_volume_ratio": ("Breakout volume at least", "× normal"),
     "min_touches": ("Touches of the line at least", ""), "max_last_gap": ("Last low within (share of the height)", ""),
@@ -48,7 +54,7 @@ NAMES = {
 }
 _WORDS = {"none": "no check", "reclaim": "the reclaim", "sweep": "the sweep bar", "confirm": "the next bar confirms",
           "swing": "the last swing", "pullback_low": "the pullback's low",
-          "breakout": "the breakout", "retest": "the return to the line"}
+          "limit_close": "the next session", "buy_stop": "a move above the signal day's high", "breakout": "the breakout", "retest": "the return to the line"}
 _REPLACED_BY_STEP = {"exit.trail_atr", "exit.breakeven_at_r", "trail_atr"}
 
 
@@ -92,10 +98,12 @@ def show(name: str, value) -> str:
         return "none" if name == "target_r" else "off"
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if name == "nifty_filter":
+        return "above a rising 200-day average" if value.get("mode") == "sma200_rising" else "not falling or unsettled"
     if name == "trail":
         return f"{value['atr_mult']:g} ATR" if isinstance(value, dict) else str(value)
     if isinstance(value, (list, tuple)):
-        text = "–".join(f"{v:.2f}" for v in value) if name == "short_delta" else ", ".join(f"{v:g}" for v in value)
+        text = "–".join(f"{v:.2f}" for v in value) if name == "short_delta" else ", ".join(v if isinstance(v, str) else f"{v:g}" for v in value)
     elif isinstance(value, (int, float)):
         text = f"{value:g}"
     else:

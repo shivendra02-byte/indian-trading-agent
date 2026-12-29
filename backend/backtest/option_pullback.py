@@ -177,6 +177,7 @@ class _Pricer:
             self.on = False
 
     def price(self, c: dict, d: date, signal_end: str, after: list[dict], ema_after: list, fut_today: dict) -> dict | None:
+        from backend.marketdata.instruments import front_expiry
         from backend.options import option_buy
         if not self.on:
             return None
@@ -200,7 +201,8 @@ class _Pricer:
 
         def delta_fn(premium: float, at: datetime):
             ts = at.isoformat(timespec="seconds")
-            fwd = (fut_today.get(ts) or {}).get("open") or (idx_by_ts.get(ts) or {}).get("open")
+            fwd = option_buy.option_forward((idx_by_ts.get(ts) or {}).get("open"), (fut_today.get(ts) or {}).get("open"),
+                                            expiry, front_expiry(d).isoformat(), at)
             return option_buy.entry_delta(premium, fwd, strike, kind, expiry, at)
 
         index_bars = [{**b, "ema": ema_after[k]} for k, b in enumerate(after)]

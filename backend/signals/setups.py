@@ -145,12 +145,13 @@ def volume_ratio(bars: Sequence[dict], lookback: int, intraday: bool) -> float:
     bar slot (time of day) on previous days, so the busy opening hour isn't
     compared with quiet midday hours. Daily/weekly: the previous ``lookback`` bars."""
     vol = bars[-1].get("volume") or 0
+    past = [b for b in bars[:-1] if b.get("volume", 0) is not None]     # None = not comparable (fno.usable_volume)
     if intraday:
         slot = bars[-1]["ts"][11:16]
-        same = [b.get("volume") or 0 for b in bars[:-1] if b["ts"][11:16] == slot][-lookback:]
-        ref = same if len(same) >= 5 else [b.get("volume") or 0 for b in bars[-lookback - 1:-1]]
+        same = [b.get("volume") or 0 for b in past if b["ts"][11:16] == slot][-lookback:]
+        ref = same if len(same) >= 5 else [b.get("volume") or 0 for b in past[-lookback:]]
     else:
-        ref = [b.get("volume") or 0 for b in bars[-lookback - 1:-1]]
+        ref = [b.get("volume") or 0 for b in past[-lookback:]]
     avg = sum(ref) / len(ref) if ref else 0
     return vol / avg if avg > 0 else 0.0
 

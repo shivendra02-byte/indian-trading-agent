@@ -42,6 +42,7 @@ export type ResearchTrade = {
   legs?: { symbol: string; side: string; lots?: number | null; entry?: number | null; exit?: number | null }[] | null;
   extra?: Record<string, unknown> | null;
   first_seen?: string;
+  late_days?: number;
 };
 
 export type BearResult = {
@@ -55,6 +56,7 @@ export type ResearchSummary = {
   all: RStats;
   open: number;
   open_r: number;
+  late_added?: number;
   by_year?: Record<string, RStats>;
   by_symbol?: Record<string, RStats>;
   by_direction?: Record<string, RStats>;
@@ -177,6 +179,7 @@ export function TradesTable({ trades, showStrategy = false }: { trades: Research
               <td className="pr-3">
                 {when(t.entry_ts, t.entry_date)}
                 {t.timeframe && <>{" "}<span className="text-[10px] text-muted-foreground">({t.timeframe})</span></>}
+                {t.late_days && <span className="block text-[10px] text-amber-600">added {t.late_days} days late, not counted</span>}
               </td>
               <td className="pr-3 text-right">{num(t.entry_price)}</td>
               <td className="pr-3 text-right">

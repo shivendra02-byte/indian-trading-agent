@@ -38,7 +38,8 @@ from collections import Counter, defaultdict
 from typing import Callable
 
 from backend.research import config as rcfg
-from backend.research.trend import (_ctx, _excursion, _months_between, ewma, ewma_signal, intrabar_exit,
+from backend.research.rolls import Rolls
+from backend.research.trend import (_contract_change, _ctx, _excursion, _months_between, ewma, ewma_signal, intrabar_exit,
                                     is_rebalance, signal_series, stretches)
 from backend.signals.indicators import atr as wilder_atr
 
@@ -116,7 +117,7 @@ def _close(pos: dict, price: float, day: str, reason: str, ctx: dict, one_r: flo
     sign = 1 if pos["direction"] == "long" else -1
     rolls = _months_between(pos["entry_date"], day)
     cost_pts = (pos["entry_price"] + price) * ctx["cost_bps"] / 1e4 + rolls * price * ctx["roll_bps"] / 1e4
-    gross = (price - pos["entry_price"]) * sign
+    gross = (price - pos["entry_price"]) * sign - _contract_change(pos, day, ctx)
     rupees = (gross - cost_pts) * pos["_pv"] * pos["lots"]
     pos["extra"].update(trade_r=round((gross - cost_pts) / pos["_risk_pts"], 3), rolls=rolls,
                         cost_rupees=round(cost_pts * pos["_pv"] * pos["lots"], 0))
@@ -128,9 +129,10 @@ def _close(pos: dict, price: float, day: str, reason: str, ctx: dict, one_r: flo
 def _mark(pos: dict, price: float, day: str, ctx: dict, one_r: float) -> dict:
     sign = 1 if pos["direction"] == "long" else -1
     cost_pts = pos["entry_price"] * ctx["cost_bps"] / 1e4
-    rupees = ((price - pos["entry_price"]) * sign - cost_pts) * pos["_pv"] * pos["lots"]
+    net = (price - pos["entry_price"]) * sign - cost_pts - _contract_change(pos, day, ctx)
+    rupees = net * pos["_pv"] * pos["lots"]
     pos["extra"].update(last_close=round(price, 2), last_date=day, stop_now=round(pos["_stop"], 2),
-                        trade_r=round(((price - pos["entry_price"]) * sign - cost_pts) / pos["_risk_pts"], 3))
+                        trade_r=round(net / pos["_risk_pts"], 3))
     pos.update(status="open", exit_date=None, exit_price=None, exit_reason=None,
                pnl_rupees=round(rupees, 0), pnl_r=round(rupees / one_r, 3))
     return {k: v for k, v in pos.items() if not k.startswith("_")}
@@ -154,7 +156,7 @@ def size(p: dict, symbol: str, tier: float, risk_pts: float, pv: float | None) -
 def simulate(series: dict[str, list[dict]], p: dict, start: str | None = None, end: str | None = None,
              ctx_for: Callable[[str], dict] | None = None) -> tuple[list[dict], dict]:
     """Day-by-day portfolio over every market's daily bars. Returns (trades, report)."""
-    ctx_for = ctx_for or _ctx
+    ctx_for = ctx_for or (lambda sym: {**_ctx(sym), "rolls": Rolls(sym)})
     capital, one_r = _money(p)
     data = {sym: _prepare(bars, p) for sym, bars in series.items() if bars}
     ctxs = {sym: ctx_for(sym) for sym in data}

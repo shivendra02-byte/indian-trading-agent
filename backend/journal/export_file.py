@@ -168,6 +168,7 @@ RESEARCH_COLUMNS = [
     ("Exit time", _col("exit_ts")), ("Exit", _col("exit_price")), ("Exit reason", _col("exit_reason")),
     ("R", _col("pnl_r")), ("₹ (one lot)", _col("pnl_rupees")), ("₹ at 1% risk", _col("pnl_1r")),
     ("Lots", _col("lots")), ("Legs", _col("legs")), ("First seen", _col("first_seen")),
+    ("Added late, days (not in the results)", _col("late_days")),
 ]
 
 

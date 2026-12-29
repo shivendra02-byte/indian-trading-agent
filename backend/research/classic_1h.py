@@ -26,6 +26,7 @@ from typing import Callable
 
 from backend.research import config as rcfg
 from backend.research.data import daily_bars, group_of, segments
+from backend.research.rolls import Rolls
 from backend.research.trend import _close_trade, _ctx, _excursion, _mark_open, _open_trade, sizing_table
 from backend.signals.indicators import atr as wilder_atr
 
@@ -237,6 +238,8 @@ def run(key: str, p: dict, timeframe: str, start: str | None = None, end: str | 
             continue
         ctx = _ctx(sym)
         ctx.update(cost_bps=ctx["cost_bps"] * cost_mult, roll_bps=ctx["roll_bps"] * cost_mult)
+        if timeframe == "day":           # the 1H series is already adjusted for contract changes
+            ctx["rolls"] = Rolls(sym)
         trades += simulate(key, bars, p, sym, ctx, timeframe, start, end)
     return trades
 
@@ -304,9 +307,9 @@ LIMITS = [
     "daily bars. The '1h' rows use the stored hourly bars (a few months), so treat them as a check, not evidence.",
     "Holes in the price history longer than max_gap_days (a contract that wasn't traded) are never traded "
     "across: the position closes at the last price before the hole (data_gap) and the rule warms up again.",
-    "Daily history is the front contract joined at each expiry, not back-adjusted. These rules hold for weeks, so "
-    "a trade held over a roll includes the price jump between contracts (with far months dearer, this flatters "
-    "longs and hurts shorts). The 1H series is back-adjusted.",
+    "Daily history is the front contract joined at each expiry. The price jump between contracts is taken out of "
+    "each result (28 Dec 2026; an estimate before Dec 2026, none for crude and zinc), but signals still read the "
+    "joined prices. The 1H series is adjusted.",
     "Crossover: no stop, so losses can be larger than 1R; 1R is only the size unit (2 × the 20-day ATR).",
     "One lot may risk more than 1% of ₹10 lakh: R is the fair comparison, ₹ is shown for at least 1 lot.",
     "Costs are the research cost model plus one roll a month; fills at the next open, stops at the stop or the gap open.",

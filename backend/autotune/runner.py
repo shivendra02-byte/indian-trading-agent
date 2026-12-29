@@ -49,7 +49,7 @@ def run(key: str, changes: list[dict], start: date, end: date, progress: Progres
     """Trades for every change in ``changes`` ({} = the live rules), in order. One failing version is
     returned as its exception and never stops the others."""
     fn = {"trend": _trend, "momentum": _momentum, "spreads": _spreads, "mcx": _mcx, "proxy": _proxy,
-          "triangles": _triangles, "books": _books}[S.STRATEGIES[key]["kind"]]
+          "triangles": _triangles, "books": _books, "dip": _dip}[S.STRATEGIES[key]["kind"]]
     return fn(key, changes, start, end, progress)
 
 
@@ -200,6 +200,38 @@ def _triangles(key, changes, start, end, progress):
             trades = bt.run(start, end, symbols, nifty, progress, bars_for=bars, only=entry, keep=keep)
         return [_row(t["symbol"], t["setup"].removesuffix("_retest"), t["direction"], t["signal_ts"], t["exit_ts"], t["pnl_r"],
                      regime=t["regime"], exit=t["exit_reason"]) for t in trades if t["status"] == "closed"]
+    return _each(changes, progress, one)
+
+
+def _dip(key, changes, start, end, progress):
+    """Dip in a winner on daily prices from 2015 (28 Dec 2026): only the stocks with the older download, so the
+    trades before and after the split come from the same stocks. Entries are checked on the next daily bar."""
+    from backend.backtest import engine
+    from backend.backtest.batch import cost_r
+    from backend.books.universe import long_history
+    from backend.marketdata.cash_universe import cash_universe
+    from backend.marketdata.instruments import spot_instrument
+    from backend.research.config import cost_bps
+    inst = spot_instrument("NIFTY")
+    nifty = long_history(inst["instrument_token"]) if inst else []
+    first = start.isoformat()
+    bars, symbols = {}, []
+    for s in cash_universe():
+        rows = long_history(s["spot_token"]) if s.get("spot_token") else []
+        if rows and rows[0]["ts"][:10] < first:
+            bars[s["spot_token"]] = rows
+            symbols.append(s)
+    if len(symbols) < 50 or not nifty or nifty[0]["ts"][:10] >= first:
+        raise RuntimeError("older daily prices are missing: press 'Download older prices' on the Strategy from Books page first")
+    live, bps = dconf.exit_rule_for("winner_dip"), cost_bps("cash")
+
+    def one(ch):
+        with rules(S.overrides(key, ch, live)):
+            trades = engine.run_winner_dip(start, end, symbols, nifty, progress, daily_only=True, bars_for=bars.get)
+            engine.apply_position_books(trades, dconf.get_config().instrument("winner_dip").shortlist_per_scan)
+        return [_row(t["symbol"], "winner_dip", "long", t["signal_ts"], t["exit_ts"],
+                     t["pnl_r"] - (cost_r(t["entry"], t["stop"], bps) or 0), regime=t.get("regime"), exit=t["exit_reason"])
+                for t in trades if t["shortlisted"] and t["status"] == "closed"]
     return _each(changes, progress, one)
 
 

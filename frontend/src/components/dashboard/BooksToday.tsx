@@ -11,6 +11,7 @@ import { shortDay, inr, money, r, reason, tone } from "@/components/books/shared
 type Row = {
   id: number;
   label: string;
+  copy: boolean;
   symbol: string;
   entry_price: number | null;
   stop: number | null;
@@ -26,6 +27,7 @@ type View = {
   opened: Row[];
   closed: Row[];
   open_r: number;
+  open_n: number;
   open_rupees: number;
   record: { n: number; win_rate?: number | null; avg_r?: number | null; total_r?: number | null; pnl_rupees?: number | null };
 };
@@ -83,8 +85,8 @@ export function BooksToday() {
         <div className="grid grid-cols-3 gap-3 text-sm">
           <div>
             <p className="text-xs text-muted-foreground">Open now</p>
-            <p className="font-medium">{view.open.length}</p>
-            {!!view.open.length && <p className={`text-xs ${tone(view.open_rupees)}`}>{money(view.open_rupees)}</p>}
+            <p className="font-medium">{view.open_n}</p>
+            {!!view.open_n && <p className={`text-xs ${tone(view.open_rupees)}`}>{money(view.open_rupees)}</p>}
           </div>
           <div>
             <p className="text-xs text-muted-foreground">Closed so far</p>
@@ -97,6 +99,9 @@ export function BooksToday() {
             {!!view.record.n && <p className={`text-xs ${tone(view.record.avg_r)}`}>{r(view.record.avg_r, 2)} a trade</p>}
           </div>
         </div>
+        {[...view.open, ...view.waiting, ...view.closed].some((t) => t.copy) && (
+          <p className="text-xs text-muted-foreground">Test copies are listed but left out of these totals, because they mostly hold the same trades.</p>
+        )}
         {empty && !view.record.n && <p className="text-sm text-muted-foreground">No paper trades yet. New signals are checked every trading evening.</p>}
         <Rows title={`Closed on ${shortDay(view.session)}`} rows={view.closed} note={(t) => reason(t.exit_reason)} />
         <Rows title="To buy at the next open" rows={view.waiting} note={() => "signal today"} />

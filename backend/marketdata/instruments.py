@@ -198,6 +198,37 @@ def active_future(name: str, segment: str = "NFO-FUT", today: date | None = None
     return near
 
 
+def monthly_expiry(year: int, month: int) -> date:
+    """NSE's monthly expiry: the last Tuesday (Thursday before Sep 2025), or the trading day before a holiday."""
+    first_next = date(year + month // 12, month % 12 + 1, 1)
+    d = first_next - timedelta(days=1)
+    weekday = 1 if first_next > date(2025, 9, 1) else 3
+    while d.weekday() != weekday:
+        d -= timedelta(days=1)
+    while not is_trading_day(d):
+        d -= timedelta(days=1)
+    return d
+
+
+def front_expiry(day: date, rollover_days: int = DEFAULT_ROLLOVER_DAYS) -> date:
+    """Expiry of the monthly NSE future traded on ``day`` (as ``active_future`` rolls), from the calendar alone."""
+    year, month = day.year, day.month
+    while True:
+        e = monthly_expiry(year, month)
+        if e >= day and trading_days_until(e, day) > rollover_days:
+            return e
+        year, month = year + month // 12, month % 12 + 1
+
+
+def front_since(expiry: date, rollover_days: int = DEFAULT_ROLLOVER_DAYS) -> date:
+    """First day the monthly NSE future expiring on ``expiry`` was the one traded. Before it the contract hardly
+    traded, so its volume there is no yardstick (28 Dec 2026)."""
+    first = expiry
+    while front_expiry(first - timedelta(days=1), rollover_days) >= expiry:
+        first -= timedelta(days=1)
+    return first
+
+
 def spot_instrument(name: str) -> dict | None:
     """Spot row for an F&O stock or an index (NSE; SENSEX from BSE)."""
     symbol = INDEX_SPOT_SYMBOLS.get(name, name)

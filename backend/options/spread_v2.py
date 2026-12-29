@@ -876,11 +876,12 @@ def _update(sid: int, panel_decision: str, panel: dict, decision: str | None) ->
 
 
 def build_prompt(sp: dict, cfg: dict) -> str:
-    from backend.options.spreads import is_debit
+    from backend.options.spreads import is_debit, level_note, timing_index
     tfs = tfs_of(sp["variant"])
     plan = {k: sp.get(k) for k in ("symbol", "strategy", "expiry", "dte", "credit", "width", "lots", "lot_size",
                                    "regime", "direction", "invalid", "iv_pct", "vix", "spot", "signal_ts", "exit_by")}
     plan["legs"] = sp["legs"]
+    plan["invalid_is_level_of"] = timing_index(sp["symbol"], cfg)
     if is_debit(sp["strategy"]):
         plan["debit"] = plan.pop("credit")
         d = cfg["debit"]
@@ -894,7 +895,7 @@ def build_prompt(sp: dict, cfg: dict) -> str:
         f"Entry: {tfs['regime']} regime = {sp['regime']}, {tfs['confirm']} confirmation and a {tfs['entry']} "
         "trigger agreed (iron condor: a range rejection). Exits on each 1H close: " + exits +
         f", or a 1H close beyond the invalidation level, or the regime turning against the trade; otherwise "
-        f"the 15:15 1H close on {sp['exit_by']} (day before expiry).\n" + event +
+        f"the 15:15 1H close on {sp['exit_by']} (day before expiry).\n" + level_note(sp["symbol"], cfg) + event +
         f"Plan (live mids at {sp.get('signal_ts')}):\n{json.dumps(plan, indent=1)}\n"
         'Answer with JSON only: {"decision": "approve" | "reject", "confidence": 0-100, '
         '"reasons": [up to 3 short strings], "risks": [up to 2 short strings]}')

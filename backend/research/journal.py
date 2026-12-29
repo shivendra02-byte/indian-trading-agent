@@ -12,7 +12,7 @@ on purpose — the journal always shows what the rules say on the bars we have.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 from backend.db import get_db
 
@@ -126,7 +126,23 @@ def _row(r) -> dict:
                 item[f] = json.loads(item[f])
             except (TypeError, ValueError):
                 pass
+    late = _late_days(item)
+    if late:
+        item["late_days"] = late
     return item
+
+
+def _late_days(t: dict) -> int | None:
+    """Days between a trade's entry and the day it first appeared here, when that is more than ``late_after_days``
+    (28 Dec 2026). The rules are re-run over the past every time, so a stock joining the most-traded list, or a
+    repaired price, can add a trade that nobody could have taken. Such trades are shown but left out of the record."""
+    try:
+        days = (date.fromisoformat(str(t["first_seen"])[:10]) - date.fromisoformat(str(t["entry_date"])[:10])).days
+    except (KeyError, TypeError, ValueError):
+        return None
+    from backend.research import config as rcfg
+    limit = rcfg.load().get("late_after_days")
+    return days if limit is not None and days > int(limit) else None
 
 
 def list_trades(strategy: str | None = None, status: str | None = None, limit: int = 2000) -> list[dict]:

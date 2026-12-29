@@ -2,6 +2,8 @@
 sized to the same rupee risk, with total / group risk caps; R = rupees ÷ 1% of capital."""
 
 import unittest
+
+from tests._support import IsolatedStateTestCase
 from datetime import date, timedelta
 
 from backend.research import config as rcfg
@@ -124,7 +126,7 @@ class SimulateTests(unittest.TestCase):
         self.assertTrue(all(t["entry_date"] >= cut for t in trades))
 
 
-class WiringTests(unittest.TestCase):
+class WiringTests(IsolatedStateTestCase, unittest.TestCase):
     def test_live_config_and_runner(self):
         p = rcfg.strategy("trend_portfolio")
         self.assertEqual(trend.model_of("trend_portfolio", p), "trend_portfolio")

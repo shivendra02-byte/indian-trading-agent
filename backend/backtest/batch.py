@@ -35,7 +35,7 @@ from backend.metrics import risk_metrics
 log = logging.getLogger(__name__)
 
 RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say which is which
-    ("winner_dip", "Dip in a winner (daily, cash, live)"),
+    ("winner_dip", "Dip in a winner (daily, cash, tracked only)"),
     ("sector_leaders", "Sector leaders (trending sector index, top-3 stock, daily, cash, shadow)"),
     ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range / 10-bar breakout live; "
                             "trend pullback shadow; pullback wide retired 18 Dec)"),

@@ -54,6 +54,20 @@ def strike_for(spot: float, direction: str, step: int, offset: int = 0) -> float
     return float(atm - offset * step if direction == "long" else atm + offset * step)
 
 
+def option_forward(index: float | None, future: float | None, option_expiry: str, future_expiry: str | None,
+                   at: datetime) -> float | None:
+    """The index's forward for the option's own expiry (28 Dec 2026: the January future was used for an option
+    expiring in December, which understated delta and 1R and bought too many lots). The future's premium over the
+    index is scaled to the option's shorter life; without a future or its expiry, the index itself."""
+    if not index:
+        return future
+    if not future or not future_expiry:
+        return index
+    left = lambda e: max((datetime.combine(date.fromisoformat(str(e)[:10]), time(15, 30)) - at).total_seconds(), 0)   # noqa: E731
+    whole = left(future_expiry)
+    return index + (future - index) * min(left(option_expiry) / whole, 1.0) if whole else index
+
+
 def entry_delta(premium: float, forward: float, strike: float, kind: str, expiry: str,
                 at: datetime) -> tuple[float, float | None]:
     """(|delta|, IV) at ``at`` from the option's price (Black-76, r = 0); (0.5, None) when no

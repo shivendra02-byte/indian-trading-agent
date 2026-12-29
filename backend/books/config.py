@@ -23,7 +23,11 @@ def load() -> dict:
     path = _path()
     key = (str(path), path.stat().st_mtime)
     if _cache["key"] != key:
-        _cache.update(key=key, data=yaml.safe_load(path.read_text()))
+        data = yaml.safe_load(path.read_text())
+        # a test copy (28 Dec 2026): the settings of ``copy_of`` with a few changed, its own journal and account
+        data["strategies"] = {k: {**data["strategies"][s["copy_of"]], **s} if s.get("copy_of") else s
+                              for k, s in data["strategies"].items()}
+        _cache.update(key=key, data=data)
     return copy.deepcopy(_cache["data"])
 
 
@@ -59,6 +63,11 @@ def with_change(s: dict, change: dict) -> dict:
     if rule:
         out["exit"] = rule
     return out
+
+
+def rule_of(key: str, s: dict) -> str:
+    """The rule a strategy runs: its own, or the one it is a test copy of."""
+    return s.get("copy_of") or key
 
 
 def skipped(s: dict, *, symbol: str, regime: str | None) -> bool:

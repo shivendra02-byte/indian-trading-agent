@@ -37,20 +37,20 @@ export default function ResearchTrendPage() {
       <div>
         <h1 className="text-xl font-semibold">Trend Book</h1>
         <p className="text-sm text-muted-foreground">
-          Slow trend following and the MCX squeeze breakout on daily bars, plus two classic rules on 1H bars (the EWMA book and the GOLDM + SILVERM time-series momentum book send Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
+          Slow trend following and the MCX squeeze breakout on daily bars, plus the classic Donchian breakout on 1H bars (the EWMA book and the GOLDM + SILVERM time-series momentum book send Telegram alerts) — GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, NIFTY, BANKNIFTY. From Sepp &amp;
           Lucic, &quot;The Science and Practice of Trend-Following Systems&quot; (2026).
         </p>
         <ShadowNote />
       </div>
       <StrategyPanel
         strategy="trend_ewma"
-        description="LIVE PAPER BOOK since 17 Dec 2026: its trades count in Today's P&L and the weekly review's live total, in rupees at 1% risk (not one lot). Rules only, no AI review, no real orders. Long when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR (short mirrored). Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
+        description="LIVE PAPER BOOK since 17 Dec 2026: its trades count in Today's P&L and the weekly review's live total, in rupees at 1% risk (not one lot). Rules only, no AI review, no real orders. Since 28 Dec 2026 it only buys, and only gold, silver, crude and natural gas: sells and the indices lost in the past test. Buy when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR. Size fixed at entry; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar during the session (today's bar so far). Entries at the next day's open. Expect a low win rate and a few large winners. Telegram alerts since 14 Dec 2026: the entry the evening a signal appears (fill at the next open), each fill, each stop move and each exit, with the rupee risk of one lot so you decide the size."
         gridKeys={["fast", "slow", "entry_buffer_atr", "trail_atr"]}
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
-        strategy="ewma_long"
-        description="SHADOW since 22 Dec 2026: the live EWMA 20/250 rules above without the short trades, tracked side by side. No alerts, not in Today's P&L. In Auto-Tune run 3 (2018–2026) longs only made +50.7R with a 5.6R drawdown against +33.5R and 11.5R for both sides, but it was picked after seeing those results, in years when gold, silver and the indices mostly rose. Compare only trades entered from 22 Dec 2026. The two books differ by about five short trades a year, so the comparison is slow."
+        strategy="ewma_both"
+        description="TRACKED ONLY since 28 Dec 2026: the live EWMA book as it was before, buying and selling, with NIFTY and BANKNIFTY. It shows whether leaving out the sells and the indices was right. No alerts, not in Today's P&L. Compare only trades entered from 29 Dec 2026."
         gridKeys={["fast", "slow", "entry_buffer_atr", "trail_atr"]}
       />
       <StrategyPanel
@@ -84,20 +84,9 @@ export default function ResearchTrendPage() {
         defaultStart="2016-01-01"
       />
       <StrategyPanel
-        strategy="ma_cross_1h"
-        description="Donchian's 5/20-day rule on the MCX minis, rules only: long while the 5-day average of 1H closes is above the 20-day average, short while below. A cross fills at the next 1H open and reverses the position. No stop, target or time stop (1R = 2 × the 20-day ATR, used for size only, so a loss can exceed 1R). Only crosses after the book started are journaled. Backtest: the main table uses daily bars (years of history); the settings grid adds doubled costs and the short 1H history."
-        gridKeys={["fast_days", "slow_days"]}
-      />
-      <StrategyPanel
         strategy="donchian_1h"
-        description="The classic 20/10-day channel breakout on the MCX minis, rules only: a 1H close beyond the previous 20 sessions' high (long) or low (short) enters at the next 1H open. Fixed stop 2 × the 20-day ATR (1R); exit at the next open after a 1H close beyond the previous 10 sessions' opposite extreme. No target, trail, pyramiding or time stop. Compare it with the squeeze breakout: does the filter add anything?"
+        description="The classic 20/10-day channel breakout on the MCX minis, rules only and buys only since 28 Dec 2026 (sells lost in the past test): a 1H close above the previous 20 sessions' high enters at the next 1H open. Fixed stop 2 × the 20-day ATR (1R); exit at the next open after a 1H close beyond the previous 10 sessions' opposite extreme. No target, trail, pyramiding or time stop. Compare it with the squeeze breakout: does the filter add anything?"
         gridKeys={["entry_days", "exit_days", "stop_atr"]}
-      />
-      <StrategyPanel
-        strategy="tsmom"
-        improvementTests
-        description="Time-series momentum: the average sign of the last 10 blocks of 10 days of volatility-scaled returns (-1 … +1). Long at +0.2 or more, short at -0.2 or less, decided once a week; a 5 ATR trailing stop (1R) and a 3R target, checked on every hourly bar during the session."
-        gridKeys={["blocks", "block_days", "entry_threshold"]}
       />
     </div>
   );

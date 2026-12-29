@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from backend.research import config as rcfg
+from tests._support import IsolatedStateTestCase
 from tests.test_research import CTX, bars_from
 
 
@@ -81,8 +82,9 @@ class TsmomOptionTests(unittest.TestCase):
         self.assertTrue(all(t.get("target") is None for t in self.sim(target_r=0)))
 
 
-class BacktestTests(unittest.TestCase):
+class BacktestTests(IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
+        super().setUp()
         rcfg.set_override(None)
 
     def test_improvement_rows_sizing_and_symbol_split(self):
