@@ -1,4 +1,4 @@
-"""NIFTY 200 members and their daily prices."""
+"""The stocks of the book strategies (NIFTY 200, or ``wide`` = F&O + NIFTY 500) and their daily prices."""
 
 from __future__ import annotations
 
@@ -32,11 +32,14 @@ def refresh(fetch=None, today: date | None = None) -> dict:
     return {"status": "error", "errors": errors, **st}
 
 
-def members() -> dict:
+def members(kind: str | None = None) -> dict:
     """{source: "list" | "most_traded", refreshed_on, stocks: [{symbol, token}]}. Until NSE's list could be
     downloaded: the 200 most traded of the stored F&O + NIFTY 500 stocks, and the page says so."""
     from backend.marketdata.cash_universe import cash_universe, ensure_tables
     ensure_tables()
+    if kind == "wide":                 # 29 Dec 2026: more stocks instead of looser rules
+        return {"source": "wide", "refreshed_on": None, "stocks": [{"symbol": s["symbol"], "token": s["spot_token"]}
+                                                                  for s in cash_universe() if s.get("spot_token")]}
     u = bcfg.load()["universe"]
     with get_db() as conn:
         rows = conn.execute("SELECT symbol, refreshed_on FROM index_constituents WHERE index_name = ?", (u["index"],)).fetchall()

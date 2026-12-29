@@ -215,9 +215,11 @@ def _dip(key, changes, start, end, progress):
     inst = spot_instrument("NIFTY")
     nifty = long_history(inst["instrument_token"]) if inst else []
     first = start.isoformat()
+    from backend.books.universe import members
+    n200 = {m["symbol"] for m in members()["stocks"]}     # older prices exist for more stocks since 29 Dec 2026; same stocks as before
     bars, symbols = {}, []
     for s in cash_universe():
-        rows = long_history(s["spot_token"]) if s.get("spot_token") else []
+        rows = long_history(s["spot_token"]) if s.get("spot_token") and (s.get("fno") or s["symbol"] in n200) else []
         if rows and rows[0]["ts"][:10] < first:
             bars[s["spot_token"]] = rows
             symbols.append(s)
@@ -240,7 +242,9 @@ def _books(key, changes, start, end, progress):
     from backend.books import backtest as bb, config as bcfg, options as opt
     base = bcfg.strategy(key)
     stocks = base["kind"] == "stocks"
-    data = bb.StockData(progress) if stocks else opt.Data(end.isoformat())
+    data = bb.StockData(progress, base.get("universe")) if stocks else opt.Data(end.isoformat())
+    ready: dict = {}
+    other: dict = {}                   # the wide stock list, only when a version asks for it
     if stocks:
         split = _book_split(key)
         if data.covered_from(split) < 50:
@@ -249,7 +253,16 @@ def _books(key, changes, start, end, progress):
     def one(ch):
         cfg = bcfg.with_change(base, ch)
         if stocks:
-            res = bb.run_stocks(key, cfg, start.isoformat(), end.isoformat(), data, progress, control=False)
+            kind, use = cfg.get("universe"), data
+            if kind != base.get("universe"):
+                if kind not in other:
+                    other[kind] = bb.StockData(progress, kind)
+                    if kind == "wide":
+                        ready["wide"] = other[kind].covered_from(split)
+                use = other[kind]
+                if ready.get(kind, 250) < 250:
+                    raise RuntimeError("older prices of the NIFTY 500 stocks are missing: press 'Download older prices' first")
+            res = bb.run_stocks(key, cfg, start.isoformat(), end.isoformat(), use, progress, control=False)
         else:
             res = bb.run_options(key, cfg, start.isoformat(), end.isoformat(), data, progress)
             if not res["picked"] and not res["skips"]:

@@ -209,5 +209,21 @@ class DiagReportTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("== cash_reversal ==\n  no runs in the period", text)
 
 
+class SweepCountTests(unittest.TestCase):
+    def test_mcx_and_the_sweep_are_counted_apart(self):
+        """29 Dec 2026: both jobs stored "mcx", so the per-setup sheets showed 86 MCX trades instead of 69."""
+        from datetime import date
+        from unittest import mock
+        from backend.backtest import batch
+        sig = lambda shadow, setup: {"rule_set": "new", "taken": True, "pnl_r": 1.0, "shadow": shadow, "symbol": "GOLDM",   # noqa: E731
+                                     "setup": setup, "direction": "long", "signal_ts": "2026-10-01T10:00", "exit_ts": "2026-10-02T10:00"}
+        rows = [sig(False, "breakout"), sig(False, "breakout"), sig(True, "sweep_range")]
+        with mock.patch("backend.mcx_replay.replay", lambda *a, **k: {"signals": rows}):
+            taken = [*batch._run_mcx(date(2026, 1, 1), date(2026, 12, 1), None, None)[0],
+                     *batch._run_rsi_fade_mcx(date(2026, 1, 1), date(2026, 12, 1), None, None)[0]]
+        jobs = [{"key": k, "label": k, "status": "done"} for k in ("mcx", "rsi_fade_mcx")]
+        sheet = dict(batch.build_sheets(jobs, taken, {}, date(2026, 1, 1), date(2026, 12, 1), date(2026, 6, 1)))["Train vs test"]
+        self.assertEqual({r[0]: r[2] for r in sheet[1:] if r[1].startswith("test")}, {"mcx": 2, "rsi_fade_mcx": 1})
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ type Overview = {
   strategies: BookStrategy[];
   universe: { symbols: number; refreshed_on: string | null; from_list: boolean };
   older_prices: number;
+  older_missing: number;
   download: Prices["download"];
 };
 const TABS = [["journal", "Journal"], ["backtest", "Backtest"], ["tune", "Auto-Tune"], ["review", "Weekly review"], ["rules", "Rules"]] as const;
@@ -85,7 +86,7 @@ export default function BooksPage() {
       {data && tab === "journal" && <JournalTab strategies={data.strategies} />}
       {data && tab === "backtest" && (
         <BacktestTab strategies={data.strategies} reload={load}
-                     prices={{ older: data.older_prices, from_list: data.universe.from_list, download: data.download }} />
+                     prices={{ older: data.older_prices, missing: data.older_missing, from_list: data.universe.from_list, download: data.download }} />
       )}
       {tab === "tune" && <AutoTunePanel group="books" />}
       {tab === "review" && <ReviewTab />}

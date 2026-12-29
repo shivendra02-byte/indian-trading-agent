@@ -25,7 +25,7 @@ def plain_rules(text: str, settings: dict) -> str:
 def overview():
     from backend.autotune.spec import STRATEGIES
     from backend.backtest.data import PROGRESS
-    from backend.books import config as bcfg, journal
+    from backend.books import config as bcfg, journal, universe
     from backend.marketdata.sectors import list_status
     from backend.research.stats import stats
     from backend.db import get_db
@@ -36,10 +36,12 @@ def overview():
                     "record": stats([t for t in mine if t["status"] == "closed"]), "open": sum(t["status"] == "open" for t in mine),
                     "waiting": sum(t["status"] == "waiting" for t in mine), "state": journal.state(key)})
     with get_db() as conn:
-        older = conn.execute("SELECT COUNT(DISTINCT instrument_token) AS n FROM candles WHERE interval = 'day_long'").fetchone()["n"]
+        have = {r["instrument_token"] for r in conn.execute("SELECT DISTINCT instrument_token FROM candles WHERE interval = 'day_long'")}
+    wide = {m["token"] for m in universe.members("wide")["stocks"]}
     st = list_status(c["universe"]["index"])
     return {"strategies": out, "journal_start": c["journal_start"], "backtest": c["backtest"], "pass_bar": c["pass_bar"],
-            "universe": {**st, "from_list": st["symbols"] >= c["universe"]["min_symbols"]}, "older_prices": older, "download": dict(PROGRESS)}
+            "universe": {**st, "from_list": st["symbols"] >= c["universe"]["min_symbols"]}, "older_prices": len(have),
+            "older_missing": len(wide - have), "download": dict(PROGRESS)}
 
 
 @router.get("/journal")

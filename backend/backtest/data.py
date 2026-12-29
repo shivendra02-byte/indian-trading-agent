@@ -197,6 +197,8 @@ def download_older_daily(client, now: datetime | None = None, sleep: Callable[[f
     from backend.books.universe import members         # 28 Dec 2026: also the NIFTY 200 stocks outside F&O
     known = {t for _, t in tokens}
     tokens += [(s["symbol"], s["token"]) for s in members()["stocks"] if s["token"] not in known]
+    known = {t for _, t in tokens}                     # 29 Dec 2026: and the rest of the NIFTY 500 (Auto-Tune's "wide" versions)
+    tokens += [(s["symbol"], s["token"]) for s in members("wide")["stocks"] if s["token"] not in known]
     chunk = timedelta(days=INTERVALS["day"][1])
     saved, skipped, errors = 0, 0, []
     _set_progress(status="running", started_at=now.isoformat(timespec="seconds"), finished_at=None, done=0,

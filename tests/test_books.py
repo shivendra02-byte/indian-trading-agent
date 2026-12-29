@@ -383,7 +383,7 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
                 rows.append((o, max(o, price) * (1 + abs(rnd.gauss(0, .005))), min(o, price) * (1 - abs(rnd.gauss(0, .005))), price, 1000 * rnd.lognormvariate(0, .5)))
             self.series[s + 1] = bars_from(rows, "2026-01-01")
         self.last = len(self.day)
-        for name, value in (("members", lambda: {"source": "list", "refreshed_on": "x", "stocks": [{"symbol": f"S{t}", "token": t} for t in self.series]}),
+        for name, value in (("members", lambda kind=None: {"source": "list", "refreshed_on": "x", "stocks": [{"symbol": f"S{t}", "token": t} for t in self.series]}),
                             ("recent", lambda t: self.series[t][:self.last]), ("long_history", lambda t: self.series[t][:self.last]), ("nifty_token", lambda: 1)):
             p = mock.patch.object(universe, name, value)
             p.start()
@@ -400,7 +400,7 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
         first = 200
         for n in range(first, len(self.day)):
             self.last = n + 1
-            self.assertEqual({r["status"] for r in journal.run("stocks")["strategies"].values()}, {"ok"})
+            self.assertEqual({r.get("reason") or r["status"] for r in journal.run("stocks")["strategies"].values()}, {"ok"})
         total = 0
         for key in bcfg.keys("stocks"):
             s, picked = bb.run(key, self.day[first], self.day[-1], None)
@@ -463,6 +463,31 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
             self.assertEqual(after[i]["plan"], t["plan"])
             if t["status"] == "closed":
                 self.assertEqual(after[i], t)
+
+    def test_wide_list_and_turnover_floor_work_the_same_in_journal_and_backtest(self):
+        """29 Dec 2026: ``universe: wide`` looks at more stocks; a stock that trades too little is left out."""
+        stocks = [{"symbol": f"S{t}", "token": t} for t in self.series]
+        turnover = {t: stk.indicators(b)["turnover_cr"][-1] for t, b in self.series.items()}
+        floor = sorted(turnover.values())[2]
+        cfg = bcfg.load()
+        for key in stk.KEYS:
+            cfg["strategies"][key].update(universe="wide" if key != "first_touch" else None, min_turnover_cr=floor)
+        bcfg.set_override(cfg)
+        with mock.patch.object(universe, "members", lambda kind=None: {"source": kind or "list", "refreshed_on": "x", "stocks": stocks if kind == "wide" else stocks[:6]}):
+            self.test_day_by_day_journal_equals_the_backtest()
+            data = bb.StockData(kind="wide")
+            self.assertEqual(([s["symbol"] for s in data.stocks], len(data.stocks)), ([s["symbol"] for s in stocks], self.N))
+            self.assertEqual(data.covered_from(self.day[100]), self.N)                      # read twice: a list, not a one-off
+        seen = {k: {t["symbol"] for t in journal.trades(k)} for k in ("first_touch", "second_entry")}
+        self.assertLessEqual(seen["first_touch"], {f"S{t}" for t in range(1, 7)})
+        self.assertTrue(seen["second_entry"] - {f"S{t}" for t in range(1, 7)})
+
+    def test_a_wide_version_without_prices_fails_alone(self):
+        from backend.autotune import runner
+        with mock.patch.object(runner, "_book_split", lambda key: self.day[150]), mock.patch.object(bb.StockData, "covered_from", lambda self, d: 60):
+            base, wide = runner.run("breakout_dip", [{}, {"universe": "wide"}], date.fromisoformat(self.day[60]), date.fromisoformat(self.day[-1]))
+        self.assertIsInstance(base, list)
+        self.assertIn("NIFTY 500", str(wide))
 
     def test_waits_until_most_stocks_have_the_day(self):
         self.last = 210

@@ -37,7 +37,7 @@ type Run = {
   split_date: string | null;
   summary: Summary | null;
 };
-export type Prices = { older: number; from_list: boolean; download: { status?: string; done?: number; total?: number; message?: string | null } };
+export type Prices = { older: number; missing: number; from_list: boolean; download: { status?: string; done?: number; total?: number; message?: string | null } };
 
 const parts = (name: string, p?: Parts): [string, BookStats | undefined][] => [
   [`${name}, whole period`, p?.all], [`${name}, before the split`, p?.before], [`${name}, after the split`, p?.after],
@@ -178,11 +178,15 @@ export function BacktestTab({ strategies, prices, reload }: { strategies: BookSt
 
   return (
     <div className="space-y-5">
-      {prices.older < 100 && (
+      {(prices.older < 100 || prices.missing > 20) && (
         <Card>
           <CardContent className="space-y-2 pt-6 text-sm">
             <p>
-              <b>Do this first:</b> the stock strategies need daily prices from 2015. {prices.older ? `Only ${prices.older} stocks have them.` : "None are stored yet."}
+              {prices.older < 100 ? (
+                <><b>Do this first:</b> the stock strategies need daily prices from 2015. {prices.older ? `Only ${prices.older} stocks have them.` : "None are stored yet."}</>
+              ) : (
+                <>The NIFTY 500 versions in Auto-Tune need daily prices from 2015 for {prices.missing} more stocks. Everything else works without them.</>
+              )}
             </p>
             <Button size="sm" variant="outline" disabled={downloading}
                     onClick={() => act(downloadOlderPrices, "Downloading older prices", "Could not start the download", reload)}>
