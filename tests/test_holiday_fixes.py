@@ -383,6 +383,22 @@ class PostmortemSoFarTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertTrue(postmortem.exists(week))
 
 
+
+class RowOrderTests(unittest.TestCase):
+    def test_a_new_price_never_moves_a_row(self):
+        from backend import pnl_today
+        base = {"book": "system", "segment": "mcx", "r": 0.0, "pnl": 0.0, "live": True}
+
+        def names(first, second):
+            rows = [{**base, "id": 1, "name": "GOLDM", "state": "open", "at": first}, {**base, "id": 2, "name": "CRUDEOILM", "state": "open", "at": second},
+                    {**base, "id": 3, "name": "ZINCMINI", "state": "closed", "at": "2026-12-29T10:00:00"},
+                    {**base, "id": 4, "name": "SILVERM", "state": "closed", "at": "2026-12-29T11:00:00"}]
+            order = {"awaiting_exit": 0, "open": 1, "pending": 2, "closed": 3}
+            return [r["name"] for r in sorted(rows, key=lambda r: pnl_today._row_order(r, order))]
+        self.assertEqual(names("2026-12-29T09:49:01", "2026-12-29T09:49:05"), names("2026-12-29T09:49:09", "2026-12-29T09:49:05"))
+        self.assertEqual(names("a", "b"), ["CRUDEOILM", "GOLDM", "ZINCMINI", "SILVERM"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

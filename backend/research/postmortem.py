@@ -113,11 +113,16 @@ def build_summary(start: date, end: date) -> dict:
     except Exception:
         out["risk_switch"] = None
     out["closed_this_week"] = len(week_closed)
+    from backend.journal import reasons
+    out["reasons"] = reasons.safe(lambda: reasons.research(start, end, _latest_backtest))       # 29 Dec 2026
     return out
 
 
 def _prompt(summary: dict) -> str:
+    from backend.journal import reasons
     from backend.journal.postmortem import _memory_for
+    why = summary.get("reasons")
+    summary = {k: v for k, v in summary.items() if k != "reasons"}
     return (
         "You are reviewing one week of RESEARCH strategies for an Indian F&O / MCX / cash trader. They are "
         "shadow only: no real or paper money, no alerts; each re-runs its rules over daily bars and records what "
@@ -128,20 +133,22 @@ def _prompt(summary: dict) -> str:
         "(the newest run covering several years; 'years' and 'chosen_because' say which); 'bear' is the "
         "result in NIFTY's worst quarters.\n\n"
         "Write a short review in markdown with exactly these headings:\n"
-        "## Earlier suggestions\n## This week\n## Record so far vs backtest\n## What to watch\n"
-        "## Proposed experiments\n\n"
+        "## Earlier suggestions\n## This week\n## Record so far vs backtest\n## Why trades won\n## Why trades lost\n## Possible bugs\n"
+        "## What to watch\n## Proposed experiments\n\n"
         "Rules:\n"
         f"- Any strategy with fewer than {summary.get('min_trades', 30)} trades: say 'too early to judge' and draw "
-        "no conclusion from its live record; you may compare it with its backtest.\n"
+        "no conclusion from its live record; you may compare it with its backtest, and use the 'backtest' reasons in REASONS.\n"
+        f"{reasons.RULES}"
         "- Trend strategies lose often and win rarely; judge them on R, drawdown and the bear-quarter result, not "
         "win rate.\n"
-        "- At most 3 proposed experiments, each naming the research.yaml key, the new value and the backtest to "
+        "- At most 3 proposed experiments, the fix to test included, each naming the research.yaml key, the new value and the backtest to "
         "run. Never suggest moving a research strategy to live money; that is the owner's decision after enough "
         "trades.\n"
         "- Never propose anything for a strategy in MEMORY 'books_now.retired'.\n"
-        "- Plain words, numbers with units, under 550 words.\n\n"
+        "- Plain words, numbers with units, under 800 words.\n\n"
         f"{review_memory.INSTRUCTIONS}\n"
         f"{review_memory.block(_memory_for(summary, 'research'))}\n"
+        f"{reasons.prompt_block(why)}"
         f"SUMMARY (JSON):\n{json.dumps(summary, default=str)[:24000]}\n"
     )
 

@@ -82,7 +82,7 @@ class PromptTests(IsolatedStateTestCase, unittest.TestCase):
             conn.execute("INSERT INTO weekly_postmortems (week_start, week_end, ai_status, ai_review) "
                          "VALUES ('2026-12-07', '2026-12-13', 'ok', ?)", (EARLIER,))
         text = _prompt({"week_start": "2026-12-14"}, [])
-        self.assertIn("## Earlier suggestions\n## What went right", text)
+        self.assertIn("## Earlier suggestions\n## The week in numbers", text)
         self.assertIn("MEMORY (JSON)", text)
         self.assertIn("ORB shorts lost again", text)
         self.assertIn("(recurring since", text)

@@ -347,8 +347,9 @@ def system_rows(today: date) -> list[dict]:
 
 def trend_rows(today: date) -> list[dict]:
     """Live trend books (``research.live_book``): closed today, or open at the last price they saw."""
-    from backend.research.live_book import LABELS, all_trades
-    out = []
+    from backend.research.config import one_r_rupees
+    from backend.research.live_book import LABELS, all_trades, open_contracts
+    out, contracts = [], open_contracts()
     for key, t in all_trades():
         x = t.get("extra") or {}
         base = {"book": "system", "id": t["id"], "name": t["symbol"], "segment": LABELS[key],
@@ -357,9 +358,18 @@ def trend_rows(today: date) -> list[dict]:
         if t["status"] == "open":
             level, initial = x.get("stop_now"), t["stop"]
             state = "trailing" if level is not None and abs(level - initial) > 0.005 else "initial"
-            out.append({**base, **_stop_fields(t["direction"], t["entry_price"], initial,
-                                               level if level is not None else initial, state),
-                        "state": "open", "at": x.get("last_date"), "price": x.get("last_close")})
+            row = {**base, **_stop_fields(t["direction"], t["entry_price"], initial,
+                                          level if level is not None else initial, state),
+                   "state": "open", "at": x.get("last_date"), "price": x.get("last_close")}
+            token = contracts.get(str(x.get("contract") or ""), (None,))[0]
+            live = _live(token) if token is not None and today == date.today() else None
+            risk = abs(t["entry_price"] - initial) if initial is not None else 0
+            if live and risk and x.get("last_close") is not None and t["pnl_r"] is not None:
+                # the book's own R (costs and contract changes included) moved on by the price change since its last bar
+                move = (live[0] - x["last_close"]) * (1 if t["direction"] == "long" else -1)
+                r = t["pnl_r"] + move / risk * float(x.get("size_mult") or 1)
+                row.update(r=_r(r), pnl=_r(r * one_r_rupees()), price=live[0], at=live[1], live=True)
+            out.append(row)
         elif str(t["exit_date"])[:10] == today.isoformat():
             out.append({**base, "state": "closed", "at": t.get("exit_ts") or t["exit_date"], "price": t["exit_price"],
                         "note": (t.get("exit_reason") or "").replace("_", " ")})
@@ -380,13 +390,20 @@ def _totals(rows: list[dict]) -> dict:
             "open": len(live), "pending": len([x for x in rows if x["state"] == "pending"])}
 
 
+def _row_order(row: dict, order: dict) -> tuple:
+    """A fixed place for every row (29 Dec 2026). ``at`` of an open trade is the time of its last price, so sorting on
+    it moved the rows at every tick; only trades that have ended are listed by time."""
+    ended = str(row.get("at") or "") if row["state"] == "closed" else ""
+    return order[row["state"]], ended, str(row["name"]), str(row["segment"]), str(row["id"])
+
+
 def today_summary(today: date | None = None) -> dict:
     today = today or date.today()
     quotes = prefetch_quotes() if today == date.today() else {"status": "past day"}
     mine, system = my_trade_rows(today) + taken_rows(today), system_rows(today)
     order = {"closed": 0, "awaiting_exit": 1, "open": 2, "pending": 3}
     for rows in (mine, system):
-        rows.sort(key=lambda x: (order[x["state"]], str(x.get("at") or "")))
+        rows.sort(key=lambda x: _row_order(x, order))
     counted = {x["journal_id"] for x in mine if x.get("journal_id") is not None}
     # a trade you took counts once, as yours — only when it is in "Your trades" (10 Dec 2026)
     yours = [x for x in mine if not x.get("duplicate_of")]

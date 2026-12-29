@@ -43,6 +43,28 @@ class LiveBookTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(rows["SILVERM"]["stop_state"], "initial")
         self.assertEqual((rows["CRUDEOILM"]["state"], rows["CRUDEOILM"]["pnl"]), ("closed", -10000.0))
 
+    def test_open_trades_show_the_live_price(self):
+        """29 Dec 2026: GOLDM and SILVERM sat on the last bar's price while MCX was open."""
+        from unittest import mock
+        from backend import pnl_today
+        from backend.marketdata.live import wanted_contracts
+        from backend.marketdata.store import ensure_marketdata_tables
+        from backend.db import get_db
+        from backend.research import journal
+        ensure_marketdata_tables()
+        t = trade("GOLDM", "2026-12-18", direction="short", r=-0.5, stop_now=110.0)
+        t["extra"]["contract"] = "GOLDM27JANFUT"
+        journal.sync("trend_ewma", [t], "2026-11-27")
+        with get_db() as conn:
+            conn.execute("INSERT INTO instruments (instrument_token, tradingsymbol, name, exchange, segment, refreshed_on) "
+                         "VALUES (777, 'GOLDM27JANFUT', 'GOLDM', 'MCX', 'MCX-FUT', '2026-12-18')")
+        self.assertEqual(wanted_contracts(), {777: "MCX"})
+        with mock.patch.object(pnl_today, "_live", return_value=(102.0, "2026-12-18T10:01:00")), \
+                mock.patch.object(pnl_today, "date") as day:
+            day.today.return_value = TODAY
+            gold = self.rows()["GOLDM"]
+        self.assertEqual((gold["live"], gold["price"], gold["r"], gold["pnl"]), (True, 102.0, -0.2, -2000.0))   # 3 points better, 1R = 10
+
     def test_totals_include_it(self):
         from backend.pnl_today import today_summary
         s = today_summary(TODAY)["system"]

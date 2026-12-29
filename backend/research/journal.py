@@ -20,6 +20,14 @@ FIELDS = ("symbol", "direction", "entry_date", "entry_price", "stop", "target", 
           "exit_reason", "status", "pnl_r", "pnl_rupees", "lots")
 
 
+def _with_best_move(t: dict) -> dict:
+    """The stored extras plus the trade's best move in R (29 Dec 2026, for the weekly review's reasons)."""
+    extra = dict(t.get("extra") or {})
+    if t.get("mfe_r") is not None:
+        extra["mfe_r"] = t["mfe_r"]
+    return extra
+
+
 def ensure_tables() -> None:
     with get_db() as conn:
         conn.execute("""
@@ -77,7 +85,7 @@ def _write(conn, strategy: str, t: dict, seen: dict, now: str) -> None:
          t.get("status", "closed"), t.get("pnl_r"), t.get("pnl_rupees"),
          json.dumps(t.get("lots")) if t.get("lots") is not None else None,
          json.dumps(t.get("legs")) if t.get("legs") else None,
-         json.dumps(t.get("extra") or {}, default=str), seen.get(key, now), now,
+         json.dumps(_with_best_move(t), default=str), seen.get(key, now), now,
          t.get("entry_ts"), t.get("exit_ts"), t.get("timeframe")))
 
 

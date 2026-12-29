@@ -28,7 +28,7 @@ from typing import Callable
 from backend import review_memory
 from backend.db import get_db
 from backend.decision.config import get_config
-from backend.journal import other_books
+from backend.journal import other_books, reasons
 from backend.journal.learning import MIN_SAMPLE, stats
 from backend.journal.store import list_records
 from backend.journal.dedupe import dedupe_same_trade
@@ -628,6 +628,8 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
         "adherence": _adherence(start, end),
         "ideas": _ideas_summary(start, end),
         "your_trades_vs_system": _your_trades(start, end),
+        # 29 Dec 2026: why trades won and lost, earlier weeks added until a setup has 30 trades
+        "reasons": reasons.safe(lambda: reasons.live(start, end, tagger, _regime)),
     }
     return summary, trades
 
@@ -717,6 +719,8 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
     closed = sorted((t for t in trades if t.get("pnl_r") is not None), key=lambda t: t["pnl_r"])
     paper = [t for t in closed if t["book"] == "paper"] or closed
     sample = {"worst": paper[:5], "best": paper[-5:][::-1]}
+    why = summary.get("reasons")
+    summary = {k: v for k, v in summary.items() if k != "reasons"}       # has its own block in the prompt
     summary = {**summary, "other_books": {k: v for k, v in (summary.get("other_books") or {}).items()
                                           if k not in ("trades", "labels")}}
     first = ("other_books", "rolling", "live_vs_backtest", "by_stage", "books", "your_trades_vs_system", "closed")   # never cut off by the size cap
@@ -767,18 +771,22 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "trades the owner took profitably, and whether a rule change would have caught them without "
         "letting in the near misses that lost.\n\n"
         "Write a short review in markdown with exactly these headings:\n"
-        "## Earlier suggestions\n## What went right\n## What went wrong\n## Patterns\n## Missed trades\n"
-        "## Proposed experiments\n\n"
+        "## Earlier suggestions\n## The week in numbers\n## Why trades won\n## Why trades lost\n## Possible bugs\n## Patterns\n"
+        "## Missed trades\n## Proposed experiments\n\n"
         "Rules:\n"
-        f"- Any group with fewer than {MIN_SAMPLE} trades or {MIN_DAYS} days: say so and do not draw a conclusion from it.\n"
+        f"- Any group of the WEEK SUMMARY with fewer than {MIN_SAMPLE} trades or {MIN_DAYS} days: say so and do not draw a conclusion "
+        "from it. A group in REASONS with 'enough' true has its trades combined from several weeks: do review it.\n"
+        f"{reasons.RULES}"
         "- One week is never enough to change a rule. Prefer patterns that also show in the previous 4 weeks or "
         "the backtest.\n"
-        "- At most 3 proposed experiments. Each names the exact YAML key from the config excerpt, the new value, "
-        "and the backtest to run (segment + compare against the current rule set). If nothing qualifies, say so.\n"
+        "- At most 3 proposed experiments, the fix to test included. Each names the exact YAML key (a group's 'settings' in REASONS gives "
+        "its path and values, else the config excerpt), the new value, "
+        "and the backtest to run (segment + compare against the current rule set).\n"
         "- Never recommend skipping the stop, averaging down, or live order execution.\n"
-        "- Plain words, numbers with units, under 650 words.\n\n"
+        "- Plain words, numbers with units, under 900 words. Put the reasons before the numbers when space is short.\n\n"
         f"{review_memory.INSTRUCTIONS}\n"
         f"{review_memory.block(_memory_for(summary, 'live'))}\n"
+        f"{reasons.prompt_block(why)}"
         f"WEEK SUMMARY (JSON):\n{json.dumps(ordered, default=str)[:30000]}\n\n"
         f"BEST AND WORST TRADES (JSON):\n{json.dumps(sample, default=str)[:8000]}\n\n"
         "Exits: CONFIG EXCERPT.exit_by_book is the exit each book really uses (breakeven, trailing stop, "
@@ -838,7 +846,7 @@ def ai_review(summary: dict, trades: list[dict], llm_call: Callable[[str], tuple
     if is_paused():
         return {"status": "skipped: system paused (run again after resuming)"}
     other = ((summary.get("other_books") or {}).get("week") or {}).values()
-    if not trades and not any(s.get("n") for s in other):
+    if not trades and not any(s.get("n") for s in other) and not reasons.any_enough(summary.get("reasons")):
         return {"status": "skipped: no closed trades this week"}
     try:
         text, model = (llm_call or _default_llm_call)(_prompt(summary, trades))

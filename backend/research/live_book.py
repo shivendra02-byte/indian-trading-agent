@@ -38,5 +38,19 @@ def trades(key: str) -> list[dict]:
             if t["status"] == "open" or (t["status"] == "closed" and str(t.get("exit_date") or "") >= start)]
 
 
+def open_contracts() -> dict[str, tuple[int, str]]:
+    """contract → (instrument token, exchange) of the open trades (29 Dec 2026), so Today can show a live price."""
+    from backend.db import get_db
+    names = {str((t.get("extra") or {}).get("contract") or "") for _, t in all_trades() if t["status"] == "open"} - {""}
+    if not names:
+        return {}
+    with get_db() as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'instruments'").fetchone():
+            return {}
+        rows = conn.execute(f"SELECT tradingsymbol, instrument_token, exchange FROM instruments WHERE tradingsymbol IN "
+                            f"({', '.join('?' for _ in names)})", sorted(names)).fetchall()
+    return {r[0]: (int(r[1]), r[2]) for r in rows}
+
+
 def all_trades() -> list[tuple[str, dict]]:
     return [(key, t) for key in LABELS for t in trades(key)]
