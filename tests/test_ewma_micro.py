@@ -77,7 +77,7 @@ class MicroBookTests(IsolatedStateTestCase, unittest.TestCase):
         p = rcfg.strategy("ewma_micro")
         self.assertEqual((p["model"], p["long_enabled"], p["short_enabled"]), ("trend_ewma", True, True))
         self.assertEqual(set(p["micro"]["contracts"]), {"GOLDM", "SILVERM"})
-        self.assertFalse(p["alerts"]["enabled"])
+        self.assertEqual((p["alerts"]["enabled"], p["compare_to"]), (False, "trend_ewma"))
         entry = registry._entries()["ewma_micro"]
         self.assertTrue(any("GOLDPETAL" in line for line in entry["limitations"]))
 

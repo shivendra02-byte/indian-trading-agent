@@ -262,6 +262,87 @@ STRATEGIES: dict[str, dict] = {
                   "relative_strength_filter.enabled": [True, False],
                   "relative_strength_filter.top_n": (10, 60), "relative_strength_filter.bottom_n": (10, 60),
                   "relative_strength_filter.lookback_days": [21, 42, 63, 126]}},
+    # 29 Dec 2026 (asked): every live strategy can be tuned. Copies of a live book share its versions.
+    "sweep_range": {
+        "label": "Liquidity sweep (stock futures, 1H)", "kind": "proxy", "segment": "sweep_proxy",
+        "block": "instruments.stock_futures", "only_setups": ["sweep_range"], "can_go_live": False,
+        "why_not_live": "the sweep shares its trailing stop with the other stock-futures setups; a version that holds up needs its own pull request",
+        "rules": "1H bars of the F&O stocks, only while the stock's own daily regime is sideways. A bar trades a little (min_depth_atr to "
+                 "max_depth_atr ATR) through a recent swing or yesterday's high / low on volume_mult to max_volume_mult x the same hour's "
+                 "volume and closes back on the same bar: trade the other way at the next bar. Stop beyond the sweep + stop_buffer_atr ATR, "
+                 "at least min_stop_pct % away; target target_r R; breakeven at 1R, then a 1.5 ATR trail.",
+        "skip": {"direction": _BOTH, "regime": [*_REGIMES, "UNSTABLE"]},
+        "variants": [
+            *_FUTURES_EXITS, *_SIDES,
+            {"key": "target_3r", "label": "Target 3R instead of 2R", "set": {"liquidity_sweep.target_r": 3.0}, "neighbour": "target_150"},
+            {"key": "target_150", "label": "Target 1.5R instead of 2R", "set": {"liquidity_sweep.target_r": 1.5}, "neighbour": "target_3r"},
+            {"key": "stop_150", "label": "Stop at least 1.5% away instead of 1%", "set": {"liquidity_sweep.min_stop_pct": 1.5}, "neighbour": "stop_075"},
+            {"key": "stop_075", "label": "Stop at least 0.75% away instead of 1%", "set": {"liquidity_sweep.min_stop_pct": 0.75}, "neighbour": "stop_150"},
+            {"key": "volume_2", "label": "Sweep volume at least 2x instead of 1.5x", "set": {"liquidity_sweep.volume_mult": 2.0}},
+        ],
+        "knobs": {**_EXIT_KNOBS, "liquidity_sweep.target_r": (1.0, 4.0), "liquidity_sweep.min_stop_pct": (0.5, 2.5),
+                  "liquidity_sweep.volume_mult": (1.0, 2.4), "liquidity_sweep.max_volume_mult": (2.0, 5.0),
+                  "liquidity_sweep.max_depth_atr": (0.3, 1.0)}},
+    "mcx_breakout": {
+        "label": "Breakout / breakdown (MCX, 1H)", "kind": "mcx", "block": "instruments.mcx", "only_setups": ["breakout"],
+        "strategies": ["breakout"], "can_go_live": False,
+        "why_not_live": "MCX setups share their stop and trail; a version that holds up needs its own pull request",
+        # tested alone, as live: the research setups never take a slot from it
+        "base": {"tracking_off": ["range_reversal", "pullback_wide", "pullback", "breakout_10", "expansion_breakout", "mcx_trend",
+                                  "rsi14_fade", "rsi2_fade", "sweep_range"]},
+        "rules": "1H bars of the MCX minis: a close beyond the 20-bar high (low) on volume_multiplier x the same hour's volume, with the "
+                 "commodity's own 4H regime and trend. Stop beyond the last swing + 0.25 ATR, target at least min_rr; breakeven at 1R, "
+                 "then a 1.5 ATR trail; out by the end of the 3rd day.",
+        "skip": {"direction": _BOTH, "symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI"], "regime": [*_REGIMES, "UNSTABLE"]},
+        "variants": [
+            *_FUTURES_EXITS, *_SIDES,
+            {"key": "volume_120", "label": "Breakout volume 1.2x instead of 1.5x", "set": {"strategies.breakout.volume_multiplier": 1.2},
+             "neighbour": "volume_200"},
+            {"key": "volume_200", "label": "Breakout volume 2x instead of 1.5x", "set": {"strategies.breakout.volume_multiplier": 2.0},
+             "neighbour": "volume_120"},
+            *[_skip(f"no_{s.lower()}", f"Without {s}", {"symbol": s}) for s in (*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI")],
+        ],
+        "knobs": {**_EXIT_KNOBS, "strategies.breakout.volume_multiplier": (1.0, 2.5), "strategies.breakout.lookback": (10, 40),
+                  "strategies.breakout.min_rr": (1.0, 3.0)}},
+    "donchian_squeeze": {
+        "label": "Donchian squeeze breakout (MCX, daily)", "kind": "trend", "research_key": "donchian_squeeze", "can_go_live": True,
+        "slow": True, "skip": {"symbol": [*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI"], "direction": _BOTH},
+        "rules": "Daily bars: after the range (ATR as % of price) was in its lowest squeeze_pct % of 60 days, a close beyond the "
+                 "channel_days high (low) on a bar at least range_mult x ATR wide. Next open, stop stop_atr ATR, breakeven at 1R, then "
+                 "the trail_days channel; target target_r R; out after 15 sessions.",
+        "variants": [
+            *_SIDES,
+            {"key": "no_squeeze", "label": "Without the quiet-market condition", "set": {"squeeze_pct": 100}},
+            {"key": "squeeze_15", "label": "Quieter market: lowest 15% instead of 25%", "set": {"squeeze_pct": 15}, "neighbour": "squeeze_35"},
+            {"key": "squeeze_35", "label": "Less quiet market: lowest 35% instead of 25%", "set": {"squeeze_pct": 35}, "neighbour": "squeeze_15"},
+            {"key": "channel_40", "label": "40-day breakout instead of 20", "set": {"channel_days": 40}},
+            {"key": "stop_3", "label": "Stop 3 ATR instead of 2", "set": {"stop_atr": 3.0}},
+            {"key": "target_5r", "label": "Target 5R instead of 3R", "set": {"target_r": 5.0}, "neighbour": "no_target"},
+            {"key": "no_target", "label": "No target, the trail alone", "set": {"target_r": None}, "neighbour": "target_5r"},
+            {"key": "hold_30", "label": "Out after 30 sessions instead of 15", "set": {"max_hold_days": 30}},
+            _skip("no_energy", "Without crude and natural gas", {"symbol": "CRUDEOILM"}, {"symbol": "NATGASMINI"}),
+        ],
+        "knobs": {"squeeze_pct": (10, 100), "channel_days": (10, 60), "stop_atr": (1.0, 5.0), "target_r": (1.5, 8.0),
+                  "range_mult": (0.5, 2.0), "trail_days": (5, 20), "max_hold_days": (8, 60)}},
+    "donchian_1h": {
+        "label": "Donchian 20/10-day breakout (MCX, buys)", "kind": "trend", "research_key": "donchian_1h", "can_go_live": True,
+        "slow": True, "skip": {"symbol": [*_METALS, "CRUDEOILM", "ZINCMINI"]},
+        "rules": "Buys only: a close above the previous entry_days sessions' high; fixed stop stop_atr x the 20-day ATR; out after a close "
+                 "below the previous exit_days sessions' low. No target. Live it reads 1H closes; this test uses daily bars, the only "
+                 "long history.",
+        "variants": [
+            {"key": "entry_30", "label": "30-day breakout instead of 20", "set": {"entry_days": 30}, "neighbour": "entry_55"},
+            {"key": "entry_55", "label": "55-day breakout, 20-day exit (the slower classic)", "set": {"entry_days": 55, "exit_days": 20},
+             "neighbour": "entry_30"},
+            {"key": "exit_5", "label": "Out below the 5-day low instead of 10", "set": {"exit_days": 5}, "neighbour": "exit_15"},
+            {"key": "exit_15", "label": "Out below the 15-day low instead of 10", "set": {"exit_days": 15}, "neighbour": "exit_5"},
+            {"key": "stop_3", "label": "Stop 3 ATR instead of 2", "set": {"stop_atr": 3.0}},
+            {"key": "with_shorts", "label": "Sells too, as before 28 Dec 2026", "set": {"short_enabled": True}},
+            {"key": "energy_copper", "label": "Natural gas and copper too",
+             "set": {"instruments": [*_METALS, "CRUDEOILM", "NATGASMINI", "ZINCMINI", "COPPER"]}},
+            _skip("no_crude", "Without crude", {"symbol": "CRUDEOILM"}),
+        ],
+        "knobs": {"entry_days": (10, 80), "exit_days": (3, 30), "stop_atr": (1.0, 5.0)}},
     "winner_dip": {   # asked 28 Dec 2026: 391 past trades -53.5R; live 18 closed, 1 winner
         "label": "Dip in a winner (daily, shares)", "kind": "dip", "block": "instruments.winner_dip", "can_go_live": False,
         "why_not_live": "dip in a winner is tracked only for now; a version that holds up needs its own pull request",

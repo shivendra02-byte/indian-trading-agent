@@ -18,8 +18,7 @@ class EwmaBuysOnlyTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(diff, {"short_enabled", "instruments"})
         self.assertEqual(live["instruments"], ["GOLDM", "SILVERM", "CRUDEOILM", "NATGASMINI"])
         self.assertFalse(live["short_enabled"])
-        self.assertFalse(old["alerts"]["enabled"])
-        self.assertNotIn("live", old)
+        self.assertFalse(old["alerts"]["enabled"] or old.get("live"))              # research
         self.assertFalse(rcfg.strategy("ewma_long")["enabled"])
 
     def test_takes_the_buys_and_never_a_sell(self):

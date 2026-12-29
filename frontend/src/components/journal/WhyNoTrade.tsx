@@ -91,7 +91,7 @@ export function WhyNoTrade({ funnel, rangeLabel }: { funnel: Funnel | null; rang
               <Step label="valid" n={s.valid} warn={s.checked > 0 && s.valid === 0} />
               <span className="text-muted-foreground">→</span>
               <Step label="shortlisted" n={s.shortlisted} warn={s.valid > 0 && s.shortlisted === 0} />
-              {s.valid_shadow > 0 && <span className="text-muted-foreground">(+{s.valid_shadow} shadow)</span>}
+              {s.valid_shadow > 0 && <span className="text-muted-foreground">(+{s.valid_shadow} research)</span>}
             </div>
             <Reasons title="Top reasons setups were rejected" items={s.top_reasons} />
           </div>
@@ -130,7 +130,7 @@ export function WhyNoTrade({ funnel, rangeLabel }: { funnel: Funnel | null; rang
         ))}
         {shadow.length > 0 && (
           <p className="text-muted-foreground">
-            Shadow scans (tracked only, never alerted):{" "}
+            Research scans (tracked only, never alerted):{" "}
             {shadow.map((s) => `${s.label} ${s.valid + s.valid_shadow} valid of ${s.checked}`).join(" · ")}
           </p>
         )}

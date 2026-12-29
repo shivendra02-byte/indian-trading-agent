@@ -211,6 +211,7 @@ class LiveOnlyCfg(_Strict):
     since: str | None = None        # records signalled before this day keep the label they had
     books: dict[str, list[str]] = {}
     ended: dict[str, str] = {}      # 28 Dec 2026: listed book -> first day it is tracked only again (older records stay live)
+    started: dict[str, dict[str, str]] = {}   # 29 Dec 2026: book -> setup -> first day it is live, when later than ``since``
 
     def active(self, on: str | None = None) -> bool:
         return self.enabled and not (on and self.since and str(on)[:10] < self.since)
@@ -219,6 +220,8 @@ class LiveOnlyCfg(_Strict):
         if segment not in self.books:
             return False
         if segment in self.ended and not (on and str(on)[:10] < self.ended[segment]):
+            return False
+        if on and str(on)[:10] < self.started.get(segment, {}).get(setup or "", ""):
             return False
         allowed = self.books[segment]
         return not allowed or (setup is not None and setup in allowed)

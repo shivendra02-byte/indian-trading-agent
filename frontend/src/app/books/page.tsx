@@ -29,6 +29,7 @@ function Rules({ data }: { data: Overview }) {
           <div key={s.key} className="space-y-1 border-b pb-3 last:border-0">
             <p className="font-medium">
               {s.label}
+              {s.enabled && <span className="font-normal text-muted-foreground"> · {s.live ? "live" : "research"}</span>}
               {!s.enabled && <span className="font-normal text-muted-foreground"> · switched off{s.off_since ? ` on ${s.off_since}` : ""}, no new trades</span>}
             </p>
             <p className="text-xs text-muted-foreground">From: {s.book}</p>
@@ -71,7 +72,8 @@ export default function BooksPage() {
       <div>
         <h1 className="text-2xl font-bold">Strategy from Books</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Strategies from your books, traded on paper: options on NIFTY and SENSEX, buys in NIFTY 200 stocks. No alerts, no real orders.
+          Strategies from your books, traded on paper: options on NIFTY and SENSEX, buys in NIFTY 200 stocks. Live ones send Telegram
+          alerts and count in Today&apos;s P&amp;L; research ones are only tracked. No real orders.
         </p>
       </div>
       <div role="tablist" className="flex flex-wrap gap-1 border-b">

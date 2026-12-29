@@ -1,6 +1,7 @@
 # "Strategy from Books" (asked 28 Dec 2026): six strategies taken from the trading books the owner shared.
-# backend/books/, page /books. PAPER ONLY: own journal (table book_trades), no Telegram, no AI review per trade,
-# nothing in the live books, limits or Today's P&L. Kept apart from decision_engine.yaml, so rule_version never moves.
+# backend/books/, page /books. PAPER ONLY: own journal (table book_trades), no AI review per trade.
+# A strategy with ``live: {from: <day>}`` sends Telegram alerts and counts in Today's P&L and the live totals (29 Dec 2026);
+# the others are research. Kept apart from decision_engine.yaml, so rule_version never moves.
 #
 # The books give ideas, not numbers. Every number below is ours and was fixed before the first backtest.
 
@@ -48,6 +49,7 @@ review:
 
 strategies:
   iron_butterfly:
+    live: {from: "2026-12-30"}
     label: Iron butterfly
     kind: options
     enabled: true
@@ -147,13 +149,15 @@ strategies:
     exit: {mode: fixed}
 
   # Test copies (28 Dec 2026): the strategy named in copy_of with the settings below changed. Own paper account and
-  # journal, shown next to it, not in the Today totals. Both were chosen after seeing the backtest, so only new trades count.
+  # journal. A trade the original also has is counted once. All were chosen after seeing the backtest, so only new trades count.
   panic_quiet:
+    live: {from: "2026-12-30"}
     copy_of: panic_retest
     label: Panic low, very quiet retest (test copy)
     note: "Test copy of the panic low: the retest needs much quieter volume."
     max_retest_volume: 0.7
   breakout_tight:
+    live: {from: "2026-12-30"}
     copy_of: breakout_dip
     enabled: true                  # still runs; the original was switched off on 29 Dec 2026
     off_since: null

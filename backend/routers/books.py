@@ -26,13 +26,14 @@ def overview():
     from backend.autotune.spec import STRATEGIES
     from backend.backtest.data import PROGRESS
     from backend.books import config as bcfg, journal, universe
+    from backend.books.live import live_from
     from backend.marketdata.sectors import list_status
     from backend.research.stats import stats
     from backend.db import get_db
     c, out, rows = bcfg.load(), [], journal.trades()
     for key in bcfg.keys():
         s, mine = bcfg.strategy(key), [t for t in rows if t["strategy"] == key]
-        out.append({"key": key, "label": s["label"], "kind": s["kind"], "enabled": s["enabled"], "off_since": s.get("off_since"), "book": s["book"], "rules": plain_rules(STRATEGIES[bcfg.rule_of(key, s)]["rules"], s) + (f" {s['note']}" if s.get("note") else ""), "copy_of": s.get("copy_of"),
+        out.append({"key": key, "label": s["label"], "kind": s["kind"], "enabled": s["enabled"], "off_since": s.get("off_since"), "book": s["book"], "rules": plain_rules(STRATEGIES[bcfg.rule_of(key, s)]["rules"], s) + (f" {s['note']}" if s.get("note") else ""), "copy_of": s.get("copy_of"), "live": live_from(key),
                     "record": stats([t for t in mine if t["status"] == "closed"]), "open": sum(t["status"] == "open" for t in mine),
                     "waiting": sum(t["status"] == "waiting" for t in mine), "state": journal.state(key)})
     with get_db() as conn:
@@ -49,12 +50,6 @@ def journal_rows(strategy: str | None = None, status: str | None = None, limit: 
     from backend.books.journal import trades
     rows = trades(strategy, status, min(max(limit, 1), 5000))
     return {"trades": [{**{k: v for k, v in t.items() if k != "plan"}, "legs": t["plan"].get("legs"), "why": t["plan"].get("why")} for t in rows]}
-
-
-@router.get("/today")
-def today():
-    from backend.books.journal import today_view
-    return today_view()
 
 
 @router.post("/run")

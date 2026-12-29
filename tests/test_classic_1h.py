@@ -164,14 +164,14 @@ class DataGapTests(unittest.TestCase):
 
 
 class BookTests(IsolatedStateTestCase, unittest.TestCase):
-    def test_registered_shadow_books_without_alerts(self):
+    def test_registered_books(self):
         from backend.research.registry import all_entries
         for key in c1.KEYS:
             e, p = all_entries()[key], rcfg.strategy(key)
             self.assertTrue(e["hourly"])
             self.assertEqual((e["enabled"], p["short_enabled"]), (key == "donchian_1h", key != "donchian_1h"))    # 28 Dec 2026
             self.assertEqual(p["instruments"], ["GOLDM", "SILVERM", "CRUDEOILM", "ZINCMINI"])
-            self.assertNotIn("alerts", p)
+            self.assertEqual("alerts" in p, key == "donchian_1h")                          # live since 30 Dec 2026
 
     def test_backtest_compares_costs_and_bar_sizes(self):
         hb = hourly(120)

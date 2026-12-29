@@ -78,8 +78,8 @@ const SETUP_LABEL: Record<string, string> = {
   range_reversal: "Range reversal",
   mean_reversion: "Mean reversion (band)",
   mcx_trend: "Trend pullback (4H → 2H → 1H)",
-  trend_pullback: "Trend pullback (4H → 2H → 1H, shadow)",
-  reversal: "Trend reversal (shadow)",
+  trend_pullback: "Trend pullback (4H → 2H → 1H)",
+  reversal: "Trend reversal (research)",
 };
 const FACTOR_LABEL: [string, string, number][] = [
   ["htf_trend", "Higher-timeframe trend", 25],

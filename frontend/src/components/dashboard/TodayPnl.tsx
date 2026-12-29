@@ -150,7 +150,8 @@ function BookBlock({ title, book, href, day, onSaved }: { title: string; book: B
                   )}
                   {r.duplicate_of && (
                     <div className="mt-1 text-amber-600">
-                      Same buy as {r.duplicate_of}: not counted again. Bought it twice? Enter your {r.qty_unit} on both.
+                      {r.qty_unit ? `Same buy as ${r.duplicate_of}: not counted again. Bought it twice? Enter your ${r.qty_unit} on both.`
+                        : `Same trade as ${r.duplicate_of}: not counted again.`}
                     </div>
                   )}
                 </td>

@@ -359,7 +359,7 @@ class SweepRulesOnlyTests(IsolatedStateTestCase, unittest.TestCase):
         close_retired_journal()
         got = {(r["segment"], r["setup"]): r["track_status"] for r in list_records("1 = 1")}
         self.assertEqual(got, {("stock_futures", "sweep_range"): "no_fill", ("mcx", "sweep_range"): "no_fill",
-                               ("mcx", "breakout"): "pending", ("sector_leaders", "sector_leaders"): "pending"})
+                               ("mcx", "breakout"): "pending", ("sector_leaders", "sector_leaders"): "no_fill"})      # off 29 Dec 2026
 
 
 class OrbRetiredTests(unittest.TestCase):

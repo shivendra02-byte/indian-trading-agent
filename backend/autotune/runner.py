@@ -66,7 +66,21 @@ def _each(changes, progress, one) -> list:
 
 def _trend(key, changes, start, end, progress):
     from backend.research import config as rcfg, trend
-    base = rcfg.strategy(S.STRATEGIES[key]["research_key"])
+    research_key = S.STRATEGIES[key]["research_key"]
+    base = rcfg.strategy(research_key)
+    if research_key == "donchian_1h":       # its own simulator, on daily bars (29 Dec 2026)
+        from backend.research import classic_1h
+        store: dict = {}
+
+        def classic(ch):
+            p = {**base, **S.research_set(ch, base)}
+            trades = classic_1h.run(research_key, p, "day", start.isoformat(), end.isoformat(), cache=store)
+            empty = [s for s in p["instruments"] if not store.get((s, "day"))]
+            if empty:
+                raise RuntimeError(f"no daily history for {', '.join(empty)}; use 'Download research history' first")
+            return [_row(t["symbol"], key, t["direction"], t["entry_date"], t["exit_date"], t["pnl_r"], exit=t.get("exit_reason"))
+                    for t in trades if t["status"] == "closed"]
+        return _each(changes, progress, classic)
     cache: dict = {}
 
     def bars(sym):
@@ -145,13 +159,18 @@ def _mcx(key, changes, start, end, progress):
     from backend.research.config import cost_bps
     live = dconf.exit_rule_for("mcx")
     bps = cost_bps("mcx")
+    spec = S.STRATEGIES[key]
+    base = {f"{spec['block']}.{k}": v for k, v in (spec.get("base") or {}).items()}
+    only = spec.get("only_setups")
 
     def one(ch):
-        with rules(S.overrides(key, ch, live)):
+        with rules({**base, **S.overrides(key, ch, live)}):
             res = replay(start, rule_sets=("new",))
         rows = []
         for s in res["signals"]:
             if s.get("shadow") or not s.get("taken") or s.get("pnl_r") is None or str(s["signal_ts"])[:10] > end.isoformat():
+                continue
+            if only and s["setup"] not in only:
                 continue
             mult = float(s.get("second_size_mult") or 1.0)
             net = (s["pnl_r"] - (cost_r(s["entry"], s["stop"], bps) or 0)) * mult
@@ -290,6 +309,8 @@ def _proxy(key, changes, start, end, progress):
     from backend.backtest import engine
     spec = S.STRATEGIES[key]
     live = dconf.exit_rule_for("stock_futures")
+    if spec["segment"] == "sweep_proxy":    # the sweep runs without the book's 4-bar early exit
+        live = dconf.without_early_exit(live)
     base = {f"{spec['block']}.{k}": v for k, v in (spec.get("base") or {}).items()}
     bases = {name: (p.model_extra or {}).get("base") for name, p in dconf.get_config().strategies.items()}
     shared = {n for n, ch in enumerate(changes) if all(k == "skip" or k.startswith("exit.") for k in ch)}

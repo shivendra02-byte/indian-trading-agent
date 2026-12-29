@@ -34,18 +34,16 @@ from backend.metrics import risk_metrics
 
 log = logging.getLogger(__name__)
 
-RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say which is which
-    ("sector_leaders", "Sector leaders (trending sector index, top-3 stock, daily, cash, shadow)"),
-    ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range / 10-bar breakout live; "
-                            "trend pullback shadow; pullback wide retired 18 Dec)"),
-    ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY, same setups)"),
+RULE_JOBS = [   # 7 Dec 2026: every current setup; labels say live or research (two groups since 29 Dec 2026)
+    ("stock_futures_proxy", "Stock futures 1H (research: 10-bar breakout; the switched-off setups are tested too)"),
+    ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY; breakout live, the rest research)"),
 ]
 OTHER_JOBS = [
-    ("mcx", "MCX futures, every setup but the sweep (replay, tracked only)"),
+    ("mcx", "MCX futures 1H (replay; breakout live, the rest research)"),
     ("rsi_fade_mcx", "MCX liquidity sweep (replay, live)"),
     ("option_spreads", "Option spreads (older end-of-day entry, not the live signal)"),
-    ("spreads_v2", "Shadow option spreads v2 / v3"),
-    ("momentum", "Momentum book (stock futures, tracked only)"),
+    ("spreads_v2", "Option spreads in research (v2 / v3)"),
+    ("momentum", "Momentum book (stock futures, research)"),
 ]
 JOBS = RULE_JOBS + OTHER_JOBS
 LABELS = dict(JOBS)
@@ -58,7 +56,7 @@ LABELS = dict(JOBS)
 # (their batch jobs removed; the MCX replay still runs the RSI fade on MCX).
 RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy",
            "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",   # 22 Dec 2026: four more retired
-           "winner_dip",                                                # 29 Dec 2026
+           "winner_dip", "sector_leaders",                              # 29 Dec 2026
            "sweep_proxy", "trend_day_proxy"}                                            # liquidity sweep: back on the page 28 Dec 2026, but too slow for this run
 # Left out of the "every setup" run because it takes too long (16 Dec 2026, every F&O stock on 1H bars);
 # the books are unchanged and still backtest on their own (Rule Backtest page, or ``only``).

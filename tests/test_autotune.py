@@ -337,8 +337,8 @@ class WalkViewTests(unittest.TestCase):
 
 
 class DroppedStrategiesTests(unittest.TestCase):
-    def test_nine_strategies_and_credit_versions_around_12(self):
-        self.assertEqual(sum(S.group_of(k) == "live" for k in S.STRATEGIES), 9)      # the book strategies have their own page
+    def test_the_list_and_credit_versions_around_12(self):
+        self.assertEqual(sum(S.group_of(k) == "live" for k in S.STRATEGIES), 13)     # the book strategies have their own page
         self.assertNotIn("sweep_trend", S.STRATEGIES)
         self.assertNotIn("pullback_wide", S.STRATEGIES)
         credit = {v["key"]: v["set"]["min_credit_ratio_single"] for v in S.STRATEGIES["trend_spreads"]["variants"]
@@ -361,7 +361,8 @@ class SpecTests(unittest.TestCase):
                     self.assertNotEqual(out, raw, (key, v["key"]))
                     dconf.DecisionConfig.model_validate(out)
         self.assertTrue(set(engine.config()["strategies"]) <= set(S.STRATEGIES))   # 21 Dec: live books only
-        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads"])
+        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads",
+                                                         "sweep_range", "mcx_breakout", "donchian_squeeze", "donchian_1h"])
 
     def test_ai_can_only_change_listed_settings_inside_their_limits(self):
         self.assertEqual(S.check_change("mcx_1h", {"exit.step_atr": 0.4}), {"exit.step_atr": 0.4})
@@ -551,8 +552,9 @@ class RunTests(IsolatedStateTestCase, unittest.TestCase):
     def test_message_fits_telegram_with_every_strategy(self):
         _, run = self.run_it()
         one = {**run["results"]["trend_ewma"], "label": "x" * 60}
-        text = engine.report.message({**run, "results": {k: one for k in S.STRATEGIES}})
-        self.assertLess(len(text), 4000)
+        for group in ("live", "books"):
+            text = engine.report.message({**run, "results": {k: one for k in engine.active_strategies(group)}})
+            self.assertLess(len(text), 4000)
 
     def test_retired_and_shared_settings_cannot_go_live(self):
         self.assertIn("iron condors", S.step_is_test_only("trend_spreads", {"stop_multiple": 2.0}))
@@ -719,10 +721,10 @@ class RealBacktesterTests(IsolatedStateTestCase, unittest.TestCase):
         from backend import mcx_replay
         daily, hourly = market(1, 420, 35, start=date(2025, 5, 1), per_day=14, first="09:00")
         fut = {"tradingsymbol": "X", "expiry": "2027-12-31", "instrument_token": 1}
-        skips = [v["set"] for v in S.STRATEGIES["mcx_1h"]["variants"] if v["key"] in ("no_breakout", "no_mcx_trend", "no_rsi")]
+        skips = [v["set"] for v in S.STRATEGIES["mcx_1h"]["variants"] if v["key"] in ("no_breakout", "no_rsi")]      # trend pullback off since 29 Dec
         with mock.patch.object(mcx_replay, "_load", return_value=(fut, hourly, daily, "x")):
             live, *out = runner.run("mcx_1h", [{}, *skips], date.fromisoformat(hourly[0]["ts"][:10]), date(2030, 1, 1))
-        families = ({"breakout", "breakout_10"}, {"mcx_trend"}, {"rsi14_fade", "rsi2_fade"})
+        families = ({"breakout", "breakout_10"}, {"rsi14_fade", "rsi2_fade"})
         for rows, gone in zip(out, families):
             self.assertTrue(gone & {r["setup"] for r in live})
             self.assertFalse(gone & {r["setup"] for r in rows})
@@ -780,7 +782,7 @@ class ApiTests(IsolatedStateTestCase, unittest.TestCase):
     def test_overview_and_token_is_never_sent_back(self):
         from backend.routers import autotune as r
         out = r.overview()
-        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (4, False, None))   # 21 Dec: live books only; dip retired 29 Dec
+        self.assertEqual((len(out["strategies"]), out["github_ready"], out["latest"]), (8, False, None))   # 29 Dec: every live strategy
         self.assertEqual(r.github_token(r.TokenRequest(token="secret-value")), {"github_ready": True})
         self.assertNotIn("secret-value", json.dumps(r.overview()))
 

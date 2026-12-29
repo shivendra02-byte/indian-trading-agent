@@ -47,7 +47,7 @@ export function OptionBuyingBooksCard() {
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="flex items-center gap-2 text-base">
-          NIFTY option buying v2 <Badge variant="outline">shadow</Badge>
+          NIFTY option buying v2 <Badge variant="outline">research</Badge>
         </CardTitle>
         <CardDescription>
           Pullback books on 5-minute bars, each trade priced on the real call or put after costs. No AI review,

@@ -304,3 +304,23 @@ class DipOn:
                   mock.patch.object(batch, "JOBS", jobs + batch.JOBS)):
             p.start()
             self.addCleanup(p.stop)
+
+
+class OffDec29On:
+    """29 Dec 2026: trend pullback, range reversal, wide pullback and sector leaders are switched off. Tests of how they
+    work switch them back on (config and backtest menu)."""
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from backend.backtest import engine
+        from backend.decision.config import get_config
+        books = get_config().instruments
+        patches = [mock.patch.dict(books[b].model_extra, {"tracking_off": []}) for b in ("index_futures", "mcx")]
+        patches += [mock.patch.dict(books[b].model_extra["trend_pullback"], {"enabled": True})
+                    for b in ("stock_futures", "index_futures", "mcx")]
+        patches += [mock.patch.object(books["sector_leaders"], "enabled", True),
+                    mock.patch.object(engine, "SEGMENTS", (*engine.SEGMENTS, "sector_leaders")),
+                    mock.patch.object(engine, "RETIRED_SEGMENTS", tuple(s for s in engine.RETIRED_SEGMENTS if s != "sector_leaders"))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)

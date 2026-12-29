@@ -13,8 +13,8 @@ type Book = "live" | "shadow" | "mine";
 type Data = { book: Book; trades: Trade[]; before_costs: number };
 
 const BOOKS: { key: Book; name: string; about: string }[] = [
-  { key: "live", name: "Live paper", about: "Paper trades you were alerted on, at the system's prices" },
-  { key: "shadow", name: "Shadow", about: "Tracked only: never alerted, at the system's prices" },
+  { key: "live", name: "Live", about: "Paper trades you were alerted on, at the system's prices" },
+  { key: "shadow", name: "Research", about: "Tracked only: never alerted, at the system's prices" },
   { key: "mine", name: "My trades", about: "My futures trades and trades you marked Taken, at your prices" },
 ];
 const TABS = { overview: Overview, detailed: Detailed, options: Options, risk: Risk, wins: WinsLosses, compare: Compare, market: Market, calendar: Calendar };

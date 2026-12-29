@@ -257,13 +257,26 @@ def live(key: str, today: date | None = None, group: str | None = None) -> dict:
     cache: dict = {}
     trades = run(key, p, "1h", symbols=symbols, cache=cache)
     synced = journal.sync(key, trades, since, symbols=[s for s in symbols if cache[(s, "1h")]])
-    return {"status": "ok", **synced, "symbols": len(symbols),
-            "states": {s: state(key, cache[(s, "1h")], p, "1h") for s in symbols}}
+    out = {"status": "ok", **synced, "symbols": len(symbols),
+           "states": {s: state(key, cache[(s, "1h")], p, "1h") for s in symbols}}
+    if (p.get("alerts") or {}).get("enabled"):       # live since 30 Dec 2026: signals, fills and exits (its stop never moves)
+        from backend.research import alerts
+        try:
+            old = {t["symbol"]: t["direction"] for t in trades if t["status"] == "open" and t["entry_date"] < since}
+            out["alerts"] = alerts.notify(key, p, today=today, carried=old,
+                                          bars_for=lambda s: cache.get((s, "1h")) or [])
+        except Exception as exc:                     # an alert problem never stops the run
+            out["alerts"] = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+    return out
 
 
 def status(key: str) -> dict:
     p = rcfg.strategy(key)
-    return {"settings": p, "states": {s: state(key, bars_for(s, "1h"), p, "1h") for s in p["instruments"]}}
+    out = {"settings": p, "states": {s: state(key, bars_for(s, "1h"), p, "1h") for s in p["instruments"]}}
+    if (p.get("alerts") or {}).get("enabled"):
+        from backend.research import alerts
+        out["alerts"] = alerts.recent(key)
+    return out
 
 
 def backtest(key: str, params: dict, progress: Callable[[str], None] | None = None) -> dict:

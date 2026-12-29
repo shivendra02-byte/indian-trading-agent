@@ -6,7 +6,7 @@ import unittest
 from datetime import date, datetime
 from unittest import mock
 
-from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
+from tests._support import OffDec29On, LineUpBeforeDec21, IsolatedStateTestCase
 from tests.test_mcx_trend import falling_legs, hourly
 from tests.test_signals import make_bars
 
@@ -57,7 +57,7 @@ def store_rolled_silverm(db, h, daily_end, keep_new=80, keep_old=None, premium=5
     save_candles(701, "day", [{**b, "date": b["ts"]} for b in daily if b["ts"][:10] <= daily_end])
 
 
-class RollStitchLiveTests(LineUpBeforeDec21, DailyModel, IsolatedStateTestCase, unittest.TestCase):
+class RollStitchLiveTests(OffDec29On, LineUpBeforeDec21, DailyModel, IsolatedStateTestCase, unittest.TestCase):
     def test_trend_short_found_right_after_a_roll(self):
         """1 Dec 2026: GOLDM was rejected with "only 45 4H bars" after its roll. With the previous
         contract stitched in front, the freshly rolled contract signals like a long-listed one."""
@@ -192,7 +192,16 @@ class RuleSetTests(IsolatedStateTestCase, unittest.TestCase):
         store_silverm(self.db, hourly(falling_legs()), "2026-11-24")
         sets = ("new", "mcx_daily_3d", "mcx_4h", "mcx_4h_daily")
         from backend.decision.config import available_rule_sets, use_config
-        with use_config(available_rule_sets()["mcx_daily_regime"]):   # "new" = the daily model this test was built on
+        import tempfile
+        import yaml
+        from backend.tuned import apply
+        raw = apply(yaml.safe_load(available_rule_sets()["mcx_daily_regime"].read_text()),
+                    {"instruments.mcx.trend_pullback.enabled": True})            # off live since 29 Dec 2026
+        temp = tempfile.NamedTemporaryFile("w", suffix=".yaml")
+        self.addCleanup(temp.close)
+        yaml.safe_dump(raw, temp)
+        temp.flush()
+        with use_config(temp.name):   # "new" = the daily model this test was built on
             res = replay(date(2026, 10, 20), ["SILVERM"], today=date(2026, 11, 24), rule_sets=sets)
             summ = summary(res)
         self.assertEqual(set(summ), set(sets))

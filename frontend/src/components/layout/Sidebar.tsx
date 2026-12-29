@@ -46,7 +46,6 @@ type NavItem = {
   label: string;
   icon: LucideIcon;
   hint?: string;
-  status?: Status;
 };
 
 type NavGroup = {
@@ -55,14 +54,11 @@ type NavGroup = {
   items: NavItem[];
 };
 
-// 24 Dec 2026 (asked): Today and the journal on top, then what is live, everything about options, the
-// research and shadow books together, the reviews, and the plain tools last. A book that goes live or to
-// shadow moves between LIVE and RESEARCH here (global.live_only in config/decision_engine.yaml).
+// 29 Dec 2026 (asked): only two groups of strategies, LIVE (they alert you) and RESEARCH (tracked only), then the reviews
+// and tools. A page is where its live strategies are; which strategy is live is in backend/groups.py, from the settings.
 // The old upstream tools still open by URL: Top Picks, Market Scan, Strategies, News, Deep Analysis,
 // Performance, Top Picks Tracker, Learning Insights, Signal Performance, Confidence Calibration, Shadow
-// Trades, Memory Admin, AI Backtest. Pages of retired strategies were removed on 16 Dec 2026.
-type Status = "live" | "shadow";
-
+// Trades, Memory Admin, AI Backtest. Pages of retired strategies were removed on 16 and 29 Dec 2026.
 const navGroups: NavGroup[] = [
   {
     items: [
@@ -74,33 +70,22 @@ const navGroups: NavGroup[] = [
   {
     title: "LIVE",
     items: [
-      { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "EWMA and gold / silver live, rest research" },
+      { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "EWMA, gold / silver, Donchian" },
+      { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads" },
+      { href: "/books", label: "Strategy from Books", icon: Library, hint: "3 live, 3 research" },
+      { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Sweep and breakout live, rest research" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
-    ],
-  },
-  {
-    title: "OPTIONS",
-    items: [
-      { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads", status: "live" },
-      { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option buying (shadow), history, IV" },
-    ],
-  },
-  {
-    title: "STRATEGY FROM BOOKS",          // asked 28 Dec 2026: own journal, backtests, Auto-Tune and weekly review
-    items: [
-      { href: "/books", label: "Strategy from Books", icon: Library, hint: "Paper strategies from your books" },
     ],
   },
   {
     title: "RESEARCH",
     collapsible: true,
     items: [
-      { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "All research trades" },
-      { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Only the range sweep is live", status: "shadow" },
-      { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks", status: "shadow" },
-      { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Leaders of trending sectors", status: "shadow" },
-      { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "4H trend trades", status: "shadow" },
-      { href: "/research/cash-momentum", label: "Cash Momentum", icon: Coins, hint: "Clenow weekly momentum", status: "shadow" },
+      { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "Trend, 4H and cash momentum trades" },
+      { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks" },
+      { href: "/research/hourly", label: "4H Trend Crossover", icon: Timer, hint: "EWMA 20/100 on 4H bars" },
+      { href: "/research/cash-momentum", label: "Cash Momentum", icon: Coins, hint: "Clenow weekly momentum" },
+      { href: "/options-data", label: "Option Data", icon: Layers, hint: "Option buying, history, IV" },
       { href: "/research/chart-learning", label: "Chart Learning", icon: ImageIcon, hint: "Learn a rule from your marked charts" },
       { href: "/research/risk-switch", label: "Risk Switch", icon: ShieldAlert, hint: "NIFTY drawdown-risk score" },
       { href: "/research/lab", label: "Research Lab", icon: Beaker, hint: "Trend check, win model" },
@@ -125,10 +110,6 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-const STATUS_STYLE: Record<Status, string> = {
-  live: "border-green-500/40 text-green-700 dark:text-green-400",
-  shadow: "border-amber-500/40 text-amber-700 dark:text-amber-400",
-};
 const RESEARCH_KEY = "sidebar.research";
 
 const isActiveHref = (pathname: string, href: string) =>
@@ -236,11 +217,6 @@ export function Sidebar() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate">{item.label}</span>
-                        {item.status && (
-                          <span className={`rounded border px-1 text-[9px] leading-4 ${STATUS_STYLE[item.status]}`}>
-                            {item.status}
-                          </span>
-                        )}
                       </div>
                       {item.hint && !isActive && (
                         <div className="text-[10px] text-muted-foreground/70 group-hover:text-muted-foreground truncate">

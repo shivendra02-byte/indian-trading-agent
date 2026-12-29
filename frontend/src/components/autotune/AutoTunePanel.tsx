@@ -88,7 +88,7 @@ type Overview = {
   busy: string | null;
 };
 
-const STATUS: Record<string, string> = { shadow: "in shadow", pull_request: "pull request open", stopped: "stopped" };
+const STATUS: Record<string, string> = { shadow: "on trial", pull_request: "pull request open", stopped: "stopped" };
 
 const num = (v: number | null | undefined, digits = 2) => (v === null || v === undefined ? "–" : v.toFixed(digits));
 function VersionRow({ name, note, r, error, strong }: { name: string; note?: string; r?: Result | null; error?: string; strong?: boolean }) {
@@ -263,8 +263,8 @@ function StrategyCard({ r, review, onShadow, busy }: { r: StrategyResult; review
             )}
             {v.passed && (
               <div className="flex flex-wrap items-center gap-3">
-                <Button size="sm" onClick={onShadow} disabled={busy}>Approve for shadow</Button>
-                {v.not_live_reason && <span className="text-xs text-muted-foreground">Shadow only: {v.not_live_reason}.</span>}
+                <Button size="sm" onClick={onShadow} disabled={busy}>Put on trial</Button>
+                {v.not_live_reason && <span className="text-xs text-muted-foreground">Trial only: {v.not_live_reason}.</span>}
               </div>
             )}
           </div>
@@ -311,7 +311,7 @@ function ChallengerRow({ c, act, busy }: { c: Challenger; act: (what: "live" | "
       {c.status === "shadow" && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => act("live", c)} disabled={!c.ready || busy}>Make live</Button>
-          <Button size="sm" variant="outline" onClick={() => act("stop", c)} disabled={busy}>Stop shadow</Button>
+          <Button size="sm" variant="outline" onClick={() => act("stop", c)} disabled={busy}>Stop the trial</Button>
           {c.why && <span className="text-xs text-muted-foreground">Make live is off: {c.why}.</span>}
         </div>
       )}
@@ -373,9 +373,9 @@ export function AutoTunePanel({ group = "live" }: { group?: "live" | "books" }) 
   const challenger = (what: "live" | "stop", c: Challenger) =>
     what === "live"
       ? act(() => makeAutoTuneLive(c.id), "Pull request opened. Merge it, then run sudo ita-update.", "Could not open the pull request")
-      : act(() => stopAutoTuneShadow(c.id), "Shadow stopped", "Could not stop it");
+      : act(() => stopAutoTuneShadow(c.id), "Trial stopped", "Could not stop it");
   const refresh = async () => {
-    const res = (await act(updateAutoTuneShadow, "Updating the shadow results", "Could not update")) as
+    const res = (await act(updateAutoTuneShadow, "Updating the trial results", "Could not update")) as
       | { status: string; reason?: string }
       | undefined;
     if (res?.status === "busy") toast.error(res.reason ?? "Another backtest is running");
@@ -387,6 +387,7 @@ export function AutoTunePanel({ group = "live" }: { group?: "live" | "books" }) 
       <div>
         {!books && <h1 className="text-2xl font-bold">Auto-Tune</h1>}
         <p className="max-w-3xl text-sm text-muted-foreground">
+          {!books && "Live strategies only. Copies of a live strategy are tested as versions of it. "}
           Backtests each strategy with its live rules, tries small changes to the entry, stop and target, and keeps only what still works on trades it was not
           tuned on. Your live rules change only when you merge a pull request.
           {books && " Here “live rules” means the rules the paper journal uses now."}
@@ -432,7 +433,7 @@ export function AutoTunePanel({ group = "live" }: { group?: "live" | "books" }) 
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
             <CardTitle className="text-base">Waiting for your decision</CardTitle>
             <Button size="sm" variant="outline" onClick={refresh} disabled={busy || !!data.busy}>
-              <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} /> Update shadow results
+              <RefreshCw className={`mr-1 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} /> Update trial results
             </Button>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -484,7 +485,7 @@ export function AutoTunePanel({ group = "live" }: { group?: "live" | "books" }) 
       )}
       {Object.entries(run?.results ?? {}).map(([key, r]) => (
         <StrategyCard key={key} r={r} review={run?.ai?.reviews?.[key]} busy={busy}
-                      onShadow={() => run && act(() => approveAutoTuneShadow(run.id, key), "In shadow from today", "Could not start shadow")} />
+                      onShadow={() => run && act(() => approveAutoTuneShadow(run.id, key), "On trial from today", "Could not start the trial")} />
       ))}
       {data && !run && <p className="text-sm text-muted-foreground">No runs yet. Press Auto-Tune to make the first baseline.</p>}
     </div>

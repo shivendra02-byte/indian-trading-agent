@@ -1,5 +1,6 @@
 "use client";
 
+import { CashUniverseCard } from "@/components/scans/CashUniverseCard";
 import { StrategyPanel } from "@/components/research/StrategyPanel";
 import { ShadowNote, num, rupees, tone } from "@/components/research/shared";
 
@@ -37,6 +38,7 @@ export default function ResearchCashMomentumPage() {
         defaultStart="2024-06-01"
         extra={(d) => <BookLine status={d.status} />}
       />
+      <CashUniverseCard />
     </div>
   );
 }

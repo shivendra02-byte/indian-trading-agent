@@ -186,7 +186,7 @@ export function Detailed({ rows }: Props) {
 
 export function Options({ rows }: Props) {
   const opts = rows.filter((t) => t.option);
-  if (!opts.length) return <Panel title="Options"><Empty>No option trades closed in this selection. Option spreads are in the Live book, option buying in Shadow.</Empty></Panel>;
+  if (!opts.length) return <Panel title="Options"><Empty>No option trades closed in this selection. Option spreads are under Live, option buying under Research.</Empty></Panel>;
   const name = (t: Trade) => (t.option === "CE" ? "CALL (CE)" : t.option === "PE" ? "PUT (PE)" : t.setup.charAt(0).toUpperCase() + t.setup.slice(1).replace(/_/g, " "));
   const kinds = byNet(groupBy(opts, name));
   const dte = groupBy(opts, dteBucket, DTE_ORDER);

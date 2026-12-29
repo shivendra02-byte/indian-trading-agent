@@ -15,6 +15,7 @@ export type BookStrategy = {
   kind: "stocks" | "options";
   enabled: boolean;
   off_since: string | null;
+  live: string | null;          // the day it went live, null = research
   book: string;
   rules: string;
   record: BookStats;

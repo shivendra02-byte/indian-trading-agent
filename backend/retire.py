@@ -30,7 +30,7 @@ OTHER_SEGMENT_SETUPS = {"fhm": ("fhm", ("index_futures", "mcx")),
 
 # Retired books whose trades you were told about, or took, are followed to their own exit (29 Dec 2026):
 # closing them at the last price would also stop the "move your stop" messages for a position you hold.
-FOLLOW_TOLD = ("winner_dip",)
+FOLLOW_TOLD = ("winner_dip", "sector_leaders")
 
 
 def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
@@ -58,6 +58,12 @@ def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
         block = ((inst.model_extra or {}).get("rsi_extreme") if inst else None) or {}
         if inst is not None and name not in segments and not block.get("enabled"):
             setups.update((name, s) for s in RSI_SETUPS)
+    # trend pullback switched off in every futures book (29 Dec 2026)
+    for name in FUTURES_BOOKS:
+        inst = get_config().instruments.get(name)
+        block = ((inst.model_extra or {}).get("trend_pullback") if inst else None) or {}
+        if inst is not None and name not in segments and not block.get("enabled"):
+            setups.add((name, "mcx_trend" if name == "mcx" else "trend_pullback"))
     # liquidity sweep switched off on stock futures and MCX (23 Dec 2026)
     for name in ("stock_futures", "mcx"):
         inst = get_config().instruments.get(name)

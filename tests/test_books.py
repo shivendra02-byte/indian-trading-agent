@@ -412,12 +412,6 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
                 self.assertEqual((m["status"], m["exit_date"], m["pnl_r"], m["regime"]), (t["status"], t["exit_date"], t["pnl_r"], t["regime"]))
             total += len(picked)
         self.assertGreater(total, 5)
-        view = journal.today_view(self.day[-1])
-        copies = {k for k in bcfg.keys() if bcfg.strategy(k).get("copy_of")}
-        self.assertEqual({t["strategy"] for t in view["open"] if t["copy"]}, {t["strategy"] for t in view["open"]} & copies)
-        self.assertEqual(view["open_n"], sum(t["status"] == "open" and t["strategy"] not in copies for t in journal.trades()))
-        self.assertEqual(len(view["open"]), sum(t["status"] == "open" for t in journal.trades()))
-        self.assertEqual(view["record"]["n"], sum(t["status"] == "closed" and t["strategy"] not in copies for t in journal.trades()))
 
     def test_journal_equals_the_backtest_with_the_chart_settings_on(self):
         data = bcfg.load()
@@ -499,7 +493,7 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
     def test_auto_tune_needs_the_older_prices(self):
         from backend.autotune import runner
         with self.assertRaisesRegex(RuntimeError, "Download older prices"):
-            runner.run("panic_retest", [{}], date(2016, 1, 1), date(2026, 12, 1))
+            runner.run("panic_quiet", [{}], date(2016, 1, 1), date(2026, 12, 1))
 
 
 class SensexRegimeTests(IsolatedStateTestCase, unittest.TestCase):
@@ -546,7 +540,7 @@ class ReviewChangesTests(unittest.TestCase):
                                   ("breakout_tight", "breakout_dip", {"max_range_atr": 6, "min_body": 0.7}),
                                   ("iron_butterfly_3_12", "iron_butterfly", {"min_days": 3, "max_days": 12})):
             a, b = bcfg.strategy(key), bcfg.strategy(base)
-            own = ("key", "label", "note", "copy_of", "enabled", "off_since")       # the original breakout is off since 29 Dec 2026
+            own = ("key", "label", "note", "copy_of", "enabled", "off_since", "live")       # the original breakout is off since 29 Dec 2026
             self.assertEqual({k: v for k, v in a.items() if k not in own}, {**{k: v for k, v in b.items() if k not in own}, **change})
             self.assertEqual(bcfg.rule_of(key, a), base)
             self.assertTrue(a["enabled"])
@@ -576,7 +570,7 @@ class SectionTests(IsolatedStateTestCase, unittest.TestCase):
                 conn.execute("INSERT INTO autotune_runs (status, params, results) VALUES ('done', ?, '{}')", (json.dumps({"strategies": [k]}),))
         self.assertEqual([r["id"] for r in engine.list_runs()], [1])
         self.assertEqual([r["id"] for r in engine.list_runs(group="books")], [2])
-        self.assertEqual(engine.active_strategies("books"), [k for k in bcfg.keys(enabled_only=True) if not bcfg.strategy(k).get("copy_of")])
+        self.assertEqual(engine.active_strategies("books"), ["iron_butterfly", "panic_quiet", "breakout_tight"])      # live ones; the other butterfly is a version
         self.assertNotIn("first_touch", engine.active_strategies("books"))
         section, e = promote.entry({"id": 4, "strategy": "first_touch", "label": "x", "change": {"exit.trail_atr": 2.0, "gap_bars": 30}})
         self.assertEqual(section, "books")
@@ -603,7 +597,6 @@ class SectionTests(IsolatedStateTestCase, unittest.TestCase):
             for s in got["strategies"]:
                 self.assertNotIn("_", s["rules"])                 # settings are shown as numbers
             self.assertEqual(client.get("/api/books/journal").json(), {"trades": []})
-            self.assertEqual(client.get("/api/books/today").json()["open"], [])
             self.assertEqual(client.get("/api/autotune?group=books").json()["strategies"][0]["key"], "iron_butterfly")
             self.assertEqual([s["key"] for s in got["strategies"] if s["off_since"]], ["first_touch", "second_entry", "breakout_dip"])
             self.assertEqual({s["key"]: s["copy_of"] for s in got["strategies"] if s["copy_of"]},

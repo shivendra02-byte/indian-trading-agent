@@ -76,7 +76,9 @@ def recent(strategy: str, limit: int = 30) -> list[dict]:
 # --- message text -----------------------------------------------------------------------------
 
 def _risk_line(symbol: str, risk_pts: float, lots: int | None, pv: float | None, one_r: float,
-               capital: float) -> str:
+               capital: float, risk_rupees: float | None = None) -> str:
+    if risk_rupees and lots:           # micro contracts: ``pv`` is the mini's, the trade carries its own rupee risk
+        return f"Size: {lots} micro lot(s) — risk ₹{risk_rupees:,.0f} ({risk_rupees / capital * 100:.1f}% of capital)"
     if not pv or risk_pts <= 0:
         return "Size: lot value not known"
     lot_risk = risk_pts * pv
@@ -96,7 +98,7 @@ def _trade_lines(t: dict, ctx: dict, one_r: float, capital: float) -> list[str]:
     extra = t.get("extra") or {}
     lines = [f"Entry {t['entry_price']:,.2f} ({t['entry_date']}) · stop {t['stop']:,.2f}"
              + (f" · target {t['target']:,.2f}" if t.get("target") else ""),
-             _risk_line(t["symbol"], risk, t.get("lots"), ctx.get("pv"), one_r, capital)]
+             _risk_line(t["symbol"], risk, t.get("lots"), ctx.get("pv"), one_r, capital, extra.get("risk_rupees"))]
     if extra.get("contract") or ctx.get("contract"):
         lines.append(f"Contract: {extra.get('contract') or ctx.get('contract')}")
     if extra.get("signal") is not None:
@@ -219,20 +221,53 @@ def squeeze_decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
     return out
 
 
+def donchian_1h_decisions(p: dict, bars_for, held: dict[str, str]) -> list[dict]:
+    """Classic Donchian book (live 30 Dec 2026): the last completed 1H close broke the entry channel (enter), or
+    the exit channel of a trade that is open (exit), at the next hour's open. The rule of
+    ``classic_1h.donchian_rule``; the fixed stop is watched by the book itself."""
+    from backend.research.classic_1h import donchian_rule, segments, sessions
+    from backend.signals.indicators import atr as wilder_atr
+    out = []
+    k = float(p["stop_atr"])
+    for symbol in p["instruments"]:
+        parts = segments(bars_for(symbol), int(p.get("max_gap_days") or 0))
+        bars = parts[-1] if parts else []
+        if not bars:
+            continue
+        days, idx = sessions(bars)
+        atrs = wilder_atr(days, int(p["atr_period"]))
+        a = atrs[idx[-1] - 1] if idx[-1] > 0 else None
+        have = held.get(symbol, "flat")
+        leave, want, _ = donchian_rule(bars, p, days, idx)(len(bars) - 1, {"long": 1, "short": -1}.get(have, 0))
+        side = {1: "long", -1: "short"}.get(want, "flat")
+        if not a or not p.get(f"{side}_enabled", True):
+            side = "flat"
+        if side == have or (have != "flat" and not leave):
+            continue
+        close, sign = bars[-1]["close"], 1 if side == "long" else -1
+        n = p["entry_days"] if side != "flat" else p["exit_days"]
+        out.append({"symbol": symbol, "date": bars[-1]["ts"][:16], "want": side, "have": have, "signal": float(want),
+                    "signal_text": f"1H close beyond the {n}-day channel", "when": "the next hour's open",
+                    "close": close, "atr": a, "risk_pts": k * (a or 0),
+                    "stop": round(close - sign * k * a, 2) if side != "flat" else None, "target": None})
+    return out
+
+
 def decisions_for(key: str, p: dict):
-    """The decision rule of a strategy's model (time-series momentum, EWMA trend, Donchian squeeze), or None."""
+    """The decision rule of a strategy's model (time-series momentum, EWMA trend, Donchian), or None."""
     from backend.research.trend import model_of
     return {"tsmom": decisions, "trend_ewma": ewma_decisions,
-            "donchian_squeeze": squeeze_decisions}.get(model_of(key, p))
+            "donchian_squeeze": squeeze_decisions, "donchian_1h": donchian_1h_decisions}.get(model_of(key, p))
 
 
 def decision_text(label: str, d: dict, pv: float | None, contract: str | None, one_r: float, capital: float) -> str:
+    when = d.get("when", "the next session's open")
     if d["want"] == "flat":
-        action = f"EXIT the {d['have']} at the next session's open"
+        action = f"EXIT the {d['have']} at {when}"
     elif d["have"] == "flat":
-        action = f"{_arrow(d['want'])} at the next session's open"
+        action = f"{_arrow(d['want'])} at {when}"
     else:
-        action = f"FLIP {d['have']} → {_arrow(d['want'])} at the next session's open"
+        action = f"FLIP {d['have']} → {_arrow(d['want'])} at {when}"
     lines = [_head(label), f"{d['symbol']}: {action}",
              f"{d.get('signal_text') or 'Signal %+.2f' % d['signal']} on the {d['date']} close {d['close']:,.2f}"]
     if d["want"] != "flat":
@@ -253,7 +288,11 @@ def also_held(key: str, symbol: str, open_trades: list[dict] | None = None, side
     from backend.research import journal
     rows = open_trades if open_trades is not None else journal.list_trades(status="open", limit=5000)
     strategies = rcfg.load().get("strategies") or {}
-    copies = {k for k, s in strategies.items() if (s or {}).get("compare_to")}   # shadow copies are not another bet
+    from backend.research.live_book import live_from
+    # copies are not another bet; a live copy counts for the trades its original doesn't have (29 Dec 2026)
+    copies = {k for k, s in strategies.items() if (s or {}).get("compare_to")}
+    copies -= {k for k in copies if live_from(k) and not any(
+        o.get("symbol") == symbol and o.get("strategy") == strategies[k]["compare_to"] for o in rows)}
     found = sorted({(f"{(strategies.get(t['strategy']) or {}).get('label', t['strategy'])} {t['direction']}",
                      side in ("long", "short") and t["direction"] != side)
                     for t in rows if t.get("symbol") == symbol and t.get("strategy") != key
@@ -290,6 +329,11 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
     rows = trades if trades is not None else journal.list_trades(key)
     rows = [t for t in rows if t.get("symbol") in p["instruments"]]
     sent = _sent(key)
+    # 29 Dec 2026: a trade or decision that an earlier book of the same rules has too was announced by that book
+    from backend.research.live_book import bet, earlier_books, shared_bets
+    shared = shared_bets(key)
+    rows, all_rows = [t for t in rows if bet(t) not in shared], rows
+    told = {ref for k in earlier_books(key) for ref, kind in _sent(k) if kind == "decision"}
     out = {"sent": 0, "failed": 0, "messages": []}
     ctxs: dict[str, dict] = {}
 
@@ -359,8 +403,8 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
                 f"Exit {t['exit_price']:,.2f} on {t['exit_date']} (entry {t['entry_price']:,.2f})",
                 f"Result {t['pnl_r']:+.2f}R after costs{rupees}{per}"]))
 
-    held = {**(carried or {}), **{t["symbol"]: t["direction"] for t in rows if t.get("status") == "open"}}
-    unseen = {s for s in (carried or {}) if not any(t["symbol"] == s and t.get("status") == "open" for t in rows)}
+    held = {**(carried or {}), **{t["symbol"]: t["direction"] for t in all_rows if t.get("status") == "open"}}
+    unseen = {s for s in (carried or {}) if not any(t["symbol"] == s and t.get("status") == "open" for t in all_rows)}
     rule = decisions_for(key, p)
     for d in (rule(p, bars_for, held) if rule else []):
         if d["date"] < start:
@@ -370,7 +414,7 @@ def notify(key: str, p: dict, today: date | None = None, *, trades: list[dict] |
                 continue
             d = {**d, "have": "flat"}
         ref = f"{d['symbol']}|{d['date']}|{d['want']}"
-        if (ref, "decision") in sent:
+        if (ref, "decision") in sent or ref in told:
             continue
         c = ctx(d["symbol"])
         go(ref, "decision", "\n".join([decision_text(label, d, c.get("pv"), c.get("contract"), one_r, capital),

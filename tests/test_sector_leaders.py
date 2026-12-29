@@ -7,7 +7,7 @@ import unittest
 from datetime import date
 from unittest import mock
 
-from tests._support import IsolatedStateTestCase
+from tests._support import OffDec29On, IsolatedStateTestCase
 from tests.test_cash_lowvol_and_dip import dip_bars
 from tests.test_signals import make_bars, uptrend
 
@@ -209,7 +209,7 @@ class BacktestTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(trades, [])
 
 
-class WiringTests(unittest.TestCase):
+class WiringTests(OffDec29On, IsolatedStateTestCase, unittest.TestCase):
     def test_shadow_cash_book_everywhere(self):
         from backend.backtest import batch, engine
         from backend.decision.config import get_config
@@ -219,8 +219,7 @@ class WiringTests(unittest.TestCase):
         for group in (CASH_BOOKS, panel.CASH_SEGMENTS, postmortem.CASH_SEGMENTS, tracker.CASH_SEGMENTS,
                       engine.CASH_BACKTESTS, engine.SEGMENTS):
             self.assertIn("sector_leaders", group)
-        self.assertIn("sector_leaders", dict(batch.JOBS))
-        self.assertNotIn("sector_leaders", batch.RETIRED)
+        self.assertIn("sector_leaders", batch.RETIRED)             # switched off 29 Dec 2026
         inst = get_config().instruments["sector_leaders"]
         self.assertEqual(inst.max_hold_trading_days, 30)
         self.assertFalse(inst.time_stop)

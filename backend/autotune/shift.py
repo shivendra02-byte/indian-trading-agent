@@ -24,6 +24,11 @@ NAMES = {
     "strategies.breakout.volume_multiplier": ("Breakout volume at least", "× normal"),
     "exit.early_exit_bars": ("Early exit after", " bars"), "exit.early_exit_min_r": ("Early exit unless at least", "R"),
     "expansion_breakout.volume_mult": ("Expansion breakout volume at least", "× the same hour"),
+    # liquidity sweep, Donchian books (29 Dec 2026)
+    "liquidity_sweep.target_r": ("Target", "R"), "liquidity_sweep.min_stop_pct": ("Stop at least", "% away"),
+    "liquidity_sweep.volume_mult": ("Sweep volume at least", "× normal"),
+    "squeeze_pct": ("Quiet market: ATR in its lowest", "% of 60 days"), "channel_days": ("Breakout of the last", " days"),
+    "entry_days": ("Breakout of the last", " days"), "exit_days": ("Out beyond the last", " days"),
     # Strategy from Books (28 Dec 2026)
     "gap_bars": ("Days above the average before the touch", ""), "max_climax_atr": ("Not after a rise steeper than", " ATR"),
     "entry_number": ("Buy the pullback's entry number", ""), "touch_atr": ("The dip comes within", " ATR of the average"),

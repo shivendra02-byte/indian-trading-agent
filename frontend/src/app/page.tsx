@@ -13,7 +13,6 @@ import { CalendarBanner } from "@/components/dashboard/CalendarBanner";
 import { ConcentrationWidget } from "@/components/dashboard/ConcentrationWidget";
 import { RegimeBadge } from "@/components/dashboard/RegimeBadge";
 import { TodayPnl } from "@/components/dashboard/TodayPnl";
-import { BooksToday } from "@/components/dashboard/BooksToday";
 import { SystemPerformance } from "@/components/dashboard/SystemPerformance";
 import { useStoredValue } from "@/lib/stored";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -90,7 +89,6 @@ export default function DashboardPage() {
       <TodayPnl />
 
       {/* Paper trades of the strategies from the books (asked 28 Dec 2026) */}
-      <BooksToday />
 
       {/* How the system has done so far: numbers + running total (asked 17 Dec 2026) */}
       <SystemPerformance />

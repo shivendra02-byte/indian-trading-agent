@@ -120,7 +120,12 @@ export function JournalTab({ strategies }: { strategies: BookStrategy[] }) {
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-base">Record so far</CardTitle></CardHeader>
         <CardContent className="space-y-2">
-          <StatRows rows={strategies.map((s) => [s.label, s.record])} />
+          {[["Live", strategies.filter((s) => s.live)], ["Research and switched off", strategies.filter((s) => !s.live)]].map(([name, list]) => (
+            <div key={name as string}>
+              <p className="text-xs font-semibold text-muted-foreground">{name as string}</p>
+              <StatRows rows={(list as BookStrategy[]).map((s) => [s.label, s.record])} />
+            </div>
+          ))}
           <p className="text-xs text-muted-foreground">
             After costs. Under 30 closed trades a strategy is too early to judge. Each has its own ₹10 lakh paper account.
           </p>

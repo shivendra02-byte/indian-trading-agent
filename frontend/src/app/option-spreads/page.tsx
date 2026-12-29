@@ -277,7 +277,7 @@ const TOOL_KEY = "optionSpreads.tool";
 const TOOLS: { key: Tool; label: string; hint: string }[] = [
   { key: "trigger", label: "Entry trigger test", hint: "intraday 4H/1H/15m entry replayed, incl. the trade-count variants" },
   { key: "backtest", label: "Backtest (end-of-day)", hint: "live strategies on the stored option files, or compare strategies" },
-  { key: "v2", label: "Shadow v2 / v3 backtest", hint: "the shadow books and the v3 filter ablation" },
+  { key: "v2", label: "Research v2 / v3 backtest", hint: "the research books and the v3 filter ablation" },
   { key: "research", label: "Research run", hint: "exit grid, strategy by regime, walk-forward, with costs" },
   { key: "credit", label: "Minimum credit", hint: "the live rules at several minimum credits" },
   { key: "width", label: "Condor width", hint: "iron condor wing widths compared" },

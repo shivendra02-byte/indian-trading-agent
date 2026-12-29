@@ -306,11 +306,6 @@ export const closeMyTrade = (id: number, exit_price: number) =>
   fetchAPI(`/api/my-trades/${id}/close`, { method: "POST", body: JSON.stringify({ exit_price }) });
 export const deleteMyTrade = (id: number) => fetchAPI(`/api/my-trades/${id}`, { method: "DELETE" });
 // Cash books and first-half-hour momentum scans
-export const getSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders`);
-export const runSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders/run`, { method: "POST" });
-export const getSectorsStatus = () => fetchAPI(`/api/sectors/status`);
-export const refreshSizeLists = () => fetchAPI(`/api/sectors/size-lists/refresh`, { method: "POST" });
-export const fetchSectorIndexData = () => fetchAPI(`/api/sectors/fetch-data`, { method: "POST" });
 export const getLowvolMomScan = () => fetchAPI(`/api/scans/lowvol-mom`);
 export const runLowvolMomScan = () => fetchAPI(`/api/scans/lowvol-mom/run`, { method: "POST" });
 export const getFhmScan = (group: "nse" | "mcx") => fetchAPI(`/api/scans/fhm/${group}`);
@@ -798,7 +793,6 @@ export const saveAutoTuneToken = (token: string) =>
 export const getBooks = () => fetchAPI(`/api/books`);
 export const getBookTrades = (strategy?: string) =>
   fetchAPI(`/api/books/journal${strategy ? `?strategy=${encodeURIComponent(strategy)}` : ""}`);
-export const getBooksToday = () => fetchAPI(`/api/books/today`);
 export const runBooksNow = () => fetchAPI(`/api/books/run`, { method: "POST" });
 export const getBookBacktests = () => fetchAPI(`/api/books/backtests`);
 export const startBookBacktest = (data: { strategies: string[]; start_date?: string; end_date?: string; split_date?: string }) =>
@@ -831,3 +825,7 @@ export const startChartStudy = (params: { direction: string; timeframe: string; 
   fetchAPI(`/api/chart-learning/studies`, { method: "POST", body: JSON.stringify(params) });
 export const getChartStudies = () => fetchAPI(`/api/chart-learning/studies`);
 export const getChartStudy = (id: number) => fetchAPI(`/api/chart-learning/studies/${id}`);
+
+// The two groups, live and research (29 Dec 2026; backend/groups.py)
+export const getStrategyGroups = () => fetchAPI(`/api/journal/strategies`);
+export const getStrategyTrades = (key: string) => fetchAPI(`/api/journal/strategies/${encodeURIComponent(key)}`);

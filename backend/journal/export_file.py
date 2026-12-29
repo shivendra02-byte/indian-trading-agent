@@ -30,8 +30,8 @@ NOTES = [
     ["Told to you", "yes = approved, or a Telegram alert was sent. no = only tracked."],
     ["Trade journal", "One row per signal, also rejected ones, each followed to its outcome. ₹ are after charges. "
                       "Two setups with the same order on the same bar are two rows here; the Summary counts them once."],
-    ["Option spreads", "The live option book. R and ₹ are before costs."],
-    ["Shadow spreads", "Option spreads on trial, never alerted. R and ₹ are after estimated costs."],
+    ["Option spreads", "The live option strategy. R and ₹ are before costs."],
+    ["Shadow spreads", "Option spreads in research, never alerted. R and ₹ are after estimated costs."],
     ["Research journal", "Rule-based books. R is after costs, the one-lot ₹ are what a single lot made. "
                          "₹ at 1% risk is filled for the live paper books and is what Today's P&L counts."],
     ["Strategy from Books", "Paper trades of the six book strategies. R and ₹ are after costs; each strategy has its own "
@@ -91,7 +91,7 @@ def _trade_rows() -> list[dict]:
     g = get_config().global_
     rows = list_records(limit=ALL)
     for r in rows:
-        r["book"] = "shadow" if g.is_shadow(r["segment"], r["setup"], on=r["signal_date"]) else "live"
+        r["book"] = "research" if g.is_shadow(r["segment"], r["setup"], on=r["signal_date"]) else "live"
         r["told"] = was_alerted({**r, "panel": _dict(r.get("panel"))})
         r["setup_name"] = setup_display(r["setup"], r["direction"])
     return rows
@@ -100,7 +100,7 @@ def _trade_rows() -> list[dict]:
 TRADE_COLUMNS = [
     ("Id", _col("id")), ("Signal time", _col("signal_ts")), ("Market", _col("segment")), ("Symbol", _col("symbol")),
     ("Contract", lambda r: _dict(r.get("extra")).get("tradingsymbol") or _dict(r.get("extra")).get("contract")),
-    ("Setup", _col("setup_name")), ("Side", _col("direction")), ("Live or shadow", _col("book")),
+    ("Setup", _col("setup_name")), ("Side", _col("direction")), ("Live or research", _col("book")),
     ("Decision", _col("decision")), ("Told to you", _col("told")), ("Why rejected", _col("reject_reason")),
     ("Market regime", _col("regime")), ("Score", _col("score")), ("Entry", _col("entry")), ("Stop", _col("stop")),
     ("Target", _col("target")), ("Status", _status("track_status")), ("Filled at", _col("fill_ts")),
@@ -174,13 +174,19 @@ RESEARCH_COLUMNS = [
 
 def _book_rows() -> list[dict]:
     from backend.books import config as bcfg, journal
+    from backend.books.live import live_from
     labels = {k: s["label"] for k, s in bcfg.load()["strategies"].items()}
-    return [{**t, "label": labels.get(t["strategy"], t["strategy"]), "legs": t["plan"].get("legs"), "why": t["plan"].get("why")}
+    live = {k: live_from(k) for k in labels}
+
+    def book(t: dict) -> str:
+        start = live.get(t["strategy"])
+        return "live paper" if start and (t["status"] in ("open", "waiting") or str(t["exit_date"] or "") >= start) else "research"
+    return [{**t, "book": book(t), "label": labels.get(t["strategy"], t["strategy"]), "legs": t["plan"].get("legs"), "why": t["plan"].get("why")}
             for t in journal.trades()]
 
 
 BOOK_COLUMNS = [
-    ("Id", _col("id")), ("Strategy", _col("label")), ("Symbol", _col("symbol")), ("Status", _col("status")),
+    ("Id", _col("id")), ("Strategy", _col("label")), ("Live or research", _col("book")), ("Symbol", _col("symbol")), ("Status", _col("status")),
     ("Signal day", _col("signal_date")), ("Why", _col("why")), ("Legs", _legs), ("NIFTY regime", _col("regime")),
     ("Entry day", _col("entry_date")), ("Entry", _col("entry_price")), ("Stop", _col("stop")), ("Target", _col("target")),
     ("Shares or lots", _col("qty")), ("Exit day", _col("exit_date")), ("Exit", _col("exit_price")),
@@ -222,9 +228,9 @@ def journal_sheets() -> list[tuple[str, list[list]]]:
         *_summary("Trade journal", dedupe_same_trade(trades),
                   lambda r: (f"{r['segment']} · {r['setup_name']}", r["book"], r["told"]), "track_status", "pnl_rupees"),
         *_summary("Option spreads", live, lambda r: (r["strategy"], "live", r["told"]), "status", "pnl_inr"),
-        *_summary("Shadow spreads", shadow, lambda r: (r["book"], "shadow", False), "status", "pnl_inr"),
+        *_summary("Shadow spreads", shadow, lambda r: (r["book"], "research", False), "status", "pnl_inr"),
         *_summary("Research journal", research, lambda r: (r["label"], r["book"], None), "status", "pnl_1r"),
-        *_summary("Strategy from Books", books, lambda r: (r["label"], "paper", False), "status", "pnl_rupees"),
+        *_summary("Strategy from Books", books, lambda r: (r["label"], r["book"], None), "status", "pnl_rupees"),
     ]
     return [("Summary", summary), ("Trade journal", _sheet(TRADE_COLUMNS, trades)),
             ("Option spreads", _sheet(_spread_columns(False), live)),

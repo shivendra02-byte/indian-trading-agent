@@ -116,8 +116,8 @@ export function BatchBacktestCard() {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">Backtest every setup</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Runs the active trading setups on the same dates, one after another, with the live rules — the cash books, index
-          futures, MCX, option spreads (live and shadow) and the momentum book — then makes one Excel file with a summary, train vs test, by year/regime/exit and every trade. Avg R is
+          Runs the active trading setups on the same dates, one after another, with the live rules — index
+          futures, MCX, option spreads (live and research) and the momentum book — then makes one Excel file with a summary, train vs test, by year/regime/exit and every trade. Avg R is
           after costs (each book&apos;s cost model). Left out: stock futures 1H,
           which takes too long (run it on its own below), and retired setups.
         </p>
