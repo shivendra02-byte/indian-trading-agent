@@ -19,6 +19,11 @@ Open futures/MCX/cash trades use the live last price from the Kite WebSocket fee
 fresh (``live: true`` on the row; asked 24 Nov 2026), else the last bar close. The live price only
 changes the open P&L shown — trades still end on completed bars.
 
+**Today's change** (29 Dec 2026): the P&L above counts from the entry, also for a trade opened days ago. ``day_pnl``
+on every row and total is what moved today only: from the previous session's close (from the entry for a trade opened
+today) to the latest price or the exit. No price from today yet, or no stored close for the previous session = None,
+counted in ``day_missing``; never guessed.
+
 Nothing is stored: the numbers are read from the tables the trackers keep current, so the card
 changes as soon as a tracker marks a trade ended (after each bar sync for futures/MCX, the daily
 close for cash swing, the evening option files for spreads).
@@ -158,6 +163,89 @@ def _journal_stop(rec: dict, entry: float | None) -> dict:
     return _stop_fields(rec["direction"], entry, rec.get("stop"), level, now.get("state") or "initial")
 
 
+def _day(token, since, per_point: float | None, charges: bool = False) -> dict:
+    """What ``_add_day_change`` needs: ``per_point`` = ₹ per one-point rise (negative for a short), ``since`` = the
+    entry time. ``charges``: a closed row's ₹ is after charges that were not in it while it was open."""
+    return {"_day": {"token": token, "since": str(since or "")[:10], "per_point": per_point, "charges": charges}}
+
+
+def _last_session(today: date) -> str:
+    from tradingagents.utils.market_calendar import previous_trading_day
+    return previous_trading_day(today).isoformat()
+
+
+def previous_close(token, today: date) -> float | None:
+    """The close of the last session before ``today``; None when that session's bars aren't stored."""
+    if token is None:
+        return None
+    best = None
+    with get_db() as conn:
+        if not _table_exists(conn, "candles"):
+            return None
+        for interval in ("day", "60minute", "10minute"):      # the daily bar wins when both end on the same day
+            got = conn.execute("SELECT substr(ts, 1, 10), close FROM candles WHERE instrument_token = ? AND interval = ? AND ts < ? "
+                               "ORDER BY ts DESC LIMIT 1", (int(token), interval, today.isoformat())).fetchone()
+            if got and (best is None or got[0] > best[0]):
+                best = (got[0], got[1])
+    return float(best[1]) if best and best[0] >= _last_session(today) else None
+
+
+def _bar_today(token, today: date) -> bool:
+    if token is None:
+        return False
+    with get_db() as conn:
+        return _table_exists(conn, "candles") and any(
+            conn.execute("SELECT 1 FROM candles WHERE instrument_token = ? AND interval = ? AND ts >= ? LIMIT 1",
+                         (int(token), interval, today.isoformat())).fetchone() for interval in ("60minute", "10minute", "day"))
+
+
+def _token_of(name: str | None, exchange: str | None = None) -> int | None:
+    """Instrument token of a contract or share, also of an MCX contract that has expired."""
+    if not name:
+        return None
+    with get_db() as conn:
+        for table in ("instruments", "mcx_contracts"):
+            if not _table_exists(conn, table) or (exchange and table != "instruments"):
+                continue
+            got = conn.execute(f"SELECT instrument_token FROM {table} WHERE tradingsymbol = ?" + (" AND exchange = ?" if exchange else ""),
+                               (name, exchange) if exchange else (name,)).fetchone()
+            if got:
+                return int(got[0])
+    return None
+
+
+def _previous_leg_prices(symbol: str, legs: list[dict], expiry: str | None, today: date) -> dict | None:
+    """(expiry, strike, type) → closing price of every leg in the previous session's option file, or None."""
+    from backend.options import store
+    from backend.options.spreads import _prices
+    day, out = _last_session(today), {}
+    for exp in {leg.get("expiry") or expiry for leg in legs}:
+        prices = _prices(store.chain(symbol, day, exp))
+        out.update({(exp, *k): v for k, v in prices.items()})
+    keys = [(leg.get("expiry") or expiry, leg["strike"], leg["type"]) for leg in legs]
+    return {k: out[k] for k in keys} if all(out.get(k) is not None for k in keys) else None
+
+
+def _add_day_change(rows: list[dict], today: date) -> None:
+    """Set ``day_pnl`` on every row. An open row without a price from today has none."""
+    for row in rows:
+        d = row.pop("_day", None) or {}
+        row["day_pnl"] = None
+        if row["state"] == "pending" or row["pnl"] is None or row["stale"]:
+            continue
+        if d.get("since") == today.isoformat():
+            row["day_pnl"] = row["pnl"]
+        elif "previous_pnl" in d:                                   # an option position, valued at yesterday's closing prices
+            row["day_pnl"] = _r(row["pnl"] - d["previous_pnl"]) if d["previous_pnl"] is not None else None
+        elif d.get("per_point") and row["price"] is not None:
+            if row["state"] == "open" and not row.get("live") and not _bar_today(d["token"], today):
+                continue                    # the tracker ran today, but on yesterday's bars
+            before = previous_close(d["token"], today)
+            if before is not None:
+                fees = row["pnl"] - d["per_point"] * (row["price"] - row["entry"]) if d["charges"] else 0
+                row["day_pnl"] = _r(d["per_point"] * (row["price"] - before) + fees)
+
+
 def my_trade_rows(today: date) -> list[dict]:
     from backend import my_trades
     my_trades.ensure_table()
@@ -165,7 +253,8 @@ def my_trade_rows(today: date) -> list[dict]:
     out = []
     for t in my_trades.list_trades(limit=1000):
         base = {"book": "mine", "id": t["id"], "name": t["contract"], "segment": "My futures",
-                "direction": t["direction"], "lots": t["lots"], "entry": t["entry_price"]}
+                "direction": t["direction"], "lots": t["lots"], "entry": t["entry_price"],
+                **_day(t["instrument_token"], t["entry_time"], (1 if t["direction"] == "long" else -1) * t["lots"] * t["point_value"])}
         if t["status"] == "closed" and (t["exit_time"] or "")[:10] == iso:
             out.append({**base, "state": "closed", "at": t["exit_time"], "price": t["exit_price"],
                         "r": _r(t["realised_r"]), "pnl": _r(t["realised_pnl"])})
@@ -214,7 +303,8 @@ def taken_rows(today: date) -> list[dict]:
                 "held": (rec.get("fill_ts"), rec.get("exit_ts")), "own_fill": own_fill, "book": "mine", "id": rec["id"], "journal_id": rec["id"], "name": rec["symbol"],
                 "direction": rec["direction"],
                 "segment": f"{SEGMENT_LABELS.get(rec['segment'], rec['segment'])} (journal)", "setup": rec["setup"],
-                "entry": fill, **({} if own_fill else {"fill_note": "your fill not entered: the rules' fill is used"})}
+                "entry": fill, **_day(rec.get("instrument_token"), rec.get("fill_ts") or rec["signal_ts"], s * qty * per_point),
+                **({} if own_fill else {"fill_note": "your fill not entered: the rules' fill is used"})}
         if exit_price:
             out.append({**base, "state": "closed", "at": rec.get("exit_ts"), "price": exit_price,
                         "r": _r(s * (exit_price - fill) / risk) if risk else None,
@@ -310,6 +400,10 @@ def system_rows(today: date) -> list[dict]:
                 "entry": rec.get("fill_price") or rec["entry"],
                 "alert": "AI approved" if rec["decision"] == "approved" else "rules only",
                 "taken": rec.get("user_action") == "taken"}
+        if rec["track_status"] != "pending":
+            qty, per_point = _qty(rec if rec["track_status"] == "closed" else {**rec, "qty": None})     # as the ₹ of each is worked out
+            base.update(_day(rec.get("instrument_token"), rec.get("fill_ts") or rec["signal_ts"],
+                             (1 if rec["direction"] == "long" else -1) * qty * per_point, charges=rec["track_status"] == "closed"))
         if rec["track_status"] == "closed":
             out.append({**base, "state": "closed", "at": rec["exit_ts"], "price": rec["exit_price"],
                         "r": _r(rec["pnl_r"]), "pnl": _r(rec["pnl_rupees"]), "note": rec.get("exit_reason")})
@@ -326,7 +420,7 @@ def system_rows(today: date) -> list[dict]:
         has_spreads = _table_exists(conn, "option_spreads")
     if has_spreads:
         from backend.options.spreads import is_debit as spreads_is_debit, pnl as spread_pnl, \
-            settings as spread_settings, spreads, was_alerted as spread_alerted
+            settings as spread_settings, spreads, value as spread_value, was_alerted as spread_alerted
         cfg = spread_settings()
         for sp in spreads():
             if not spread_alerted(sp):     # approved, or a rules-only alert went out (30 Nov 2026)
@@ -335,12 +429,18 @@ def system_rows(today: date) -> list[dict]:
                     "alert": "AI approved" if sp["decision"] == "approved" else "rules only",
                     "segment": SEGMENT_LABELS["option_spreads"], "direction": "debit" if spreads_is_debit(sp["strategy"]) else "credit",
                     "entry": sp["credit"]}
+            if sp["status"] == "open" or sp["exit_date"] == iso:
+                old = None
+                if sp["signal_date"] != iso:
+                    prices = _previous_leg_prices(sp["symbol"], sp["legs"], sp["expiry"], today)
+                    old = spread_value(sp["legs"], {k[1:]: v for k, v in prices.items()}, spreads_is_debit(sp["strategy"])) if prices else None
+                base["_day"] = {"since": sp["signal_date"], "previous_pnl": spread_pnl(sp, old, cfg)["pnl_inr"] if old is not None else None}
             if sp["status"] == "closed" and sp["exit_date"] == iso:
                 out.append({**base, "state": "closed", "at": sp["exit_date"], "price": sp["exit_value"],
                             "r": _r(sp["pnl_r"]), "pnl": _r(sp["pnl_inr"]), "note": sp.get("exit_reason")})
             elif sp["status"] == "open":
                 p = spread_pnl(sp, sp["last_value"], cfg) if sp.get("last_value") is not None else {}
-                out.append({**base, "state": "open", "at": sp["signal_date"], "price": sp.get("last_value"),
+                out.append({**base, "state": "open", "at": sp.get("last_check_at") or sp["signal_date"], "price": sp.get("last_value"),
                             "r": _r(p.get("pnl_r")), "pnl": _r(p.get("pnl_inr"))})
     return out + trend_rows(today) + book_rows(today)
 
@@ -355,6 +455,10 @@ def trend_rows(today: date) -> list[dict]:
         base = {"book": "system", "id": t["id"], "name": t["symbol"], "segment": LABELS[key],
                 "direction": t["direction"], "entry": t["entry_price"], "alert": "rules only",
                 "r": _r(t["pnl_r"]), "pnl": _r(t["pnl_1r"]), "duplicate_of": t.get("duplicate_of")}
+        if t["status"] == "open" or str(t["exit_date"])[:10] == today.isoformat():
+            one = abs(t["entry_price"] - t["stop"]) if t["stop"] is not None else 0
+            base.update(_day(_token_of(x.get("contract")), t["entry_date"],
+                             (1 if t["direction"] == "long" else -1) * float(x.get("size_mult") or 1) * one_r_rupees() / one if one else None))
         if t["status"] == "open":
             level, initial = x.get("stop_now"), t["stop"]
             state = "trailing" if level is not None and abs(level - initial) > 0.005 else "initial"
@@ -380,12 +484,23 @@ def book_rows(today: date) -> list[dict]:
     """Live strategies from the books (``books.live``): waiting for the open, open at the last checked price, or
     closed today. An option trade's price is what the whole position is worth, in points."""
     from backend.books.live import all_trades, label
+    from backend.books.options import gross_points
     out = []
     for key, t in all_trades():
         x, plan = t["extra"], t["plan"]
         base = {"book": "system", "id": t["id"], "name": t["symbol"], "segment": label(key), "direction": t["direction"],
                 "entry": t["entry_price"], "alert": "rules only", "r": _r(t["pnl_r"]), "pnl": _r(t["pnl_rupees"]),
                 "duplicate_of": t["duplicate_of"]}
+        if t["status"] == "open" or t["exit_date"] == today.isoformat():
+            if plan.get("legs"):
+                prices = _previous_leg_prices(t["symbol"], plan["legs"], plan.get("expiry"), today) if t["entry_date"] != today.isoformat() else None
+                old = None
+                if prices and x.get("gross_points") is not None and t["pnl_rupees"] is not None:
+                    was = gross_points(plan, [prices[(g.get("expiry") or plan.get("expiry"), g["strike"], g["type"])] for g in plan["legs"]])
+                    old = t["pnl_rupees"] - (x["gross_points"] - was) * plan["lots"] * plan["lot_size"]
+                base["_day"] = {"since": t["entry_date"], "previous_pnl": old}
+            else:
+                base.update(_day(_token_of(t["symbol"], "NSE"), t["entry_date"], (1 if t["direction"] == "long" else -1) * (t["qty"] or 0)))
         if t["status"] == "waiting":
             out.append({**base, "state": "pending", "at": t["signal_date"], "price": plan.get("signal_close"),
                         "note": "buy at the next session's open"})
@@ -413,7 +528,9 @@ def _totals(rows: list[dict]) -> dict:
         vals = [x[key] for x in xs if x[key] is not None]
         return round(sum(vals), 2) if vals else 0.0
     realised, unrealised = total(done, "pnl"), total(live, "pnl")
-    return {"realised_pnl": realised, "realised_r": total(done, "r"), "unrealised_pnl": unrealised,
+    moved = [x["day_pnl"] for x in done + live if x["day_pnl"] is not None]
+    return {"day_pnl": round(sum(moved), 2) if moved or not done + live else None, "day_missing": len(done + live) - len(moved),
+            "realised_pnl": realised, "realised_r": total(done, "r"), "unrealised_pnl": unrealised,
             "unrealised_r": total(live, "r"), "total_pnl": round(realised + unrealised, 2),
             "ended_today": len(done), "wins": len([x for x in done if (x["pnl"] or 0) > 0]),
             "open": len(live), "pending": len([x for x in rows if x["state"] == "pending"])}
@@ -433,12 +550,13 @@ def today_summary(today: date | None = None) -> dict:
     order = {"closed": 0, "awaiting_exit": 1, "open": 2, "pending": 3}
     for rows in (mine, system):
         rows.sort(key=lambda x: _row_order(x, order))
+    for row in mine + system:      # an open trade still priced at an earlier day's bar
+        row["stale"] = row["state"] == "open" and not row.get("live") and bool(row.get("at")) and str(row["at"])[:10] < today.isoformat()
+    _add_day_change(mine + system, today)
     counted = {x["journal_id"] for x in mine if x.get("journal_id") is not None}
     # a trade you took counts once, as yours — only when it is in "Your trades" (10 Dec 2026)
     yours = [x for x in mine if not x.get("duplicate_of")]
     both = _totals(yours + [x for x in system if not (x.get("taken") and x["id"] in counted)])      # ``taken`` = journal rows only
-    for row in mine + system:      # an open trade still priced at an earlier day's bar
-        row["stale"] = row["state"] == "open" and not row.get("live") and bool(row.get("at")) and str(row["at"])[:10] < today.isoformat()
     from backend.marketdata.live import feed, settings as live_settings
     try:
         refresh = live_settings().pnl_refresh_seconds
