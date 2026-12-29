@@ -347,8 +347,9 @@ def system_rows(today: date) -> list[dict]:
 
 def trend_rows(today: date) -> list[dict]:
     """Live trend books (``research.live_book``): closed today, or open at the last price they saw."""
-    from backend.research.live_book import LABELS, all_trades
-    out = []
+    from backend.research.config import one_r_rupees
+    from backend.research.live_book import LABELS, all_trades, open_contracts
+    out, contracts = [], open_contracts()
     for key, t in all_trades():
         x = t.get("extra") or {}
         base = {"book": "system", "id": t["id"], "name": t["symbol"], "segment": LABELS[key],
@@ -357,9 +358,18 @@ def trend_rows(today: date) -> list[dict]:
         if t["status"] == "open":
             level, initial = x.get("stop_now"), t["stop"]
             state = "trailing" if level is not None and abs(level - initial) > 0.005 else "initial"
-            out.append({**base, **_stop_fields(t["direction"], t["entry_price"], initial,
-                                               level if level is not None else initial, state),
-                        "state": "open", "at": x.get("last_date"), "price": x.get("last_close")})
+            row = {**base, **_stop_fields(t["direction"], t["entry_price"], initial,
+                                          level if level is not None else initial, state),
+                   "state": "open", "at": x.get("last_date"), "price": x.get("last_close")}
+            token = contracts.get(str(x.get("contract") or ""), (None,))[0]
+            live = _live(token) if token is not None and today == date.today() else None
+            risk = abs(t["entry_price"] - initial) if initial is not None else 0
+            if live and risk and x.get("last_close") is not None and t["pnl_r"] is not None:
+                # the book's own R (costs and contract changes included) moved on by the price change since its last bar
+                move = (live[0] - x["last_close"]) * (1 if t["direction"] == "long" else -1)
+                r = t["pnl_r"] + move / risk * float(x.get("size_mult") or 1)
+                row.update(r=_r(r), pnl=_r(r * one_r_rupees()), price=live[0], at=live[1], live=True)
+            out.append(row)
         elif str(t["exit_date"])[:10] == today.isoformat():
             out.append({**base, "state": "closed", "at": t.get("exit_ts") or t["exit_date"], "price": t["exit_price"],
                         "note": (t.get("exit_reason") or "").replace("_", " ")})

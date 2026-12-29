@@ -134,7 +134,7 @@ function BookBlock({ title, book, href, day, onSaved }: { title: string; book: B
                   <div className="font-medium">{r.name}</div>
                   <div className="text-muted-foreground">
                     {r.segment}
-                    {r.setup ? ` · ${setupName(r.setup, r.direction)}` : ""}
+                    {r.setup && setupName(r.setup, r.direction).toLowerCase() !== r.segment.toLowerCase() ? ` · ${setupName(r.setup, r.direction)}` : ""}
                     {r.alert ? ` · ${r.alert}` : ""}
                     {r.taken ? " · you took it" : ""} ·{" "}
                     <span className={r.direction === "short" ? "text-red-600" : r.direction === "long" ? "text-emerald-600" : ""}>

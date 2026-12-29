@@ -82,6 +82,11 @@ def wanted_contracts() -> dict[int, str]:
             for r in conn.execute("SELECT instrument_token, exchange FROM trade_journal WHERE track_status = 'open' "
                                   "AND (user_action = 'taken' OR decision IN ('approved', 'shortlisted'))"):
                 out[int(r[0])] = r[1]
+    try:
+        from backend.research.live_book import open_contracts
+        out.update(open_contracts().values())           # EWMA and gold / silver momentum (29 Dec 2026)
+    except Exception as exc:
+        log.warning("live prices for the trend books unavailable: %s", exc)
     return out
 
 
