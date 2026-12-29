@@ -60,6 +60,70 @@ type StudyRow = {
 type BuyHold = Record<string, { all: number | null; train: number | null; test: number | null }>;
 type HourlyStudy = { from?: string | null; all?: RStats; by_symbol?: Record<string, { all: RStats }>; double_costs?: RStats; error?: string };
 
+// 29 Dec 2026: two forum rules against the live EWMA book, with a pass mark set before the first run
+type ForumReport = {
+  official: boolean;
+  start: string;
+  split: string;
+  missing: string[];
+  history_from: Record<string, string | null>;
+  live_per_drop: number | null;
+  versions: Record<string, {
+    label: string;
+    double_costs: RStats;
+    overlap_pct: number | null;
+    per_drop: number | null;
+    passed?: boolean;
+    checks?: { check: string; value: number | null; ok: boolean }[];
+  }>;
+};
+
+function ForumVerdict({ report }: { report: ForumReport }) {
+  return (
+    <div className="space-y-3 text-xs">
+      {report.missing.length > 0 && (
+        <p className="text-amber-600">
+          Too little price history, so the comparison is not complete: {report.missing.join(", ")}. Download the
+          research history first.
+        </p>
+      )}
+      {!report.official && (
+        <p className="text-amber-600">
+          No verdict on these dates: the pass mark was set for {report.start} with the split on {report.split}.
+        </p>
+      )}
+      <p className="text-muted-foreground">
+        Prices start:{" "}
+        {Object.entries(report.history_from).map(([sym, d]) => `${sym} ${d ?? "none"}`).join(" · ")}
+      </p>
+      {Object.values(report.versions).map((v) => (
+        <div key={v.label} className="rounded border p-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">{v.label}</span>
+            {v.passed != null && (
+              <Badge variant="outline" className={v.passed ? "text-green-600" : "text-red-600"}>
+                {v.passed ? "Passed" : "Did not pass"}
+              </Badge>
+            )}
+          </div>
+          <ul className="mt-1 space-y-0.5">
+            {(v.checks ?? []).map((c) => (
+              <li key={c.check}>
+                <span className={c.ok ? "text-green-600" : "text-red-600"}>{c.ok ? "✓" : "✗"}</span> {c.check}:{" "}
+                {c.value ?? "—"}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-muted-foreground">
+            With doubled costs: {v.double_costs.n ? `${num(v.double_costs.total_r ?? 0, 1)}R` : "no trades"}. Your live
+            EWMA held the same trade on {v.overlap_pct == null ? "—" : `${v.overlap_pct}%`} of the days.
+          </p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function StudyTables({ variants, buyHold, hourly, doubleCosts, riskPct }: {
   variants: Record<string, StudyRow>;
   buyHold?: BuyHold;
@@ -113,7 +177,7 @@ function StudyTables({ variants, buyHold, hourly, doubleCosts, riskPct }: {
             continuous series, no leverage, no roll costs.
           </p>
         </details>
-        <StatsTable
+        {doubleCosts && <StatsTable
           rows={[
             ["TTM squeeze, costs doubled", doubleCosts],
             ...(hourly?.all ? ([[`TTM squeeze on 1H (from ${hourly.from ?? "—"})`, hourly.all]] as [string, RStats][]) : []),
@@ -121,7 +185,7 @@ function StudyTables({ variants, buyHold, hourly, doubleCosts, riskPct }: {
             ...(hourly?.double_costs ? ([["1H, costs doubled", hourly.double_costs]] as [string, RStats][]) : []),
           ]}
           minSample={30}
-        />
+        />}
         {hourly?.error && <p className="text-xs text-muted-foreground">1H: {hourly.error}</p>}
       </div>
     </details>
@@ -176,16 +240,18 @@ export function BacktestCard({
   strategy,
   gridKeys = [],
   defaultStart = "2018-01-01",
+  defaultSplit = "2024-01-01",
   improvementTests = false,
 }: {
   strategy: string;
   gridKeys?: string[];
   defaultStart?: string;
+  defaultSplit?: string;
   improvementTests?: boolean;
 }) {
   const [start, setStart] = useState(defaultStart);
   const [end, setEnd] = useState(() => new Date().toISOString().slice(0, 10));
-  const [split, setSplit] = useState("2024-01-01");
+  const [split, setSplit] = useState(defaultSplit);
   const [grid, setGrid] = useState<Record<string, string>>({});
   const [improve, setImprove] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -268,6 +334,7 @@ export function BacktestCard({
   const portfolio = s?.extra?.portfolio as PortfolioReport | undefined;
   const byMarket = s?.extra?.by_market as Record<string, RStats> | undefined;
   const compare = s?.extra?.compare as CompareRow[] | undefined;
+  const forum = s?.extra?.forum as ForumReport | undefined;
   const studyVariants = s?.extra?.variants as Record<string, StudyRow> | undefined;
 
   return (
@@ -485,6 +552,7 @@ export function BacktestCard({
                 </table>
               </details>
             )}
+            {forum && <ForumVerdict report={forum} />}
             {studyVariants && (
               <StudyTables
                 variants={studyVariants}

@@ -70,6 +70,11 @@ def _entries() -> dict[str, dict]:
     except ImportError:
         pass
     try:
+        from backend.research import forum_rules
+        out["forum_rules"] = forum_rules.entry()
+    except ImportError:
+        pass
+    try:
         from backend.research import pairs
         out["pairs_stocks"] = pairs.entry("pairs_stocks")
         out["pairs_metals"] = pairs.entry("pairs_metals")

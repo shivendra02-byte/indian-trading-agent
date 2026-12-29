@@ -429,6 +429,30 @@ strategies:
     max_gap_days: 10               # daily: no trade carried over a longer hole in the history
     max_gap_days_1h: 5             # 1H: the same in calendar days
 
+  # 29 Dec 2026 (asked, from the Forex Factory forum): Triple Supertrend + EMA and the daily inside bar breakout
+  # next to the live EWMA book. backend/research/forum_rules.py. Backtest only: enabled false. The numbers the
+  # posts leave open, the dates and the pass mark were set before the first run: don't move them after a result.
+  forum_rules:
+    enabled: false
+    label: "Forum rules — Triple Supertrend and inside bar (backtest only)"
+    instruments: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, COPPER]
+    supertrends: [[10, 3.0], [12, 3.5], [14, 6.0]]   # ATR period, multiplier (as posted)
+    ema_fast: 10                   # as posted
+    ema_slow: 25
+    atr_period: 14
+    near_ema_atr: 0.5              # "price close to the 10 EMA"
+    stop_atr: 2.0                  # posted: 1.5 to 2 ATR
+    target_r: 2.0                  # as posted (1:2); the trailing version has none
+    inside_target_r: 3.0           # posted: 1:3 or 1:4
+    order_days: 3                  # how long the inside bar's stop order waits
+    warmup_bars: 100
+    max_gap_days: 10
+    pass_mark:
+      start: "2018-01-01"          # the verdict is given only for these two dates
+      split: "2023-01-01"
+      min_later_trades: 50
+      min_profit_factor: 1.2
+
   # 15 Dec 2026 (asked "a strategy based on trend following"): ONE trend book over every market instead
   # of separate books trading the same few markets (on 15 Dec GOLDM was short twice, NATGASMINI long
   # twice and CRUDEOILM long in one book and short in another). backend/research/trend_portfolio.py:

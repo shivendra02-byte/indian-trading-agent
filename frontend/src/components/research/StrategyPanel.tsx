@@ -60,6 +60,7 @@ export function StrategyPanel({
   description,
   gridKeys,
   defaultStart,
+  defaultSplit,
   extra,
   improvementTests,
 }: {
@@ -67,6 +68,7 @@ export function StrategyPanel({
   description: string;
   gridKeys?: string[];
   defaultStart?: string;
+  defaultSplit?: string;
   extra?: (data: StrategyResponse) => React.ReactNode;
   improvementTests?: boolean;
 }) {
@@ -154,7 +156,7 @@ export function StrategyPanel({
           </details>
         </CardContent>
       </Card>
-      <BacktestCard strategy={strategy} gridKeys={gridKeys} defaultStart={defaultStart} improvementTests={improvementTests} />
+      <BacktestCard strategy={strategy} gridKeys={gridKeys} defaultStart={defaultStart} defaultSplit={defaultSplit} improvementTests={improvementTests} />
     </div>
   );
 }
