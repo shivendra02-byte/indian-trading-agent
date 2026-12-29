@@ -224,9 +224,14 @@ def morning_refresh(client=None) -> dict:
             repaired = repair_continuous(c)
         except Exception as exc:     # never block the morning refresh
             repaired = {"error": type(exc).__name__}
+        try:   # the long history the trend books need, on the contract traded now (29 Dec 2026)
+            from backend.research.data import extend_after_roll
+            long_daily = extend_after_roll(c)
+        except Exception as exc:     # never block the morning refresh
+            long_daily = {"error": type(exc).__name__}
         return {"instruments": summary, "ban_list": {k: v for k, v in ban.items() if k != "symbols"},
                 "results_dates": results, "continuous_daily": repaired, "nifty500": n500, "surveillance": surv,
-                "size_lists": size_lists}
+                "size_lists": size_lists, "long_daily": long_daily}
     return _run("morning_refresh", body, client)
 
 

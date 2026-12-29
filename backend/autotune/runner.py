@@ -79,6 +79,12 @@ def _trend(key, changes, start, end, progress):
                                           end.isoformat(), bars_for=bars)
         if not trades and all((s or {}).get("note") or not bars(sym) for sym, s in states.items()):
             raise RuntimeError("no daily history stored; use 'Download research history' first")
+        # 29 Dec 2026: a market with too little history was left out without a word
+        short = [f"{sym} ({s['note'].split(' stored')[0]})" for sym, s in states.items()
+                 if "download research history" in ((s or {}).get("note") or "")]
+        if short:
+            raise RuntimeError(f"not enough daily history for {', '.join(short)}; "
+                               "use 'Download research history' on the Research Lab page, then run again")
         return [_row(t["symbol"], key, t["direction"], t["entry_date"], t["exit_date"], t["pnl_r"],
                      exit=t.get("exit_reason"))
                 for t in trades if t["status"] == "closed"]

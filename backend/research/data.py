@@ -9,7 +9,8 @@
 * Stocks: the spot daily bars the live scans already keep (F&O stocks + NIFTY 500).
 
 ``download_history()`` extends these daily series back ``history.daily_years`` years
-(button on the Research Lab page; the evening run also tops up a series that is too short).
+(button on the Research Lab page). ``extend_after_roll()`` does the same every morning for a commodity whose
+traded contract changed: candles are stored per contract, so the new one starts with only ~400 days.
 """
 
 from __future__ import annotations
@@ -114,6 +115,30 @@ def backfill_daily(client, token: int, start: datetime, continuous: bool, exchan
         cursor = stop
         sleep(REQUEST_GAP_SECONDS)
     return saved
+
+
+def extend_after_roll(client, now: datetime | None = None, sleep: Callable[[float], None] = _time.sleep) -> dict:
+    """Long daily history for every research commodity whose active contract doesn't have it yet (29 Dec 2026:
+    after the December roll natural gas had ~275 daily bars, under the 305 the EWMA book needs, so it gave no
+    signals and dropped out of the backtests). Nothing to do for a contract that already has it. One market
+    failing never stops the rest; a refused login is raised."""
+    from backend.brokers.kite import _is_auth_error
+    from backend.research.config import load
+    now = _naive_ist(now or datetime.now(IST))
+    start = now - timedelta(days=int(float((load().get("history") or {}).get("daily_years", 10)) * 365))
+    out: dict = {}
+    for name in MCX_RESEARCH:
+        try:
+            token, continuous, exchange = series_token(name)
+            first = first_stored(token) if token else None
+            if not token or (first and first <= start + timedelta(days=30)):
+                continue
+            out[name] = backfill_daily(client, token, start, continuous, exchange, now, sleep)
+        except Exception as exc:
+            if _is_auth_error(exc):
+                raise
+            out[name] = f"error: {type(exc).__name__}"
+    return out
 
 
 def research_symbols() -> list[str]:
