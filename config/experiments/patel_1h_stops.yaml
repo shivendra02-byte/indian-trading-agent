@@ -965,8 +965,8 @@ instruments:
     stop_atr: 2.0                  # stop 2 ATR below the entry (rejected if wider than 8%)
     max_stop_pct: 8
     target_r: 3.0                  # target 3R, then breakeven at 1R and a 2 ATR trail
-  winner_dip:                      # dip in a winner — cash swing buying, NIFTY 500 + F&O stocks, long only, own book, tracked only since 29 Dec 2026 (asked 8 Dec 2026)
-    enabled: true                  # 12-month winner, stronger than NIFTY, dips to its 20-day average, buy the turn; backend/signals/winner_dip.py
+  winner_dip:                      # dip in a winner — cash swing buying, NIFTY 500 + F&O stocks, long only, own book (asked 8 Dec 2026). RETIRED 29 Dec 2026: 1,209 trades -79R since 2016, every tested version lost after 2022
+    enabled: false                  # 12-month winner, stronger than NIFTY, dips to its 20-day average, buy the turn; backend/signals/winner_dip.py
     results_check: false           # as the other cash books: the results date is not checked
     event_block: false             # RBI/Budget in the first event_block_days is named on the alert, not blocking
     primary_tf: day

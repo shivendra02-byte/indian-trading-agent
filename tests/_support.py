@@ -287,3 +287,20 @@ class DroppedDec28On:
                   mock.patch.object(tri, "enabled", True), mock.patch.object(ideas, "enabled", True)):
             p.start()
             self.addCleanup(p.stop)
+
+
+class DipOn:
+    """29 Dec 2026: dip in a winner is retired. Tests of how it works switch it back on (config, backtest menu, batch)."""
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        from backend.backtest import batch, engine
+        from backend.decision.config import get_config
+        jobs = [("winner_dip", "Dip in a winner (daily, cash, retired)")]
+        for p in (mock.patch.object(get_config().instruments["winner_dip"], "enabled", True),
+                  mock.patch.object(engine, "SEGMENTS", ("winner_dip",) + engine.SEGMENTS),
+                  mock.patch.object(engine, "RETIRED_SEGMENTS", tuple(s for s in engine.RETIRED_SEGMENTS if s != "winner_dip")),
+                  mock.patch.object(batch, "RULE_JOBS", jobs + batch.RULE_JOBS),
+                  mock.patch.object(batch, "JOBS", jobs + batch.JOBS)):
+            p.start()
+            self.addCleanup(p.stop)

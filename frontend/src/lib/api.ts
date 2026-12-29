@@ -306,8 +306,6 @@ export const closeMyTrade = (id: number, exit_price: number) =>
   fetchAPI(`/api/my-trades/${id}/close`, { method: "POST", body: JSON.stringify({ exit_price }) });
 export const deleteMyTrade = (id: number) => fetchAPI(`/api/my-trades/${id}`, { method: "DELETE" });
 // Cash books and first-half-hour momentum scans
-export const getWinnerDipScan = () => fetchAPI(`/api/scans/winner-dip`);
-export const runWinnerDipScan = () => fetchAPI(`/api/scans/winner-dip/run`, { method: "POST" });
 export const getSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders`);
 export const runSectorLeadersScan = () => fetchAPI(`/api/scans/sector-leaders/run`, { method: "POST" });
 export const getSectorsStatus = () => fetchAPI(`/api/sectors/status`);

@@ -266,7 +266,7 @@ def _run_options() -> dict:
                 if any(t["status"] == "open" or (t["exit_date"] or "") >= day for t in trades(key) if t["symbol"] == s and t["status"] != "void"):
                     why[s] = "a trade is already open"
                     continue
-                pos, reason = opt.entry(key, s, day, cfg, data)
+                pos, reason = opt.entry(bcfg.rule_of(key, cfg), s, day, cfg, data)
                 why[s] = reason or "opened"
                 if pos:
                     new += _add(key, s, "neutral", day, pos["regime"], pos, opt.follow(pos, stored[s], data)) is not None

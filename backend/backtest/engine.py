@@ -42,7 +42,7 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # 7 Dec 2026: live setups first, then shadow (the order of the page's segment menu).
 # 14 Dec 2026 ("remove from rule backtest all the retired strategy"): retired books are off the menu and
 # the API; their runners stay so old runs still open and the code can be revived.
-SEGMENTS = ("winner_dip", "stock_futures_proxy", "index_futures_proxy", "sector_leaders",
+SEGMENTS = ("stock_futures_proxy", "index_futures_proxy", "sector_leaders",
             "sweep_proxy",         # liquidity sweep back on the menu, 28 Dec 2026: the book is live
             "nifty_options_proxy")   # NIFTY option buying back as shadow, 21 Dec 2026
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
@@ -50,7 +50,8 @@ RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal
                     "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",
                     # 24 Dec 2026 ("remove all not required options"): the finished one-off tests
                     "trend_day_proxy", "orb15_proxy", "volume_reclaim", "turning_points", "bottoms_round2",
-                    "triangles")   # 28 Dec 2026: none of 19 changes held up in both periods
+                    "triangles",   # 28 Dec 2026: none of 19 changes held up in both periods
+                    "winner_dip")  # 29 Dec 2026: every version lost after 2022
 _COMMON = [
     "Portfolio limits are not applied: every candidate is counted on its own.",
     "Only RBI and Budget dates are checked for market-wide events.",

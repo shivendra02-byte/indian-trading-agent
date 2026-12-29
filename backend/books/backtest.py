@@ -151,7 +151,7 @@ def run_options(key: str, cfg: dict, start: str, end: str, data: opt.Data, progr
                 progress(f"{symbol} {day}")
             if day <= free:
                 continue
-            pos, why = opt.entry(key, symbol, day, cfg, data)
+            pos, why = opt.entry(bcfg.rule_of(key, cfg), symbol, day, cfg, data)
             if not pos:
                 skips[f"{symbol}: {why}"] += 1
                 continue

@@ -28,6 +28,10 @@ FUTURES_BOOKS = ("stock_futures", "index_futures", "mcx")
 OTHER_SEGMENT_SETUPS = {"fhm": ("fhm", ("index_futures", "mcx")),
                         "triangle": ("desc_triangle", ("stock_futures",))}   # the books a variant setup (setups.VARIANT_SETUPS) can run in
 
+# Retired books whose trades you were told about, or took, are followed to their own exit (29 Dec 2026):
+# closing them at the last price would also stop the "move your stop" messages for a position you hold.
+FOLLOW_TOLD = ("winner_dip",)
+
 
 def retired_books() -> tuple[set[str], set[tuple[str, str]]]:
     """(retired journal segments, retired (segment, setup) pairs) from the live config."""
@@ -92,6 +96,7 @@ def _is_retired(rec: dict, segments: set[str], setups: set[tuple[str, str]],
 
 def close_retired_journal(now: datetime | None = None) -> dict:
     """Close pending/open trade-journal records of retired books. Returns counts."""
+    from backend.journal.panel import was_alerted
     from backend.journal.store import list_records, update_record
     from backend.pnl_today import _journal_open_pnl
     now = now or datetime.now()
@@ -102,6 +107,8 @@ def close_retired_journal(now: datetime | None = None) -> dict:
         return counts
     for rec in list_records("track_status IN ('pending', 'open')", limit=5000):
         if not _is_retired(rec, segments, setups, any_setups):
+            continue
+        if rec["segment"] in FOLLOW_TOLD and (rec.get("user_action") == "taken" or was_alerted(rec)):
             continue
         if rec["track_status"] == "pending":
             update_record(rec["id"], {"track_status": "no_fill", "no_fill_reason": "book retired"})

@@ -235,6 +235,54 @@ strategies:
     alerts:
       enabled: false
 
+  # Paper copies (29 Dec 2026, asked; Auto-Tune run 9, 2018-2026 after costs). Tracked only: no alerts, not in Today's P&L.
+  # Both were picked after seeing the results, so judge them on trades entered from 2026-12-30 against the live book.
+  # With zinc and copper: 125 trades +39.7R, biggest drop 6.7R, against 81 +31.9R, 7.8R. The extra trades lost 1.8R before
+  # 2023 and made 9.6R since. 3 ATR first stop: 246 trades +41.4R, 8.0R, against 207 +27.0R, 5.3R.
+  ewma_base_metals:
+    enabled: true
+    label: "Trend book — EWMA 20/250, with zinc and copper (paper copy)"
+    model: trend_ewma
+    compare_to: trend_ewma         # a comparison copy: left out of "Exposure by market" and "Already held in"
+    instruments: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI, ZINCMINI, COPPER]
+    fast: 20
+    slow: 250
+    atr_period: 33
+    entry_buffer_atr: 1.0
+    stop_atr: 5.0
+    exit_rule: stop_and_signal_off
+    exit_check: intrabar
+    target_r: 3.0
+    long_enabled: true
+    short_enabled: false
+    warmup_bars: 300
+    max_gap_days: 10
+    alerts:
+      enabled: false
+
+  tsmom_metals_stop3:
+    enabled: true
+    model: tsmom
+    compare_to: tsmom_metals
+    label: "Trend book — GOLDM + SILVERM momentum with a 3 ATR first stop (paper copy)"
+    instruments: [GOLDM, SILVERM]
+    blocks: 10
+    block_days: 10
+    vol_span: 33
+    entry_threshold: 0.2
+    stop_atr: 3.0
+    atr_period: 33
+    exit_check: intrabar
+    target_r: 3.0
+    rebalance_weekday: 4
+    long_enabled: true
+    short_enabled: true
+    warmup_bars: 150
+    max_gap_days: 10
+    trail: {timeframe: 2h, atr_period: 14, atr_mult: 3.0, start_r: 1.0}
+    alerts:
+      enabled: false
+
   # The EWMA 20/250 book on gold and silver in MCX micro contracts (asked 18 Dec 2026, long and short):
   # same rules as trend_ewma on the daily chart, but sized in the smallest contract so a trade risks about
   # 1% of capital. R here = rupees after costs ÷ 1% of capital. Research only: no alerts until you decide.

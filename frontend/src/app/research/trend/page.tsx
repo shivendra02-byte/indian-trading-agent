@@ -54,6 +54,16 @@ export default function ResearchTrendPage() {
         gridKeys={["fast", "slow", "entry_buffer_atr", "trail_atr"]}
       />
       <StrategyPanel
+        strategy="ewma_base_metals"
+        description="PAPER COPY since 29 Dec 2026: the live EWMA book with zinc and copper added, for more trades. Past test 2018 to 2026 after costs: 125 trades, +39.7R, against 81 trades, +31.9R; the extra trades lost before 2023. No alerts, not in Today's P&L. Compare only trades entered from 30 Dec 2026."
+        gridKeys={["fast", "slow", "entry_buffer_atr", "stop_atr", "trail_atr"]}
+      />
+      <StrategyPanel
+        strategy="tsmom_metals_stop3"
+        description="PAPER COPY since 29 Dec 2026: the live gold and silver momentum book with its first stop 3 ATR away instead of 5. Past test 2018 to 2026 after costs: 246 trades, +41.4R with a largest drop of 8.0R, against 207 trades, +27.0R and 5.3R. No alerts, not in Today's P&L. Compare only trades entered from 30 Dec 2026."
+        gridKeys={["blocks", "block_days", "entry_threshold", "stop_atr", "trail_atr"]}
+      />
+      <StrategyPanel
         strategy="ewma_micro"
         description="The EWMA 20/250 rules on the MCX daily chart for gold and silver, long and short, traded in the smallest contracts (GOLDPETAL, SILVERMIC) instead of GOLDM / SILVERM: one mini lot risks 25–43% of ₹10 lakh at the 5 ATR stop, a micro lot a small fraction of that. Lots = 1% of capital ÷ one micro lot's risk (one lot up to 2% when even one is over 1%, else the trade is skipped). Signals and prices come from the mini contracts' continuous daily series; MCX costs and monthly rolls. R here = rupees ÷ 1% of capital. Research only, no alerts: run the backtest from 2018 with a 2023 split and compare it with the mini-lot line under the contract table."
         gridKeys={["fast", "slow", "stop_atr", "trail_atr"]}

@@ -130,7 +130,8 @@ strategies:
   breakout_dip:
     label: Breakout, then a small pullback
     kind: stocks
-    enabled: true
+    enabled: false                 # 29 Dec 2026: 804 trades +0.02R; without 2023 it loses since 2022, no better than ordinary days
+    off_since: "29 Dec 2026"
     book: "Brooks, Trading Ranges / Coulling, Volume Price Analysis"
     range_bars: 30
     max_range_atr: 8               # the range before the breakout is at most 8 ATR high
@@ -154,7 +155,15 @@ strategies:
     max_retest_volume: 0.7
   breakout_tight:
     copy_of: breakout_dip
+    enabled: true                  # still runs; the original was switched off on 29 Dec 2026
+    off_since: null
     label: Breakout from a tight range, then a dip (test copy)
     note: "Test copy of the breakout: a tighter range and a stronger breakout candle."
     max_range_atr: 6
     min_body: 0.7
+  iron_butterfly_3_12:             # 29 Dec 2026: 116 trades +21.7R, biggest drop 7.8R, against 102 +15.4R, 11.0R (Auto-Tune run 7)
+    copy_of: iron_butterfly
+    label: Iron butterfly, expiry 3 to 12 days away (test copy)
+    note: "Test copy of the iron butterfly: a wider choice of expiry, for more trades."
+    min_days: 3
+    max_days: 12

@@ -35,7 +35,6 @@ from backend.metrics import risk_metrics
 log = logging.getLogger(__name__)
 
 RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say which is which
-    ("winner_dip", "Dip in a winner (daily, cash, tracked only)"),
     ("sector_leaders", "Sector leaders (trending sector index, top-3 stock, daily, cash, shadow)"),
     ("stock_futures_proxy", "Stock futures 1H (pullback / breakout / range / 10-bar breakout live; "
                             "trend pullback shadow; pullback wide retired 18 Dec)"),
@@ -59,6 +58,7 @@ LABELS = dict(JOBS)
 # (their batch jobs removed; the MCX replay still runs the RSI fade on MCX).
 RETIRED = {"vcp", "cash_reversal", "nr7_proxy", "nifty_options_proxy", "high52", "orb_proxy",
            "cash_swing", "lowvol_mom", "fhm_proxy", "rsi_fade_proxy",   # 22 Dec 2026: four more retired
+           "winner_dip",                                                # 29 Dec 2026
            "sweep_proxy", "trend_day_proxy"}                                            # liquidity sweep: back on the page 28 Dec 2026, but too slow for this run
 # Left out of the "every setup" run because it takes too long (16 Dec 2026, every F&O stock on 1H bars);
 # the books are unchanged and still backtest on their own (Rule Backtest page, or ``only``).

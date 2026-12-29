@@ -413,7 +413,7 @@ def live(start: date, end: date, tagger: Callable[[dict], list[str]] | None = No
         "Every trade you were told about": lambda t: t["told"],
         "MCX, all running setups": lambda t: t["segment"] == "mcx",
         "Stock futures, all running setups": lambda t: t["segment"] == "stock_futures",
-        "Shares, all running setups": lambda t: t["segment"] in ("winner_dip", "sector_leaders")})
+        "Shares, all running setups": lambda t: t["segment"] == "sector_leaders"})
     for g in rows_by_group(rows):
         if g[0] in out["setups"] and out["setups"][g[0]].get("enough"):
             s = _settings(*g[1])
