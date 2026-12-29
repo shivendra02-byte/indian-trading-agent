@@ -5,7 +5,7 @@ by hand. ``funnel(date_from, date_to)`` reads what the scans and the AI panel al
 returns, per scan, how far candidates got and what stopped them:
 
 * **scans** — per scan segment (``scan_runs`` / ``scan_candidates``): runs ok / other, setups
-  checked, valid live setups, valid shadow setups, shortlisted, and the most common reasons
+  checked, valid live setups, valid shadow setups, live setups shortlisted, and the most common reasons
   live setups were rejected (numbers stripped so the same reason groups together; reasons of
   shadow setups are left out).
 * **books** — per live journal segment (``trade_journal``, shadow strategies excluded):
@@ -46,7 +46,18 @@ BOOKS = {"stock_futures": "Stock futures", "index_futures": "Index futures", "mc
          "cash_swing": "Cash swing", "high52": "52-week high",
          "winner_dip": "Dip in a winner", "lowvol_mom": "Low-vol momentum",
          "sector_leaders": "Sector leaders", "triangle": "Triangles"}
+# Futures scans have their own names; the live line-up is kept per journal book (29 Dec 2026: the live
+# sweeps were counted as shadow, so the card said "valid 0").
+SCAN_BOOKS = {"fno_orb": "stock_futures", "mcx_1h": "mcx", "fhm_nse": "index_futures", "fhm_mcx": "mcx"}
+INDEX_FUTURES = ("NIFTY", "BANKNIFTY")
 TOP = 8
+
+
+def book_of(scan: str, symbol: str | None) -> str:
+    """The journal book a scan candidate belongs to."""
+    if scan == "fno_1h":
+        return "index_futures" if symbol in INDEX_FUTURES else "stock_futures"
+    return SCAN_BOOKS.get(scan, scan)
 
 
 def strip(text: str | None) -> str:
@@ -72,16 +83,16 @@ def _scans(conn, date_from: str, date_to: str, g) -> list[dict]:
         label, shadow_scan = SCANS.get(seg, (seg, True))
         checked = valid_live = valid_shadow = shortlisted = 0
         reasons: Counter = Counter()
-        for c in conn.execute("SELECT setup, valid, shortlisted, reject_reason, signal_date FROM scan_candidates "
+        for c in conn.execute("SELECT symbol, setup, valid, shortlisted, reject_reason, signal_date FROM scan_candidates "
                               "WHERE segment = ? AND signal_date BETWEEN ? AND ?", (seg, date_from, date_to)):
             checked += 1
-            shadow = shadow_scan or g.is_shadow(seg, c["setup"], on=c["signal_date"])
+            shadow = shadow_scan or g.is_shadow(book_of(seg, c["symbol"]), c["setup"], on=c["signal_date"])
             if c["valid"]:
                 if shadow:
                     valid_shadow += 1
                 else:
                     valid_live += 1
-                shortlisted += bool(c["shortlisted"])
+                    shortlisted += bool(c["shortlisted"])   # live only, like "valid"
                 continue
             for part in (c["reject_reason"] or "").split(";"):
                 part = part.strip()

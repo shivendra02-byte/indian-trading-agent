@@ -41,6 +41,27 @@ class JournalFilterTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(self.get(date_from="2026-11-01", date_to="2026-11-30"), {"OLD"})
 
 
+class LiveLineUpFunnelTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_live_sweeps_are_not_counted_as_shadow(self):
+        from backend.db import get_db
+        from backend.journal.funnel import funnel
+        from backend.signals.cash_swing import ensure_scan_tables
+        ensure_scan_tables()
+        day = "2026-12-28"
+        with get_db() as conn:
+            conn.executemany("INSERT INTO scan_runs (segment, signal_date, started_at, status) VALUES (?, ?, ?, 'ok')",
+                             [(s, day, f"{day}T10:17:00") for s in ("fno_1h", "mcx_1h")])
+            conn.executemany(
+                "INSERT INTO scan_candidates (run_id, segment, signal_date, symbol, setup, valid, shortlisted) "
+                "VALUES (1, ?, ?, ?, ?, 1, ?)",
+                [("fno_1h", day, "TCS", "sweep_range", 1), ("fno_1h", day, "INFY", "sweep_range", 0),
+                 ("fno_1h", day, "ITC", "breakout_10", 1),          # tracked only
+                 ("fno_1h", day, "NIFTY", "sweep_range", 1),        # not live on index futures
+                 ("mcx_1h", day, "GOLDM", "sweep_range", 1), ("mcx_1h", day, "ZINCMINI", "breakout", 1)])
+        got = {s["segment"]: (s["valid"], s["valid_shadow"], s["shortlisted"]) for s in funnel(day, day)["scans"]}
+        self.assertEqual(got, {"fno_1h": (2, 2, 1), "mcx_1h": (1, 1, 1)})
+
+
 class FunnelTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
     def test_scans_and_books(self):
         from backend.db import get_db

@@ -94,6 +94,11 @@ export default function ResearchTrendPage() {
         defaultStart="2016-01-01"
       />
       <StrategyPanel
+        strategy="forum_rules"
+        description="Backtest only (29 Dec 2026): two rules from the Forex Factory forum on six MCX commodities, daily bars, next to your live EWMA book. Triple Supertrend: three Supertrends and the 10/25 averages agree and price is near the 10 average; stop 2 ATR, out at 2R or with a trailing stop. Inside bar: in a trend, trade the break of the bigger day around a quiet one; out at 3R. Keep the dates as they are: the pass mark was set for them before the first run."
+        defaultSplit="2023-01-01"
+      />
+      <StrategyPanel
         strategy="donchian_1h"
         description="The classic 20/10-day channel breakout on the MCX minis, rules only and buys only since 28 Dec 2026 (sells lost in the past test): a 1H close above the previous 20 sessions' high enters at the next 1H open. Fixed stop 2 × the 20-day ATR (1R); exit at the next open after a 1H close beyond the previous 10 sessions' opposite extreme. No target, trail, pyramiding or time stop. Compare it with the squeeze breakout: does the filter add anything?"
         gridKeys={["entry_days", "exit_days", "stop_atr"]}
