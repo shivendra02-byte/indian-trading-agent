@@ -499,7 +499,7 @@ class StockJournalTests(IsolatedStateTestCase, unittest.TestCase):
     def test_auto_tune_needs_the_older_prices(self):
         from backend.autotune import runner
         with self.assertRaisesRegex(RuntimeError, "Download older prices"):
-            runner.run("breakout_dip", [{}], date(2016, 1, 1), date(2026, 12, 1))
+            runner.run("panic_retest", [{}], date(2016, 1, 1), date(2026, 12, 1))
 
 
 class SensexRegimeTests(IsolatedStateTestCase, unittest.TestCase):
