@@ -42,6 +42,8 @@ NAMES = {
     "min_depth_atr": ("Dip at least", " ATR deep"), "max_dip_volume_ratio": ("Volume in the dip at most", "× normal"),
     "min_momentum_pct": ("Up over 12 months at least", "%"), "min_rs_pct": ("Stronger than NIFTY by", " points"),
     "min_stop_atr": ("Stop no closer than", " ATR"),
+    "symbols": ("Indices", ""), "regimes": ("Trades on days that are", ""), "universe": ("Stocks looked at", ""),
+    "min_turnover_cr": ("Traded a day at least Rs", " crore"), "min_body": ("Breakout candle body at least", " of its range"),
     "clear_atr": ("Breakout closes above the range by", " ATR"), "max_dip_volume": ("Volume in the dip at most", "× normal"),
     "entry": ("Enter on", ""), "min_volume_ratio": ("Breakout volume at least", "× normal"),
     "min_touches": ("Touches of the line at least", ""), "max_last_gap": ("Last low within (share of the height)", ""),

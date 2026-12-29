@@ -42,11 +42,11 @@ RULE_JOBS = [   # 7 Dec 2026: every current setup (live and shadow); labels say 
     ("index_futures_proxy", "Index futures 1H (NIFTY / BANKNIFTY, same setups)"),
 ]
 OTHER_JOBS = [
-    ("mcx", "MCX futures (replay, live rules incl. pullback wide / 10-bar breakout)"),
-    ("rsi_fade_mcx", "MCX setups outside the live line-up (replay: RSI fade)"),
-    ("option_spreads", "Option spreads (live rules)"),
+    ("mcx", "MCX futures, every setup but the sweep (replay, tracked only)"),
+    ("rsi_fade_mcx", "MCX liquidity sweep (replay, live)"),
+    ("option_spreads", "Option spreads (older end-of-day entry, not the live signal)"),
     ("spreads_v2", "Shadow option spreads v2 / v3"),
-    ("momentum", "Momentum book (stock futures, live at half risk)"),
+    ("momentum", "Momentum book (stock futures, tracked only)"),
 ]
 JOBS = RULE_JOBS + OTHER_JOBS
 LABELS = dict(JOBS)
@@ -280,7 +280,8 @@ def _run_rule(key: str, start: date, end: date, split: date | None, progress) ->
 
 
 def _run_mcx(start: date, end: date, split, progress, shadow: bool = False) -> tuple[list[dict], dict]:
-    """The live MCX book, or (``shadow``) the MCX shadow setups replayed alongside it (RSI fade)."""
+    """The MCX 1H setups, or (``shadow``) the liquidity sweep replayed alongside them. Each has its own
+    ``setup_key`` (29 Dec 2026: both used "mcx", so the per-setup sheets counted the sweep twice)."""
     from backend.mcx_replay import replay
     res = replay(start, rule_sets=("new",))
     rows = []
@@ -292,7 +293,7 @@ def _run_mcx(start: date, end: date, split, progress, shadow: bool = False) -> t
         if str(s.get("signal_ts"))[:10] > end.isoformat():
             continue
         mult = float(s.get("second_size_mult") or 1.0)   # 16 Dec 2026: a half-size second trade is worth half its R
-        rows.append(_trade("mcx", symbol=s["symbol"], setup=s.get("setup"), direction=s.get("direction"),
+        rows.append(_trade("rsi_fade_mcx" if shadow else "mcx", symbol=s["symbol"], setup=s.get("setup"), direction=s.get("direction"),
                            signal_ts=s.get("signal_ts"), exit_ts=s.get("exit_ts"), exit_reason=s.get("exit_reason"),
                            regime=s.get("regime"), score=s.get("score"), entry=s.get("entry"), stop=s.get("stop"),
                            target=s.get("target"), pnl_r=round(s["pnl_r"] * mult, 4), shortlisted=True,
@@ -304,8 +305,8 @@ def _run_mcx(start: date, end: date, split, progress, shadow: bool = False) -> t
                                   "Bid-ask spread and the AI review are not tested.",
                                   "A half-size second trade counts at half its R (size_mult column)."],
                   "notes": [n for n in res.get("notes") or [] if n],
-                  "headline": ("MCX shadow setups (one open trade per symbol per setup)" if shadow else
-                               "signals the live MCX rules would take (sizing, one trade per symbol)")}
+                  "headline": ("the live MCX sweep (one open trade per symbol)" if shadow else
+                               "signals the MCX rules would take (sizing, one trade per symbol); tracked only")}
 
 
 def _run_rsi_fade_mcx(start: date, end: date, split, progress) -> tuple[list[dict], dict]:
@@ -325,7 +326,7 @@ def _run_spreads(start: date, end: date, split, progress) -> tuple[list[dict], d
                    shortlisted=True, notes=f"width {t.get('width')}, credit/debit {t.get('credit')}")
             for t in res.get("trades") or [] if t.get("pnl_r") is not None]
     return rows, {"limitations": res.get("limitations") or [],
-                  "skipped": res.get("skipped"), "headline": "live spread rules, costs included"}
+                  "skipped": res.get("skipped"), "headline": "live strikes, exits and size, but entered at the day's close (older rules); costs included"}
 
 
 def _run_spreads_v2(start: date, end: date, split, progress) -> tuple[list[dict], dict]:

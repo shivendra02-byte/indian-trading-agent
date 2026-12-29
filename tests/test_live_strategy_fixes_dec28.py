@@ -121,6 +121,7 @@ class DipAutoTuneTests(IsolatedStateTestCase, unittest.TestCase):
         from backend.autotune import runner
         old = [{"ts": "2015-01-01T00:00:00"}]
         stocks = [{"symbol": f"S{i}", "spot_token": i, "fno": True} for i in range(1, 61)]
+        stocks.append({"symbol": "OUTSIDE", "spot_token": 70, "fno": False})             # neither F&O nor NIFTY 200: not in this test
         seen = {}
 
         def fake(start, end, symbols, nifty, progress, daily_only, bars_for):
@@ -130,6 +131,7 @@ class DipAutoTuneTests(IsolatedStateTestCase, unittest.TestCase):
                      "exit_reason": "target", "regime": "STRONG_UP"} for s, sc in (("A", 90), ("B", 80), ("C", 70))]
         with mock.patch("backend.marketdata.cash_universe.cash_universe", return_value=stocks), \
                 mock.patch("backend.marketdata.instruments.spot_instrument", return_value={"instrument_token": 999}), \
+                mock.patch("backend.books.universe.members", return_value={"stocks": [{"symbol": f"N{i}", "token": i} for i in (61,)]}), \
                 mock.patch("backend.books.universe.long_history", side_effect=lambda t: old if t != 5 else [{"ts": "2024-01-01T00:00:00"}]), \
                 mock.patch("backend.backtest.engine.run_winner_dip", side_effect=fake):
             live, one = runner.run("winner_dip", [{}, {"shortlist_per_scan": 1}], date(2016, 1, 1), date(2026, 1, 1))

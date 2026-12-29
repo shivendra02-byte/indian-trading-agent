@@ -32,23 +32,50 @@ LIMITS = {
 }
 
 
-class StockData:
-    """Bars, indicators and NIFTY's regime, loaded once per run."""
+class _Stream:
+    """Stocks read from the database one at a time on every pass: the wide list (about 500 stocks since 2015)
+    would not fit in the server's memory at once."""
 
-    def __init__(self, progress: Callable[[str], None] = lambda m: None):
+    def __init__(self, members: list[dict], load: Callable[[dict], dict | None]):
+        self.members, self.load, self.count = members, load, None
+
+    def __iter__(self):
+        n = 0
+        for m in self.members:
+            s = self.load(m)
+            if s:
+                n += 1
+                yield s
+        self.count = n
+
+    def __len__(self) -> int:
+        return len(self.members) if self.count is None else self.count
+
+
+class StockData:
+    """Bars, indicators and NIFTY's regime, loaded once per run (``wide``: read again on every pass)."""
+
+    def __init__(self, progress: Callable[[str], None] = lambda m: None, kind: str | None = None):
         from backend.backtest.turning_points import split_bars
         from backend.signals.regime import label_series
-        self.members = universe.members()
+        self.kind, self.members = kind, universe.members(kind)
         tok = universe.nifty_token()
         nifty = universe.long_history(tok) if tok else []
         self.ndays, self.labels = [b["ts"][:10] for b in nifty], label_series(nifty) if nifty else []
-        self.stocks = []
+
+        def load(m: dict) -> dict | None:
+            bars = universe.long_history(m["token"])
+            return {"symbol": m["symbol"], "bars": bars, "days": [b["ts"][:10] for b in bars],
+                    "x": stk.indicators(bars), "splits": split_bars(bars)} if len(bars) >= 80 else None
+
         todo = self.members["stocks"]
+        if kind == "wide":
+            self.stocks = _Stream(todo, load)
+            return
+        self.stocks = []
         for n, s in enumerate(todo, 1):
-            bars = universe.long_history(s["token"])
-            if len(bars) >= 80:
-                self.stocks.append({"symbol": s["symbol"], "bars": bars, "days": [b["ts"][:10] for b in bars],
-                                    "x": stk.indicators(bars), "splits": split_bars(bars)})
+            if s := load(s):
+                self.stocks.append(s)
             if n % 20 == 0:
                 progress(f"loading prices {n}/{len(todo)}")
 
@@ -77,7 +104,7 @@ def run_stocks(key: str, cfg: dict, start: str, end: str, data: StockData, progr
         busy = ""
         for sig in sigs:
             day, atr = s["days"][sig["t"]], s["x"]["atr"][sig["t"]]
-            if not start <= day <= end or not atr:
+            if not start <= day <= end or not atr or not stk.liquid(s["x"], sig["t"], cfg):
                 continue
             if bcfg.skipped(cfg, symbol=s["symbol"], regime=regime(day)):
                 continue
@@ -194,8 +221,8 @@ def checks(s: dict, kind: str) -> list[dict]:
 def run(key: str, start: str, end: str, split: str | None, progress=lambda m: None, cfg: dict | None = None, data=None) -> tuple[dict, list[dict]]:
     cfg = cfg or bcfg.strategy(key)
     if cfg["kind"] == "stocks":
-        data = data or StockData(progress)
-        if not data.stocks:
+        data = data or StockData(progress, cfg.get("universe"))
+        if not len(data.stocks):
             raise RuntimeError("no daily stock prices stored yet")
         res = run_stocks(key, cfg, start, end, data, progress)
         s = summarize(key, cfg, res, split)

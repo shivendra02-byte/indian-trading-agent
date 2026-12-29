@@ -137,6 +137,13 @@ def _run_stocks() -> dict:
     for s in members:
         load(s["symbol"])
     have = {sym: d for sym, d in loaded.items() if d and len(d["bars"]) >= 80}
+    wide = dict(have)                  # a strategy with ``universe: wide`` looks at F&O + NIFTY 500 stocks
+    if any(bcfg.strategy(k)["enabled"] and bcfg.strategy(k).get("universe") == "wide" for k in bcfg.keys("stocks")):
+        for s in universe.members("wide")["stocks"]:
+            tokens.setdefault(s["symbol"], s["token"])
+            d = load(s["symbol"])
+            if d and len(d["bars"]) >= 80:
+                wide[s["symbol"]] = d
     counts: dict[str, int] = {}
     for d in have.values():
         for day in d["days"][-10:]:
@@ -158,13 +165,13 @@ def _run_stocks() -> dict:
         todo = _todo(ready, key)
         found: dict[str, list] = {d: [] for d in todo}
         if todo:
-            for sym, d in have.items():
+            for sym, d in (wide if cfg.get("universe") == "wide" else have).items():
                 d.setdefault("x", None)
                 if d["x"] is None:
                     d["x"] = stk.indicators(d["bars"])
                 for sig in stk.find(bcfg.rule_of(key, cfg), d["bars"], d["x"], cfg):
                     day = d["days"][sig["t"]]
-                    if day in found:
+                    if day in found and stk.liquid(d["x"], sig["t"], cfg):
                         found[day].append({"symbol": sym, "rank": sig["rank"], "sig": sig})
         new = 0
         for day in todo:
@@ -174,7 +181,7 @@ def _run_stocks() -> dict:
                     if t["status"] in ("open", "waiting") or (t["status"] == "closed" and t["exit_date"] > day)]
             ok = [c for c in found[day] if not bcfg.skipped(cfg, symbol=c["symbol"], regime=regime)]
             for c in stk.pick(ok, held, day, cfg["account"]):
-                d = have[c["symbol"]]
+                d = wide[c["symbol"]]
                 p = stk.plan(c["sig"], d["bars"], d["x"]["atr"][c["sig"]["t"]], cfg)
                 new += _add(key, c["symbol"], "long", day, regime, p, stk.follow(p, d["bars"], d["splits"])) is not None
         return (todo[-1] if todo else last), {"status": "ok", "stocks": len(have), "days": todo, "signals": sum(map(len, found.values())), "new": new}

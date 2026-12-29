@@ -22,6 +22,11 @@ _STRONG = {"key": "strong_close", "label": "Signal day closes in the top quarter
 # Spotted in the first backtest (28 Dec 2026, all years), so a pass is weaker evidence than usual.
 _STRONG_UP = _skip("strong_up", "Only while NIFTY trends strongly up (seen in the first backtest)",
                    *({"regime": r} for r in (*_REGIMES, "UNSTABLE") if r != "STRONG_UP"))
+# 29 Dec 2026 (asked: more trades from the strategies that give few). Looser rules added trades but removed the profit, so
+# these keep the rules strict and look at more stocks. "Strong panic, quiet retest" was read off the first backtest's trades.
+_WIDE = {"universe": "wide", "min_turnover_cr": 20}
+_PURE = {"panic_volume": 3.0, "max_retest_volume": 0.7}
+_TIGHT = {"max_range_atr": 6.0, "min_body": 0.7}
 _STOCK_KNOBS = {**_EXIT_KNOBS, "target_r": (1.0, 5.0), "max_hold_days": (5, 60), "stop_buffer_atr": (0.0, 1.0),
                 "min_stop_atr": (0.5, 3.0), "max_stop_pct": (4.0, 12.0)}
 _STOCK_RULES = (
@@ -55,6 +60,11 @@ STRATEGIES = {
          {"key": "stop_20", "label": "Stop at a loss of 20% of the credit instead of 25%", "set": {"stop_pct": 20}, "neighbour": "stop_40"},
          {"key": "stop_40", "label": "Stop at a loss of 40% of the credit instead of 25% (as before 28 Dec 2026)", "set": {"stop_pct": 40}, "neighbour": "stop_20"},
          {"key": "rich", "label": "Only when options are dearer than usual (volatility percentile 50 or more)", "set": {"min_iv_pct": 50}},
+         # 29 Dec 2026 (asked: more trades)
+         {"key": "banknifty", "label": "BANKNIFTY too (monthly expiry only)", "set": {"symbols": ["NIFTY", "SENSEX", "BANKNIFTY"]}},
+         {"key": "moderate", "label": "Moderate trends too, not only sideways days", "set": {"regimes": ["SIDEWAYS", "MODERATE_UP", "MODERATE_DOWN"]}},
+         {"key": "unstable", "label": "Days without a clear label (UNSTABLE) too", "set": {"regimes": ["SIDEWAYS", "UNSTABLE"]}},
+         {"key": "days_3_12", "label": "Weekly expiry 3 to 12 days away instead of 5 to 9", "set": {"min_days": 3, "max_days": 12}},
          *_ONE_INDEX],
         {**_OPTION_KNOBS, "wing_pct": (1.0, 4.0)}, _INDEX),
     "calendar_spread": _book(
@@ -98,7 +108,12 @@ STRATEGIES = {
          {"key": "near_1", "label": "Retest within 1 ATR of the low instead of 0.5", "set": {"retest_atr": 1.0}},
          {"key": "test_candle", "label": "Retest as drawn: small body, deep lower wick, any colour, up to 2 ATR above the low (Coulling's charts)",
           "set": {"test_candle": True, "retest_atr": 2.0}},
-         {"key": "climax_3", "label": "Heavy volume on any of the last 3 panic days (Coulling's charts)", "set": {"climax_days": 3}}, *_STOCK_EXITS],
+         {"key": "climax_3", "label": "Heavy volume on any of the last 3 panic days (Coulling's charts)", "set": {"climax_days": 3}},
+         {"key": "wide", "label": "NIFTY 500 and F&O stocks instead of NIFTY 200 (Rs 20 cr a day traded)", "set": _WIDE},
+         {"key": "pure", "label": "Panic volume 3x and retest on at most 0.7x (seen in the first backtest)", "set": _PURE},
+         {"key": "quiet_wide", "label": "Retest on at most 0.7x, NIFTY 500 and F&O stocks", "set": {**_WIDE, "max_retest_volume": 0.7}},
+         {"key": "pure_wide", "label": "Panic volume 3x, retest on at most 0.7x, NIFTY 500 and F&O stocks", "set": {**_WIDE, **_PURE}},
+         *_STOCK_EXITS],
         {**_STOCK_KNOBS, "fall_atr": (2.0, 8.0), "panic_volume": (1.5, 5.0), "min_wick": (0.3, 0.7), "retest_bars": (5, 30),
          "retest_atr": (0.2, 2.0), "max_retest_volume": (0.4, 1.5)}, _REGIME),
     "breakout_dip": _book(
@@ -111,6 +126,8 @@ STRATEGIES = {
          {"key": "tight", "label": "Tighter range (6 ATR instead of 8)", "set": {"max_range_atr": 6.0}},
          {"key": "quiet_dip", "label": "The dip on no more than normal volume (Coulling's charts)", "set": {"max_dip_volume": 1.0}},
          {"key": "clear_water", "label": "Breakout closes at least 0.5 ATR above the range (Coulling's charts)", "set": {"clear_atr": 0.5}},
+         {"key": "tight_strong", "label": "Range 6 ATR and breakout candle body 70% (the test copy)", "set": _TIGHT},
+         {"key": "tight_wide", "label": "The test copy on NIFTY 500 and F&O stocks (Rs 20 cr a day traded)", "set": {**_WIDE, **_TIGHT}},
          _STRONG_UP, _BUY_STOP, *_STOCK_EXITS],
         {**_STOCK_KNOBS, "range_bars": (15, 90), "max_range_atr": (3.0, 15.0), "breakout_volume": (0.5, 4.0), "min_body": (0.2, 0.9),
          "dip_bars": (3, 10), "hold_atr": (0.0, 1.0)}, _REGIME),

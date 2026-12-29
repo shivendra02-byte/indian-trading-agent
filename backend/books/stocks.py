@@ -37,11 +37,21 @@ def indicators(bars: list[dict]) -> dict:
     closes = [b["close"] for b in bars]
     vols = [float(b.get("volume") or 0) for b in bars]
     ratio: list[float | None] = []
-    total = 0.0
+    traded: list[float | None] = []
+    total = money = 0.0
     for i, v in enumerate(vols):       # against the 50 bars before it
         ratio.append(v / (total / 50) if i >= 50 and total > 0 else None)
         total += v - (vols[i - 50] if i >= 50 else 0.0)
-    return {"ema20": ema(closes, 20), "ema50": ema(closes, 50), "atr": atr(bars, 14), "vol": ratio}
+        money += v * closes[i] - (vols[i - 20] * closes[i - 20] if i >= 20 else 0.0)
+        traded.append(money / 20 / 1e7 if i >= 19 else None)
+    return {"ema20": ema(closes, 20), "ema50": ema(closes, 50), "atr": atr(bars, 14), "vol": ratio,
+            "turnover_cr": traded}
+
+
+def liquid(x: dict, t: int, cfg: dict) -> bool:
+    """Average turnover of the last 20 days at least ``min_turnover_cr`` (Rs crore; unset = no floor)."""
+    floor = cfg.get("min_turnover_cr")
+    return not floor or (x["turnover_cr"][t] or 0) >= floor
 
 
 def _uptrend(bars: list[dict], x: dict, t: int) -> bool:
