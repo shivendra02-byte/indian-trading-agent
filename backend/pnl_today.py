@@ -380,13 +380,20 @@ def _totals(rows: list[dict]) -> dict:
             "open": len(live), "pending": len([x for x in rows if x["state"] == "pending"])}
 
 
+def _row_order(row: dict, order: dict) -> tuple:
+    """A fixed place for every row (29 Dec 2026). ``at`` of an open trade is the time of its last price, so sorting on
+    it moved the rows at every tick; only trades that have ended are listed by time."""
+    ended = str(row.get("at") or "") if row["state"] == "closed" else ""
+    return order[row["state"]], ended, str(row["name"]), str(row["segment"]), str(row["id"])
+
+
 def today_summary(today: date | None = None) -> dict:
     today = today or date.today()
     quotes = prefetch_quotes() if today == date.today() else {"status": "past day"}
     mine, system = my_trade_rows(today) + taken_rows(today), system_rows(today)
     order = {"closed": 0, "awaiting_exit": 1, "open": 2, "pending": 3}
     for rows in (mine, system):
-        rows.sort(key=lambda x: (order[x["state"]], str(x.get("at") or "")))
+        rows.sort(key=lambda x: _row_order(x, order))
     counted = {x["journal_id"] for x in mine if x.get("journal_id") is not None}
     # a trade you took counts once, as yours — only when it is in "Your trades" (10 Dec 2026)
     yours = [x for x in mine if not x.get("duplicate_of")]

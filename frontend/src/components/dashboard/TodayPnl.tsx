@@ -120,7 +120,13 @@ function BookBlock({ title, book, href, day, onSaved }: { title: string; book: B
         <p className="text-xs text-muted-foreground">Nothing open or ended today.</p>
       ) : (
         // phones: wrap the text instead of the usual sideways scroll, which hid the ₹ column (24 Dec 2026)
-        <table className="!table w-full text-xs">
+        // fixed column widths: a changing price must not re-wrap the text and move the rows (29 Dec 2026)
+        <table className="!table w-full table-fixed text-xs tabular-nums">
+          <colgroup>
+            <col />
+            <col className="w-[34%]" />
+            <col className="w-[24%]" />
+          </colgroup>
           <tbody>
             {book.rows.map((r) => (
               <tr key={`${r.book}-${r.segment}-${r.id}`} className="border-t align-top" title={r.note ?? undefined}>
@@ -174,7 +180,7 @@ function BookBlock({ title, book, href, day, onSaved }: { title: string; book: B
                     </div>
                   )}
                 </td>
-                <td className={`py-1 text-right ${r.duplicate_of ? "text-muted-foreground line-through" : tone(r.pnl)}`}>
+                <td className={`!whitespace-normal py-1 text-right ${r.duplicate_of ? "text-muted-foreground line-through" : tone(r.pnl)}`}>
                   <div>{rupees(r.pnl)}</div>
                   <div>{r.note && r.pnl == null ? <span className="text-amber-600">{r.note}</span> : rr(r.r)}</div>
                 </td>
@@ -229,15 +235,7 @@ export function TodayPnl() {
             </CardTitle>
             <CardDescription>
               Yours = My futures trades + journal trades you marked Taken. System = paper trades you were alerted on
-              (AI-approved or rules only). A trade moves to realised as soon as it ends{data ? ` · updated ${data.as_of.slice(11, 19)}` : ""}.
-              {data?.live_feed && (
-                <span className={live ? " text-emerald-600" : " text-muted-foreground"}>
-                  {" "}
-                  {live
-                    ? `Live prices on (${data.live_feed.subscribed} contracts${data.live_feed.last_tick ? `, last tick ${data.live_feed.last_tick.slice(11, 19)}` : ""}).`
-                    : `Live prices ${data.live_feed.state}; open trades use a Kite quote when one can be fetched, else the last bar close.`}
-                </span>
-              )}
+              (AI-approved or rules only). A trade moves to realised as soon as it ends.
             </CardDescription>
           </div>
           <Button size="sm" variant="ghost" onClick={reload} disabled={loading} aria-label="Refresh today's P&L">
@@ -253,6 +251,20 @@ export function TodayPnl() {
             <BookBlock title="Your trades" book={data.mine} href="/my-trades" day={data.date} onSaved={fetchData} />
             <BookBlock title="System paper trades" book={data.system} href="/journal" day={data.date} onSaved={fetchData} />
           </div>
+        )}
+        {/* below the trades: this line changes length, and above them it pushed the list up and down */}
+        {data && (
+          <p className="mt-3 text-xs tabular-nums text-muted-foreground">
+            Updated {data.as_of.slice(11, 19)}.
+            {data.live_feed && (
+              <span className={live ? "text-emerald-600" : ""}>
+                {" "}
+                {live
+                  ? `Live prices on (${data.live_feed.subscribed} contracts${data.live_feed.last_tick ? `, last tick ${data.live_feed.last_tick.slice(11, 19)}` : ""}).`
+                  : `Live prices ${data.live_feed.state}; open trades use a Kite quote when one can be fetched, else the last bar close.`}
+              </span>
+            )}
+          </p>
         )}
         {data && (
           <p className="mt-3 text-xs text-muted-foreground">
