@@ -23,7 +23,8 @@ type Row = {
   price: number | null;
   entry: number | null;
   r: number | null;
-  pnl: number | null;
+  pnl: number | null;               // since the entry
+  day_pnl: number | null;           // today only; null = no price from today, or no stored close for the day before
   note?: string | null;
   alert?: "AI approved" | "rules only";
   taken?: boolean;
@@ -40,6 +41,8 @@ type Row = {
 };
 type Book = {
   rows: Row[];
+  day_pnl: number | null;
+  day_missing: number;
   realised_pnl: number;
   realised_r: number;
   unrealised_pnl: number;
@@ -100,22 +103,25 @@ function BookBlock({ title, book, href, day, onSaved }: { title: string; book: B
         <Link href={href} className="text-sm font-medium hover:underline">
           {title}
         </Link>
-        <span className={`text-sm font-semibold ${tone(book.total_pnl)}`}>{rupees(book.total_pnl)}</span>
+        <span className="text-sm">
+          today <b className={tone(book.day_pnl)}>{rupees(book.day_pnl)}</b>
+        </span>
       </div>
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div className="rounded border p-2">
-          <div className="text-muted-foreground">Realised ({book.ended_today} ended, {book.wins} won)</div>
+          <div className="text-muted-foreground">Ended today ({book.ended_today}, {book.wins} won)</div>
           <div className={`font-medium ${tone(book.realised_pnl)}`}>
             {rupees(book.realised_pnl)} · {rr(book.realised_r)}
           </div>
         </div>
         <div className="rounded border p-2">
-          <div className="text-muted-foreground">Open ({book.open})</div>
+          <div className="text-muted-foreground">Still open ({book.open})</div>
           <div className={`font-medium ${tone(book.unrealised_pnl)}`}>
             {rupees(book.unrealised_pnl)} · {rr(book.unrealised_r)}
           </div>
         </div>
       </div>
+      <p className="text-xs text-muted-foreground">Both boxes count from the entry.</p>
       {book.rows.length === 0 ? (
         <p className="text-xs text-muted-foreground">Nothing open or ended today.</p>
       ) : (
@@ -184,6 +190,11 @@ function BookBlock({ title, book, href, day, onSaved }: { title: string; book: B
                 <td className={`!whitespace-normal py-1 text-right ${r.duplicate_of ? "text-muted-foreground line-through" : tone(r.pnl)}`}>
                   <div>{rupees(r.pnl)}</div>
                   <div>{r.note && r.pnl == null ? <span className="text-amber-600">{r.note}</span> : rr(r.r)}</div>
+                  {r.state !== "pending" && !r.duplicate_of && (
+                    <div className="mt-0.5 text-muted-foreground" title={r.day_pnl == null ? "No price from today yet, or yesterday's close is not stored" : "Moved today only"}>
+                      today <span className={`whitespace-nowrap ${tone(r.day_pnl)}`}>{rupees(r.day_pnl)}</span>
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}
@@ -232,11 +243,10 @@ export function TodayPnl() {
           <div>
             <CardTitle className="flex items-center gap-2 text-base">
               <Wallet className="h-4 w-4" /> Today&apos;s P&amp;L
-              {data && <span className={`ml-1 ${tone(data.total.total_pnl)}`}>{rupees(data.total.total_pnl)}</span>}
             </CardTitle>
             <CardDescription>
               Yours = My futures trades + journal trades you marked Taken. System = paper trades you were alerted on
-              (AI-approved or rules only). A trade moves to realised as soon as it ends.
+              (AI-approved or rules only).
             </CardDescription>
           </div>
           <Button size="sm" variant="ghost" onClick={reload} disabled={loading} aria-label="Refresh today's P&L">
@@ -247,6 +257,25 @@ export function TodayPnl() {
       <CardContent>
         {error && <p className="text-sm text-red-600">{error}</p>}
         {data?.notice && <p className="mb-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{data.notice}</p>}
+        {data && (
+          <div className="mb-4 grid grid-cols-2 gap-2 tabular-nums">
+            <div className="rounded-lg border p-3">
+              <div className="text-xs text-muted-foreground">Today&apos;s change</div>
+              <div className={`text-lg font-semibold ${tone(data.total.day_pnl)}`}>{rupees(data.total.day_pnl)}</div>
+              <div className="text-xs text-muted-foreground">
+                since the last close, or the entry if opened today
+                {data.total.day_missing > 0 && (
+                  <span className="text-amber-600"> · {data.total.day_missing} of {data.total.open + data.total.ended_today} trades have no figure for today</span>
+                )}
+              </div>
+            </div>
+            <div className="rounded-lg border p-3">
+              <div className="text-xs text-muted-foreground">Total since entry</div>
+              <div className={`text-lg font-semibold ${tone(data.total.total_pnl)}`}>{rupees(data.total.total_pnl)}</div>
+              <div className="text-xs text-muted-foreground">the same trades, from the day each was opened</div>
+            </div>
+          </div>
+        )}
         {data && (
           <div className="grid gap-6 md:grid-cols-2">
             <BookBlock title="Your trades" book={data.mine} href="/my-trades" day={data.date} onSaved={fetchData} />
@@ -269,7 +298,7 @@ export function TodayPnl() {
         )}
         {data && (
           <p className="mt-3 text-xs text-muted-foreground">
-            Total today: realised <b className={tone(data.total.realised_pnl)}>{rupees(data.total.realised_pnl)}</b>{" "}
+            Total since entry: ended today <b className={tone(data.total.realised_pnl)}>{rupees(data.total.realised_pnl)}</b>{" "}
             ({rr(data.total.realised_r)}) · open <b className={tone(data.total.unrealised_pnl)}>{rupees(data.total.unrealised_pnl)}</b>{" "}
             ({rr(data.total.unrealised_r)}). Stop/target hits on your trades count at the hit price until you enter your
             exit. Live prices only change the open P&L shown here; trades still end on completed bars. System ₹ is after charges once closed; EWMA trend ₹ is at 1% risk (₹10,000 per 1R), not one lot. A trade you took counts once in the total, as yours (your
