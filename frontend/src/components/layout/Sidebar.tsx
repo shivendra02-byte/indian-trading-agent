@@ -97,7 +97,6 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/research/journal", label: "Research Journal", icon: BookOpen, hint: "All research trades" },
       { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Only the range sweep is live", status: "shadow" },
-      { href: "/winner-dip-scan", label: "Dip in a Winner", icon: TrendingUp, hint: "Dips in 12-month winners, no alerts", status: "shadow" },
       { href: "/momentum", label: "Momentum Book", icon: Rocket, hint: "Weekly strongest F&O stocks", status: "shadow" },
       { href: "/sector-leaders", label: "Sector Leaders", icon: TrendingUp, hint: "Leaders of trending sectors", status: "shadow" },
       { href: "/research/hourly", label: "Hourly Research", icon: Timer, hint: "4H trend trades", status: "shadow" },

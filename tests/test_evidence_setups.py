@@ -6,7 +6,7 @@ import math
 import unittest
 from datetime import date, datetime
 
-from tests._support import LineUpBeforeDec21, IsolatedStateTestCase, RetiredDec22On
+from tests._support import DipOn, LineUpBeforeDec21, IsolatedStateTestCase, RetiredDec22On
 from tests.test_signals import make_bars, uptrend
 
 
@@ -255,7 +255,7 @@ class BacktestSetupTests(IsolatedStateTestCase, unittest.TestCase):
         for seg in ("high52", "orb_proxy", "fhm_proxy", "rsi_fade_proxy"):
             self.assertIn(seg, engine.RETIRED_SEGMENTS)
             self.assertNotIn(seg, dict(batch.JOBS))
-        self.assertEqual(engine.SEGMENTS[0], "winner_dip")                # live setups first in the menu (8 Dec 2026)
+        self.assertEqual(engine.SEGMENTS[0], "stock_futures_proxy")       # dip in a winner retired 29 Dec 2026
         self.assertIn("nifty_options_proxy", batch.RETIRED)
         from backend.decision.config import available_rule_sets
         self.assertTrue({"before_dec8", "flat_1515"} <= set(available_rule_sets()))
@@ -304,7 +304,7 @@ class BacktestSetupTests(IsolatedStateTestCase, unittest.TestCase):
                         [(t["status"], t.get("exit_ts"), t.get("exit_reason")) for t in nifty][:3])
 
 
-class LiveScanSmokeTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
+class LiveScanSmokeTests(DipOn, RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_scans_run_on_an_empty_database(self):
         from unittest import mock
         from backend.signals import fhm, lowvol_mom, winner_dip

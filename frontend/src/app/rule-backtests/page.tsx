@@ -132,7 +132,6 @@ type HistoryProgress = {
 };
 
 const SEGMENT_LABEL: Record<string, string> = {
-  winner_dip: "Dip in a winner (daily, cash) — tracked only",
   sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
   stock_futures_proxy: "Stock futures 1H: 10-bar breakout tracked; pullback, breakout and range retired",
   index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — shadow",
@@ -611,7 +610,7 @@ export default function RuleBacktestsPage() {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [hiddenRuns, setHiddenRuns] = useState(0);
   const [selected, setSelected] = useState<RunDetail[]>([]);
-  const [segment, setSegment] = useState("winner_dip");
+  const [segment, setSegment] = useState("sector_leaders");
   const [ruleSet, setRuleSet] = useState("current");
   const [start, setStart] = useState(isoDaysAgo(365));
   const [end, setEnd] = useState(isoDaysAgo(10));

@@ -355,11 +355,11 @@ class SweepRulesOnlyTests(IsolatedStateTestCase, unittest.TestCase):
         from tests.test_retire_dec22 import CloseTests
         rec = lambda seg, setup: CloseTests._rec(self, seg, setup)
         add_records([rec("stock_futures", "sweep_range"), rec("mcx", "sweep_range"), rec("mcx", "breakout"),
-                     rec("winner_dip", "winner_dip")])
+                     rec("sector_leaders", "sector_leaders")])
         close_retired_journal()
         got = {(r["segment"], r["setup"]): r["track_status"] for r in list_records("1 = 1")}
         self.assertEqual(got, {("stock_futures", "sweep_range"): "no_fill", ("mcx", "sweep_range"): "no_fill",
-                               ("mcx", "breakout"): "pending", ("winner_dip", "winner_dip"): "pending"})
+                               ("mcx", "breakout"): "pending", ("sector_leaders", "sector_leaders"): "pending"})
 
 
 class OrbRetiredTests(unittest.TestCase):

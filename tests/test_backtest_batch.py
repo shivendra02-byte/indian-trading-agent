@@ -112,7 +112,7 @@ class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_covers_every_trading_setup(self):
         from backend.backtest import batch
         keys = {k for k, _ in batch.JOBS}
-        self.assertTrue({"winner_dip", "stock_futures_proxy", "index_futures_proxy", "mcx",
+        self.assertTrue({"sector_leaders", "stock_futures_proxy", "index_futures_proxy", "mcx",
                          "option_spreads", "spreads_v2", "momentum"} <= keys)
         # 14 Dec 2026: retired books are no longer in the batch
         self.assertFalse(keys & batch.RETIRED)

@@ -50,7 +50,8 @@ def _entries() -> dict[str, dict]:
     out = {"trend_ewma": _trend("trend_ewma"), "tsmom": _trend("tsmom"), "tsmom_metals": _trend("tsmom_metals"),
            "donchian_squeeze": _trend("donchian_squeeze"), "trend_portfolio": _trend("trend_portfolio"),
            "ewma_micro": _trend("ewma_micro", LIMITS_MICRO), "ewma_long": _trend("ewma_long"),
-           "ewma_both": _trend("ewma_both")}
+           "ewma_both": _trend("ewma_both"),
+           "ewma_base_metals": _trend("ewma_base_metals"), "tsmom_metals_stop3": _trend("tsmom_metals_stop3")}
     try:
         from backend.research import intraday
         for key in intraday.HOURLY_KEYS:

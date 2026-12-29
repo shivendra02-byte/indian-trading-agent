@@ -1,5 +1,6 @@
 "use client";
 
+import { CashUniverseCard } from "@/components/scans/CashUniverseCard";
 import { ScanView } from "@/components/scans/ScanView";
 import { SectorTrends } from "@/components/scans/SectorTrends";
 import { getSectorLeadersScan, runSectorLeadersScan } from "@/lib/api";
@@ -15,6 +16,7 @@ export default function SectorLeadersPage() {
         emptyText="No scan yet. It runs with the other cash scans after the close (from 15:45)."
       />
       <SectorTrends />
+      <CashUniverseCard />
     </div>
   );
 }

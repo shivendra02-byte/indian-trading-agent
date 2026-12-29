@@ -10,7 +10,7 @@ import unittest
 from datetime import date, datetime
 from unittest import mock
 
-from tests._support import LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase, RetiredDec22On
+from tests._support import DipOn, LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase, RetiredDec22On
 from tests.test_signals import make_bars, uptrend
 
 
@@ -182,7 +182,7 @@ class RulesOnlyPanelTests(LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCas
         self.assertEqual(out["approved"], ["AAA"])
 
 
-class BookConfigTests(LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase, unittest.TestCase):
+class BookConfigTests(DipOn, LineUpBeforeDec21, CashBooksLive, IsolatedStateTestCase, unittest.TestCase):
     def test_books_are_shadow_since_dec14(self):
         from backend.decision.config import get_config
         from backend.journal.panel import is_rules_only
