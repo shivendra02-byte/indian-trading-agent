@@ -78,6 +78,10 @@ def current() -> dict:
     """Exposure of the enabled research strategies right now."""
     from backend.research.journal import list_trades
     from backend.research.registry import all_entries
+    from backend.research.live_book import bet, live_from, shared_bets
     copies = comparison_copies()   # 22 Dec 2026: ewma_long would double every EWMA long
-    enabled = {k for k, e in all_entries().items() if e["enabled"] and k not in copies}
-    return by_market(list_trades(status="open", limit=100_000), enabled)
+    live = {k for k in copies if live_from(k)}     # 29 Dec 2026: a live copy counts for the trades its original lacks
+    shared = {k: shared_bets(k) for k in live}
+    enabled = {k for k, e in all_entries().items() if e["enabled"] and (k not in copies or k in live)}
+    rows = [t for t in list_trades(status="open", limit=100_000) if t.get("legs") or bet(t) not in shared.get(t["strategy"], {})]
+    return by_market(rows, enabled)

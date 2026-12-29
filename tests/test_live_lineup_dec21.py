@@ -12,9 +12,9 @@ class ShadowRuleTests(unittest.TestCase):
     def test_only_the_listed_books_and_setups_are_live(self):
         g = get_config().global_
         live = [("option_spreads", None), ("stock_futures", "sweep_range"),
-                ("mcx", "sweep_range")]
+                ("mcx", "sweep_range"), ("mcx", "breakout"), ("index_futures", "breakout")]     # breakouts: 29 Dec 2026
         shadow = [("winner_dip", "winner_dip"), ("stock_futures", "pullback"), ("stock_futures", "breakout"), ("index_futures", "pullback"),
-                  ("mcx", "breakout"), ("mcx", "mcx_trend"), ("mcx", "expansion_breakout"), ("mcx", "rsi14_fade"),
+                  ("mcx", "breakout_10"), ("mcx", "mcx_trend"), ("mcx", "expansion_breakout"), ("mcx", "rsi14_fade"),
                   ("momentum", None), ("cash_swing", "pullback"), ("sector_leaders", "sector_leaders"),
                   ("lowvol_mom", "lowvol_mom"), ("mcx", "fhm"),
                   ("stock_futures", "sweep_trend"), ("mcx", "sweep_trend")]
@@ -31,6 +31,8 @@ class ShadowRuleTests(unittest.TestCase):
         self.assertTrue(g.is_shadow("winner_dip", "winner_dip", on="2026-12-29"))   # tracked only again
         self.assertFalse(g.is_shadow("momentum", on="2026-12-15"))
         self.assertTrue(g.is_shadow("mcx", "breakout", on="2026-12-21"))
+        self.assertTrue(g.is_shadow("mcx", "breakout", on="2026-12-28"))
+        self.assertFalse(g.is_shadow("mcx", "breakout", on="2026-12-29"))          # live again
 
     def test_replays_of_the_rules_ignore_the_line_up(self):
         g = get_config().global_
@@ -59,7 +61,8 @@ class ShadowRuleTests(unittest.TestCase):
         rows = [("mcx", "breakout", "2026-12-18"), ("mcx", "breakout", "2026-12-22"), ("mcx", "sweep_range", "2026-12-22"),
                 ("winner_dip", "winner_dip", "2026-12-18"), ("winner_dip", "winner_dip", "2026-12-22"),
                 ("winner_dip", "winner_dip", "2026-12-29"), ("stock_futures", "sweep_range", "2026-12-29"),
-                ("cash_swing", "pullback", "2026-12-10"), ("index_futures", "pullback", "2026-12-22")]
+                ("cash_swing", "pullback", "2026-12-10"), ("mcx", "breakout", "2026-12-30"), ("index_futures", "breakout", "2026-12-28"),
+                ("index_futures", "pullback", "2026-12-22")]
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE t (segment, setup, signal_date)")
         db.executemany("INSERT INTO t VALUES (?, ?, ?)", rows)
@@ -75,12 +78,12 @@ class ResearchBooksTests(unittest.TestCase):
     def test_live_research_books(self):
         from backend.research import config as rcfg
         from backend.research.live_book import LABELS, live_from
-        self.assertEqual(set(LABELS), {"trend_ewma", "tsmom_metals"})
+        self.assertEqual(set(LABELS), {"trend_ewma", "tsmom_metals", "donchian_squeeze", "ewma_micro", "ewma_both", "ewma_base_metals",
+                                       "tsmom_metals_stop3", "donchian_1h"})       # the last six since 30 Dec 2026
         for key in LABELS:
             self.assertTrue(live_from(key), key)
             self.assertTrue(rcfg.strategy(key)["alerts"]["enabled"], key)
-        for key in ("tsmom", "donchian_squeeze", "trend_portfolio", "ewma_micro", "ewma_long", "ewma_both", "ma_cross_1h", "donchian_1h",
-                    "trend_4h"):       # research only again since 23 Dec 2026
+        for key in ("tsmom", "trend_portfolio", "ewma_long", "ma_cross_1h", "trend_4h"):
             self.assertFalse((rcfg.strategy(key).get("alerts") or {}).get("enabled"), key)
             self.assertIsNone(live_from(key), key)
 
@@ -113,7 +116,8 @@ class ResearchBooksTests(unittest.TestCase):
 class AutoTuneTests(unittest.TestCase):
     def test_runs_the_live_books_only(self):
         from backend.autotune import engine
-        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads"])
+        self.assertEqual(engine.active_strategies(), ["tsmom_metals", "trend_ewma", "option_spreads", "trend_spreads",
+                                                         "sweep_range", "mcx_breakout", "donchian_squeeze", "donchian_1h"])
 
 
 if __name__ == "__main__":

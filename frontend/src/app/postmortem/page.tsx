@@ -169,8 +169,8 @@ type Postmortem = {
 
 const BOOK_LABEL: Record<string, string> = {
   paper: "Shortlisted (paper book)",
-  shadow: "Shadow (tracked, not picked)",
-  shadow_strategies: "Shadow strategies (on trial, never alerted)",
+  shadow: "Tracked, not picked",
+  shadow_strategies: "Research strategies (never alerted)",
   near_miss: "Near misses (failed one context check, watch ideas)",
   taken: "Marked as taken by you",
   all: "Everything tracked, all books mixed (don't judge the rules on this)",
@@ -647,7 +647,7 @@ export default function PostmortemPage() {
             <CardContent className="space-y-1 text-xs">
               <p>
                 {s.adherence.approved_week !== undefined
-                  ? `${s.adherence.approved_week} AI-approved this week · at most ${s.adherence.max_open_at_once} approved positions open at once (shadow strategies not counted).`
+                  ? `${s.adherence.approved_week} AI-approved this week · at most ${s.adherence.max_open_at_once} approved positions open at once (research strategies not counted).`
                   : `${s.adherence.shortlisted_week} shortlisted this week · at most ${s.adherence.max_open_at_once} paper positions open at once.`}
               </p>
               {s.adherence.issues.length === 0 ? (

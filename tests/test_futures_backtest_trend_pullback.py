@@ -5,6 +5,7 @@ import unittest
 from datetime import date
 from unittest import mock
 
+from tests._support import OffDec29On
 from tests.test_rule_backtests import EndToEndTests
 
 
@@ -47,7 +48,7 @@ class SummaryTests(unittest.TestCase):
         self.assertFalse(b["shortlisted"])
 
 
-class ProxyReplaysTrendPullbackTests(EndToEndTests):
+class ProxyReplaysTrendPullbackTests(OffDec29On, EndToEndTests):
     def test_futures_proxy_calls_the_trend_pullback_on_the_own_daily_regime(self):
         from backend.signals import mcx_trend
         real = mcx_trend.candidates

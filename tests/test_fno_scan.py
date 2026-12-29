@@ -4,7 +4,7 @@ import math
 import unittest
 from datetime import date, datetime, timedelta
 
-from tests._support import DroppedDec28On, LineUpBeforeDec21, IsolatedStateTestCase, RelativeStrengthOff
+from tests._support import OffDec29On, DroppedDec28On, LineUpBeforeDec21, IsolatedStateTestCase, RelativeStrengthOff
 from tests.test_signals import make_bars, uptrend
 from tradingagents.utils.market_calendar import is_trading_day
 
@@ -51,7 +51,7 @@ class FakeQuoteKite:
         return out
 
 
-class HourlyScanTests(DroppedDec28On, LineUpBeforeDec21, RelativeStrengthOff, IsolatedStateTestCase, unittest.TestCase):
+class HourlyScanTests(OffDec29On, DroppedDec28On, LineUpBeforeDec21, RelativeStrengthOff, IsolatedStateTestCase, unittest.TestCase):
     NOW = datetime(2026, 11, 23, 12, 20)
 
     def setUp(self):

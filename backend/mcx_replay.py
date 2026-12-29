@@ -209,6 +209,8 @@ def replay(since: date, symbols=None, today: date | None = None, rule_sets=RULE_
                     if len(daily) < 200:
                         continue
                     cands, regime = candidates_at(rs, name, hourly, h2, h4, daily, inst, hourly_long=window)
+                    off = set((inst.model_extra or {}).get("tracking_off") or ()) if rs != "before" else ()
+                    cands = [c for c in cands if c.get("setup") not in off]      # switched off in the scan (29 Dec 2026)
                     if vol_on:
                         i4 = bisect.bisect_right(h4_ts, bar["ts"]) - 2          # the 4H bar before the one forming
                         idd = bisect.bisect_left(d_ts, day) - 1                  # yesterday's daily bar

@@ -51,8 +51,11 @@ class OtherBooksTests(IsolatedStateTestCase, unittest.TestCase):
         other = summary["other_books"]
         self.assertNotIn("error", other)
         week = {k: (v["n"], v.get("pnl_rupees")) for k, v in other["week"].items()}
+        from backend.live_trades import labels
+        for key in labels():                              # the live trend books and book strategies: no trades here
+            self.assertEqual(week.pop(key), (0, None), key)
         self.assertEqual(week, {"option_spreads": (2, -1000.0), "option_spreads_tracked": (1, 2500.0),
-                                "momentum": (1, 9000.0), "momentum_trial": (1, -5000.0), "trend_ewma": (0, None), "tsmom_metals": (0, None), "live_total": (3, 8000.0)})
+                                "momentum": (1, 9000.0), "momentum_trial": (1, -5000.0), "live_total": (3, 8000.0)})
         self.assertEqual(other["rolling"]["option_spreads"]["pnl_rupees"], 0.0)
         self.assertEqual(other["open_now"]["option_spreads"], 1)
         self.assertIsNone(other["week"]["momentum"]["avg_mfe_r"])
@@ -102,7 +105,7 @@ class OtherBooksTests(IsolatedStateTestCase, unittest.TestCase):
         run_weekly_postmortem(WEEK, with_ai=False)
         item = get_postmortem(WEEK.isoformat())
         sheets = dict(postmortem_sheets(item))
-        total = next(r for r in sheets["Books"] if r[:2] == ["All live books together", "this week"])
+        total = next(r for r in sheets["Books"] if r[:2] == ["All live strategies together", "this week"])
         self.assertIn(8000.0, total)
         self.assertTrue(any("HAL" in r for r in sheets["Spreads and momentum"]))
         with zipfile.ZipFile(write_postmortem(item)) as z:

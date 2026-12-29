@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage } from "@/lib/utils";
 import { BatchBacktestCard } from "@/components/backtest/BatchBacktestCard";
+import { WhereToTest } from "@/components/backtest/WhereToTest";
 import { OptionBuyingV2, type OptionBuyingV2Summary } from "@/components/backtest/OptionBuyingV2";
 
 const PERIOD_KEY = "rule-backtests.period";
@@ -132,12 +133,13 @@ type HistoryProgress = {
 };
 
 const SEGMENT_LABEL: Record<string, string> = {
-  sector_leaders: "Sector leaders (trending sector, top-3 stock, daily, cash) — shadow",
-  stock_futures_proxy: "Stock futures 1H: 10-bar breakout tracked; pullback, breakout and range retired",
-  index_futures_proxy: "Index futures 1H (NIFTY/BANKNIFTY): same setups — shadow",
-  sweep_proxy: "Liquidity sweep 1H (stock futures, range) — live, no AI review",
-  nifty_options_proxy: "NIFTY option buying (5-min): v2 pullback books on real premiums — shadow",
+  sweep_proxy: "Liquidity sweep 1H (stock futures)",
+  index_futures_proxy: "Index futures 1H: breakout live, the rest research",
+  stock_futures_proxy: "Stock futures 1H: 10-bar breakout, and the setups switched off",
+  nifty_options_proxy: "NIFTY option buying (5-minute, recorded premiums)",
 };
+// The two groups (29 Dec 2026). Index futures hold the live breakout and research setups; they are tested together.
+const LIVE_SEGMENTS = ["sweep_proxy", "index_futures_proxy"];
 
 
 function formatEta(seconds: number | null | undefined): string {
@@ -187,7 +189,7 @@ const GROUP_LABEL: Record<string, string> = {
   shortlisted: "Shortlisted (top picks per scan)",
   passed_all_rules: "Passed all rules",
   all_trackable: "All trackable (incl. soft rejects)",
-  shadow_setups: "Shadow setups (not in the groups above)",
+  shadow_setups: "Research setups (not in the groups above)",
 };
 
 function isoDaysAgo(days: number): string {
@@ -775,15 +777,21 @@ export default function RuleBacktestsPage() {
 
       <HistoryBar p={history} />
 
+      <WhereToTest />
+
       <BatchBacktestCard />
 
       <Card>
         <CardContent className="flex flex-wrap items-end gap-3 pt-6 text-sm">
           <label className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">Segment</span>
+            <span className="text-xs text-muted-foreground">Strategy</span>
             <select className="rounded border bg-background px-2 py-1" value={segment} onChange={(e) => setSegment(e.target.value)}>
-              {segments.map((s) => (
-                <option key={s} value={s}>{SEGMENT_LABEL[s] ?? s}</option>
+              {[true, false].map((live) => (
+                <optgroup key={String(live)} label={live ? "Live" : "Research"}>
+                  {segments.filter((s) => LIVE_SEGMENTS.includes(s) === live).map((s) => (
+                    <option key={s} value={s}>{SEGMENT_LABEL[s] ?? s}</option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </label>

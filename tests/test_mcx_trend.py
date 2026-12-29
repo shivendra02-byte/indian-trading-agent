@@ -6,7 +6,7 @@ import math
 import unittest
 from datetime import date, timedelta
 
-from tests._support import LineUpBeforeDec21, IsolatedStateTestCase
+from tests._support import OffDec29On, LineUpBeforeDec21, IsolatedStateTestCase
 from tests.test_signals import make_bars
 from tradingagents.utils.market_calendar import MCX, session_windows
 
@@ -50,7 +50,7 @@ def views(h):
     return resample_hours(h, MCX, 2), resample_hours(h, MCX, 4)
 
 
-class TrendPullbackTests(LineUpBeforeDec21, unittest.TestCase):
+class TrendPullbackTests(OffDec29On, LineUpBeforeDec21, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.h = hourly(falling_legs())
@@ -201,7 +201,7 @@ class DailyModel:
         self.addCleanup(cm.__exit__, None, None, None)
 
 
-class LiveScanTests(LineUpBeforeDec21, DailyModel, IsolatedStateTestCase, unittest.TestCase):
+class LiveScanTests(OffDec29On, LineUpBeforeDec21, DailyModel, IsolatedStateTestCase, unittest.TestCase):
     def test_hourly_mcx_scan_journals_the_trend_short(self):
         from datetime import datetime
         from backend.journal.store import ensure_journal_table
@@ -232,7 +232,8 @@ class LiveScanTests(LineUpBeforeDec21, DailyModel, IsolatedStateTestCase, unitte
         for block, left in (({"setup": "mcx_trend", "symbols": ["GOLDM"]}, ["SILVERM"]), ({"setup": "mcx_trend"}, [])):
             raw = yaml.safe_load(available_rule_sets()["mcx_daily_regime"].read_text())
             with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
-                yaml.safe_dump(apply(raw, {"instruments.mcx.blocked_setups": [block], "global.live_only.enabled": False}), f)
+                yaml.safe_dump(apply(raw, {"instruments.mcx.blocked_setups": [block], "global.live_only.enabled": False,
+                                      "instruments.mcx.trend_pullback.enabled": True}), f)
                 f.flush()
                 with use_config(f.name):
                     res = run_hourly_scan("mcx", now=datetime(2026, 10, 27, 16, 5), client=FakeQuoteKite(), force=True)
@@ -241,7 +242,7 @@ class LiveScanTests(LineUpBeforeDec21, DailyModel, IsolatedStateTestCase, unitte
                 conn.execute("DELETE FROM trade_journal")
 
 
-class ReplayTests(DailyModel, IsolatedStateTestCase, unittest.TestCase):
+class ReplayTests(OffDec29On, DailyModel, IsolatedStateTestCase, unittest.TestCase):
     def test_replay_finds_the_trend_shorts_only_with_the_new_rules(self):
         from backend.mcx_replay import replay
         store_silverm(self.db, hourly(falling_legs()), "2026-11-24")

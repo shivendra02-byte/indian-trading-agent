@@ -36,6 +36,13 @@ strategies:
   trend_ewma: {start: "2018-01-01", split: "2023-01-01", train_months: 36, test_months: 24}
   option_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
   trend_spreads: {start: "2024-11-01", split: "2025-12-01", train_months: 9, test_months: 6}
+  # 29 Dec 2026 (asked): every live strategy. The sweep's rules were chosen after seeing this whole year, so a pass is weak
+  # evidence. The copies (EWMA with zinc and copper, both sides, micro contracts; momentum with a 3 ATR stop) are versions of
+  # the two books above.
+  sweep_range: {start: "2025-12-01", split: "2026-06-01", train_months: 6, test_months: 6}
+  mcx_breakout: {start: "2026-08-25", split: "2026-11-01", train_months: 6, test_months: 4}
+  donchian_squeeze: {start: "2018-01-01", split: "2023-01-01", train_months: 36, test_months: 24}
+  donchian_1h: {start: "2018-01-01", split: "2023-01-01", train_months: 36, test_months: 24}
   # 28 Dec 2026 (asked): tracked only until a version passes; it can be shadowed but not made live from the page. Uses the
   # daily prices from 2015 ("Download older prices" on the Strategy from Books page). Dates set before the first result;
   # the live rules' loss since Dec 2024 was already known.
@@ -55,9 +62,11 @@ strategies:
 # The dates were set before the first result. The stock strategies need the older daily prices (from 2015).
 book_strategies:
   iron_butterfly: {start: "2024-06-01", split: "2025-09-01", train_months: 9, test_months: 6}
-  calendar_spread: {start: "2024-06-01", split: "2025-09-01", train_months: 9, test_months: 6}
+  # research since 29 Dec 2026: calendar_spread: {start: "2024-06-01", split: "2025-09-01", train_months: 9, test_months: 6}
   # first_touch: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}   # switched off 28 Dec 2026
   # switched off 28 Dec 2026
   # second_entry: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
-  panic_retest: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
+  # research since 29 Dec 2026: panic_retest: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
+  panic_quiet: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
+  breakout_tight: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}
   # switched off 29 Dec 2026: breakout_dip: {start: "2016-01-01", split: "2022-01-01", train_months: 36, test_months: 24}

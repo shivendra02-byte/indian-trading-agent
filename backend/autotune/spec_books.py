@@ -132,3 +132,25 @@ STRATEGIES = {
         {**_STOCK_KNOBS, "range_bars": (15, 90), "max_range_atr": (3.0, 15.0), "breakout_volume": (0.5, 4.0), "min_body": (0.2, 0.9),
          "dip_bars": (3, 10), "hold_atr": (0.0, 1.0)}, _REGIME),
 }
+
+# 29 Dec 2026: the two test copies that went live are tuned on their own; their originals are research and no longer run.
+STRATEGIES["panic_quiet"] = _book(
+    "Panic low, very quiet retest (NIFTY 200)", STRATEGIES["panic_retest"]["rules"],
+    [{"key": "panic_2", "label": "Panic volume 2x instead of 2.5x", "set": {"panic_volume": 2.0}, "neighbour": "panic_3"},
+     {"key": "panic_3", "label": "Panic volume 3x instead of 2.5x", "set": {"panic_volume": 3.0}, "neighbour": "panic_2"},
+     {"key": "quiet_055", "label": "Retest on at most 0.55x normal volume instead of 0.7x", "set": {"max_retest_volume": 0.55}, "neighbour": "quiet_085"},
+     {"key": "quiet_085", "label": "Retest on at most 0.85x normal volume instead of 0.7x", "set": {"max_retest_volume": 0.85}, "neighbour": "quiet_055"},
+     {"key": "near_1", "label": "Retest within 1 ATR of the low instead of 0.5", "set": {"retest_atr": 1.0}},
+     {"key": "wide", "label": "NIFTY 500 and F&O stocks instead of NIFTY 200 (Rs 20 cr a day traded)", "set": _WIDE},
+     *_STOCK_EXITS],
+    STRATEGIES["panic_retest"]["knobs"], _REGIME)
+STRATEGIES["breakout_tight"] = _book(
+    "Tight breakout, then a small pullback (NIFTY 200)", STRATEGIES["breakout_dip"]["rules"],
+    [{"key": "volume_2", "label": "Breakout volume 2x instead of 1.5x", "set": {"breakout_volume": 2.0}, "neighbour": "volume_1"},
+     {"key": "volume_1", "label": "Breakout on normal volume is enough", "set": {"breakout_volume": 1.0}, "neighbour": "volume_2"},
+     {"key": "range_5", "label": "Range at most 5 ATR high instead of 6", "set": {"max_range_atr": 5.0}, "neighbour": "range_7"},
+     {"key": "range_7", "label": "Range at most 7 ATR high instead of 6", "set": {"max_range_atr": 7.0}, "neighbour": "range_5"},
+     {"key": "clear_water", "label": "Breakout closes at least 0.5 ATR above the range", "set": {"clear_atr": 0.5}},
+     {"key": "wide", "label": "NIFTY 500 and F&O stocks instead of NIFTY 200 (Rs 20 cr a day traded)", "set": _WIDE},
+     _STRONG_UP, _BUY_STOP, *_STOCK_EXITS],
+    STRATEGIES["breakout_dip"]["knobs"], _REGIME)

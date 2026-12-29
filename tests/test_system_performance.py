@@ -35,7 +35,7 @@ class PerformanceTests(IsolatedStateTestCase, unittest.TestCase):
     def test_only_trades_you_were_told_about(self):
         out = self.run_it()
         self.assertEqual([(b["label"], b["trades"], b["pnl"], b["open"]) for b in out["books"]],
-                         [("All live books", 5, -7_000, 2), ("Option spreads", 1, 4_000, 0), ("Momentum", 1, -1_000, 1),
+                         [("All live strategies", 5, -7_000, 2), ("Option spreads", 1, 4_000, 0), ("Momentum", 1, -1_000, 1),
                           ("MCX", 3, -10_000, 1)])
         self.assertEqual(out["latest"][0]["exit"], "2026-12-14")
 

@@ -117,7 +117,7 @@ export function StrategyPanel({
           <CardTitle className="flex items-center justify-between gap-2 text-base">
             <span>
               {data?.label ?? strategy}{" "}
-              <Badge variant="outline" className="ml-1">{live ? "live paper" : "shadow"}</Badge>
+              <Badge variant="outline" className="ml-1">{live ? "live" : "research"}</Badge>
               {data && !data.enabled && <Badge variant="secondary" className="ml-1">off</Badge>}
             </span>
             <Button size="sm" variant="outline" onClick={runNow} disabled={running}>

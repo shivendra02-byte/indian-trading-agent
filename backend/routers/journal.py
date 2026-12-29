@@ -46,8 +46,10 @@ def shadow_clause(book: str) -> tuple[str | None, tuple]:
         for seg, setups in sorted(lo.books.items()):
             until = " AND signal_date < ?" if seg in lo.ended else ""      # tracked only again from that day
             one_of = f" AND setup IN ({', '.join('?' * len(setups))})" if setups else ""
-            live.append(f"(segment = ?{one_of}{until})")
-            live_params += [seg, *setups, *([lo.ended[seg]] if until else [])]
+            later = sorted(lo.started.get(seg, {}).items())      # a setup that went live after ``since``
+            not_yet = " AND NOT (setup = ? AND signal_date < ?)" * len(later)
+            live.append(f"(segment = ?{one_of}{until}{not_yet})")
+            live_params += [seg, *setups, *([lo.ended[seg]] if until else []), *(x for pair in later for x in pair)]
         listed = "(" + (" OR ".join(live) or "0") + ")"
         if lo.since:
             cond = f"((signal_date < ? AND {cond}) OR (signal_date >= ? AND NOT {listed}))"
@@ -55,6 +57,23 @@ def shadow_clause(book: str) -> tuple[str | None, tuple]:
         else:
             cond, params = f"(NOT {listed})", live_params
     return (cond if book == "shadow" else f"NOT {cond}"), tuple(params)
+
+
+@router.get("/strategies")
+def strategy_groups():
+    """Every strategy in its group, live or research (29 Dec 2026), with its record so far."""
+    from backend.groups import overview
+    return overview()
+
+
+@router.get("/strategies/{key}")
+def strategy_trades(key: str, limit: int = Query(200, ge=1, le=5000)):
+    from backend.groups import trades
+    try:
+        rows = trades(key)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="unknown strategy")
+    return {"key": key, "total": len(rows), "trades": rows[:limit]}
 
 
 @router.get("")

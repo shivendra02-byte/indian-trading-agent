@@ -30,8 +30,10 @@ class JournalTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("vcp", segments)
         self.assertIn(("stock_futures", "nr7"), setups)
         self.assertIn(("stock_futures", "pullback_wide"), setups)        # 18 Dec 2026: off stock futures only
-        self.assertNotIn(("mcx", "pullback_wide"), setups)
-        self.assertNotIn(("index_futures", "pullback_wide"), setups)
+        for pair in (("mcx", "pullback_wide"), ("index_futures", "range_reversal"), ("mcx", "mcx_trend"),
+                     ("index_futures", "trend_pullback")):               # 29 Dec 2026: switched off everywhere
+            self.assertIn(pair, setups)
+        self.assertNotIn(("mcx", "breakout"), setups)
         vcp_open = _rec("vcp", "vcp", "AAA", "open", fill_price=100.0,
                         extra={"value_per_point": 1, "stop_now": {"last_close": 103.0}})
         vcp_wait = _rec("vcp", "vcp", "BBB", "pending")

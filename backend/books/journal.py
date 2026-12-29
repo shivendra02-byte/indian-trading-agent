@@ -100,7 +100,9 @@ def run(kind: str) -> dict:
         return {"status": "busy", "reason": "already running"}
     try:
         ensure_tables()
-        return {"status": "ok", "strategies": (_run_stocks if kind == "stocks" else _run_options)()}
+        done = (_run_stocks if kind == "stocks" else _run_options)()
+        from backend.books.live import notify_safely
+        return {"status": "ok", "strategies": done, "alerts": notify_safely()}
     finally:
         _lock.release()
 
@@ -243,7 +245,8 @@ def check_options(now: datetime | None = None, client=None) -> dict:
             checked += 1
             if why:
                 closed.append({"strategy": t["strategy"], "symbol": t["symbol"], "reason": why})
-        return {"status": "ok", "checked": checked, "closed": closed, **({"no_quotes": missing} if missing else {})}
+        from backend.books.live import notify_safely
+        return {"status": "ok", "checked": checked, "closed": closed, "alerts": notify_safely(), **({"no_quotes": missing} if missing else {})}
     finally:
         _lock.release()
 
@@ -273,24 +276,3 @@ def _run_options() -> dict:
         return (todo[-1] if todo else last), {"status": "ok", "days": todo, "new": new, "why": why}
 
     return _each("options", one)
-
-
-def today_view(today: str | None = None) -> dict:
-    """The Today page's card: what is open or waiting, what opened and closed on the last session, the record."""
-    from backend.research.stats import stats
-    rows = trades()
-    today = today or date.today().isoformat()
-    done = [t for t in rows if t["status"] == "closed"]
-    known = bcfg.load()["strategies"]
-    labels, copies = {k: s["label"] for k, s in known.items()}, {k for k, s in known.items() if s.get("copy_of")}
-    session = max([today if any(t["exit_date"] == today or t["entry_date"] == today for t in rows) else "",
-                   *(t["exit_date"] for t in done), *(t["entry_date"] or "" for t in rows)], default="") or None
-    brief = lambda t: {**{k: t[k] for k in ("id", "strategy", "symbol", "status", "entry_date", "entry_price", "stop", "target", "exit_reason",   # noqa: E731
-                                            "pnl_r", "pnl_rupees")}, "label": labels.get(t["strategy"], t["strategy"]), "copy": t["strategy"] in copies}
-    live = [t for t in rows if t["status"] == "open"]
-    own = [t for t in live if t["strategy"] not in copies]       # a test copy mostly holds the same trades: not in the totals
-    total = stats([t for t in done if t["strategy"] not in copies])
-    return {"session": session, "open": [brief(t) for t in live], "waiting": [brief(t) for t in rows if t["status"] == "waiting"],
-            "closed": [brief(t) for t in done if t["exit_date"] == session], "opened": [brief(t) for t in rows if session and t["entry_date"] == session],
-            "open_r": round(sum(t["pnl_r"] or 0 for t in own), 2), "open_rupees": sum(t["pnl_rupees"] or 0 for t in own), "open_n": len(own),
-            "record": {k: total.get(k) for k in ("n", "win_rate", "avg_r", "total_r", "pnl_rupees")}}

@@ -39,19 +39,17 @@ cd frontend && npm install && npm run dev
 
 ## Information Architecture
 
-The sidebar (`components/layout/Sidebar.tsx`, rearranged 24 Dec 2026): Today and the journal on top, live books,
-options, research with every shadow book, reviews, tools. Move a page between LIVE and RESEARCH when a book changes.
+The sidebar (`components/layout/Sidebar.tsx`, rearranged 29 Dec 2026): Today and the journal on top, then only two groups of
+strategies, LIVE and RESEARCH (`backend/groups.py`), then reviews and tools.
 
 ```
-Today              — Today's P&L, triangle breakouts, results so far, NIFTY regime, events, watchlist
+Today              — Today's P&L, results so far, NIFTY regime, events, watchlist
 Trade Journal      — every signal, AI decision and outcome
 Trade History      — closed trades by day, setup, options, risk, calendar
 
-LIVE               Trend Book · My Futures Trades
-OPTIONS            Option Spreads · Option Data (incl. NIFTY option buying, shadow)
-STRATEGY FROM BOOKS   one page, /books: journal, backtest, Auto-Tune, weekly review, rules (paper only)
-RESEARCH (folds)   Research Journal · Futures & MCX (only the range sweep is live) · Momentum Book · Sector Leaders
-                   · Hourly Research · Cash Momentum · Chart Learning · Risk Switch · Research Lab
+LIVE               Trend Book · Option Spreads · Strategy from Books · Futures & MCX · My Futures Trades
+RESEARCH (folds)   Research Journal · Momentum Book · 4H Trend Crossover · Cash Momentum · Option Data · Chart Learning
+                   · Risk Switch · Research Lab
 REVIEW             Weekly Post-mortem · Research Post-mortem · Rule Backtest · Auto-Tune
 TOOLS              Equity Portfolio · Charts · Settings
 ```
@@ -941,6 +939,13 @@ Shipped after the initial feature set (see git history / PR #4):
 - **Three paper copies; dip in a winner and the original breakout switched off** (asked 29 Dec 2026, after Auto-Tune runs 7 and 9; no live rule changed): (1) `ewma_base_metals` (`config/research.yaml`) = the live EWMA book + ZINCMINI and COPPER (2018–2026 after costs 125 trades +39.7R, drop 6.7R, against 81 +31.9R, 7.8R; the extra trades lost 1.8R before 2023), and `tsmom_metals_stop3` = the live gold / silver momentum book with `stop_atr` 3 (246 trades +41.4R, 8.0R, against 207 +27.0R, 5.3R). Both `compare_to` their live book: no alerts, not in Today's P&L or the exposure card. Judge on trades entered from 2026-12-30. (2) `iron_butterfly_3_12` (`config/books.yaml`, `copy_of: iron_butterfly`, expiry 3–12 days away; 116 trades +21.7R against 102 +15.4R): the first option copy, so `opt.entry()` now gets `bcfg.rule_of()`. (3) `breakout_dip` off (804 trades +0.02R; 2023 made the money because mid-size stocks rose, no entry filter held up, no better than ordinary days); `breakout_tight` runs on and sets its own `enabled` / `off_since`. (4) **Dip in a winner retired** (`instruments.winner_dip.enabled: false`, copied into the rule sets; 1,209 trades −79R since 2016, every version lost after 2022): no scan, page, backtest menu, batch or Auto-Tune; its six rule sets archived; the cash universe card moved to `/sector-leaders`. Trades you were alerted on or marked Taken are followed to their own exit (`retire.FOLLOW_TOLD`), the others close at the last price. Tests `tests/test_paper_copies_dec29.py`; tests of the dip's working run with `tests._support.DipOn`.
 - **"Why no trade?" counted live sweeps as shadow** (29 Dec 2026): `journal/funnel.py` asked `is_shadow()` with the scan's name (`fno_1h`, `mcx_1h`), but `global.live_only` is per journal book, so NSE futures and MCX always said "valid 0". `book_of()` maps scan → book; "shortlisted" now counts live setups only. Display only.
 - **Two forum rules, backtest only** (asked 29 Dec 2026, from Forex Factory thread 1298345; `backend/research/forum_rules.py`, `forum_rules` in `config/research.yaml`, panel on `/research/trend`): Triple Supertrend (10/3, 12/3.5, 14/6) + EMA 10/25 with a 2R target or trailing on the nearest Supertrend line, and the daily inside bar breakout (3R), on six MCX commodities' daily bars, next to the live EWMA rules on the same dates. `enabled: false`: never live, journaled or alerted. Pass mark set before the first run (start 2018-01-01, split 2023-01-01; no verdict on other dates): ≥ 50 later trades, profit after costs in both periods, profit factor > 1.2 after the split, more total R per R of largest drop than the live EWMA. Also shown: doubled costs and the share of days the live book held the same trade. Elite Trader's ideas were not built (no usable rules, or the same as our Donchian tests). Tests `tests/test_forum_rules.py`.
+- **Only two groups, live and research; four strategies switched off** (asked 29 Dec 2026, from a ranking of all 38; it replaces the words shadow, tracked only, paper copy and test copy above). `backend/groups.py` lists every strategy once (15 live, 19 research) and reads the group from the settings that switch it: `global.live_only` (new `started`: first live day of a setup added later), `live:` in `config/research.yaml` and `config/books.yaml`. Everything is still on paper.
+  - **Live** = Telegram, Today's P&L, System performance, Trade History, weekly live total, Auto-Tune. Added from 30 Dec 2026: EWMA both sides / with zinc and copper / micro contracts, momentum with a 3 ATR stop, Donchian squeeze, Donchian 1H, iron butterfly (5 to 9 and 3 to 12 days), quiet panic low, tight breakout; the 20-bar breakout on MCX and index futures (AI-reviewed) from 29 Dec. Donchian 1H also announces its entry and exit signals on the 1H close; book strategies alert the evening signal, the fill and the exit (`backend/books/live.py`, table `book_alerts`).
+  - **One bet counts once:** a copy (`compare_to`, `copy_of`) that holds a trade its original also has gets `duplicate_of`: no second alert, and left out of the totals, but counted in its own line (`live_book.shared_bets()`, `backend/live_trades.py`).
+  - **Off:** range reversal and wide pullback (`tracking_off` on index futures and MCX, now also honoured by the MCX replay), trend pullback (`trend_pullback.enabled: false` in the three futures books), sector leaders (page and backtest segment removed). Open trades close at the last price; a sector-leaders trade you took is followed to its exit.
+  - **Pages:** Trade Journal has a Live / Research / Both switch and lists every strategy of the group with its record and trades (`GET /api/journal/strategies`, `/{key}`); Research Journal shows research strategies only; Rule Backtest says where each strategy is tested. The Strategy from Books card is off the Today page (its live trades are in Today's P&L).
+  - **Auto-Tune tests live strategies only:** new `sweep_range`, `mcx_breakout` (tested without the other MCX setups), `donchian_squeeze`, `donchian_1h` (daily bars), `panic_quiet`, `breakout_tight`; copies are versions of their originals (`groups.TUNED_WITH`); calendar spread and the original panic low are no longer run.
+  - Most live results were chosen after seeing the backtests, and the trend books made almost everything since 2023. Tests `tests/test_two_groups.py`; tests of the switched-off setups run with `tests._support.OffDec29On`.
 
 ## Remaining Phases (Unimplemented)
 

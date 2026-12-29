@@ -54,7 +54,7 @@ class TradeHistoryTests(IsolatedStateTestCase, unittest.TestCase):
         rows = {r["key"][0]: r for r in out["trades"]}
         self.assertEqual(sorted(rows), ["j", "m", "s", "t"])
         self.assertEqual(round(sum(r["pnl"] for r in out["trades"])), system_performance.performance()["books"][0]["pnl"])
-        self.assertEqual({r["book"] for r in out["trades"]}, {b["label"] for b in system_performance.performance()["books"]} - {"All live books"})
+        self.assertEqual({r["book"] for r in out["trades"]}, {b["label"] for b in system_performance.performance()["books"]} - {"All live strategies"})
         self.assertEqual((rows["s"]["dte"], rows["s"]["option"], rows["s"]["entry"]), (7, "spread", "2026-12-10T11:15:00"))
         self.assertEqual((rows["j"]["charges"], rows["j"]["after_costs"], rows["m"]["after_costs"], rows["t"]["after_costs"]), (50, True, False, True))
         self.assertEqual(out["before_costs"], 2)

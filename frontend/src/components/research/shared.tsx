@@ -207,8 +207,7 @@ export function TradesTable({ trades, showStrategy = false }: { trades: Research
 export function ShadowNote() {
   return (
     <p className="text-xs text-muted-foreground">
-      Research strategies are <b>shadow only</b>: no AI review per trade, no Telegram, nothing counted in the live
-      books, limits or Today&apos;s P&amp;L, unless a panel says otherwise. They run in the live market after every completed hourly bar (stops and
+      Research strategies are <b>only tracked</b>: no Telegram, nothing counted in the live totals or Today&apos;s P&amp;L. Live ones are marked live. They run in the live market after every completed hourly bar (stops and
       targets are hit during the session) and again after the close. 1R = 1% of ₹10 lakh; costs are a model.
     </p>
   );

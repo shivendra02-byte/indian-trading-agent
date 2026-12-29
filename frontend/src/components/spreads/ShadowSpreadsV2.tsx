@@ -223,8 +223,8 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
     return (
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">Shadow spreads v2 / v3: books and filter ablation</CardTitle>
-          <CardDescription>Replays the shadow books on stored bars, priced on the end-of-day chains, after costs and the overnight-gap model.</CardDescription>
+          <CardTitle className="text-base">Research spreads v2 / v3: books and filter ablation</CardTitle>
+          <CardDescription>Replays the research books on stored bars, priced on the end-of-day chains, after costs and the overnight-gap model.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 text-xs">
         <div className="space-y-2">
@@ -324,7 +324,7 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
         <div className="flex items-start justify-between gap-2">
           <div>
             <CardTitle className="text-base">
-              Shadow spreads v2 <Badge variant="outline" className="ml-1">shadow</Badge>
+              Research spreads <Badge variant="outline" className="ml-1">research</Badge>
             </CardTitle>
             <CardDescription>
               NIFTY and SENSEX weeklies, recorded side by side. 2H + daily veto: 2H regime → 1H confirmation → 15m entry,

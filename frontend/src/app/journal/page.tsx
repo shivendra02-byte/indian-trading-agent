@@ -14,6 +14,7 @@ import { WhyNoTrade, type Funnel } from "@/components/journal/WhyNoTrade";
 import { QuantityInput } from "@/components/journal/QuantityInput";
 import { DownloadJournals } from "@/components/journal/DownloadJournals";
 import { AiComparison } from "@/components/journal/AiComparison";
+import { StrategyRecords } from "@/components/journal/StrategyRecords";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -269,8 +270,8 @@ function OptionSpreadsSection({ range, book }: { range: Range; book: BookChoice 
     <div className="space-y-2">
       <h2 className="font-semibold">Option spreads</h2>
       <p className="text-xs text-muted-foreground">
-        Kept in their own book: every open spread, then the closed ones of the chosen period. Shadow = the v2 books
-        (2H / 1H regime), tracked only. Only AI-approved or
+        Kept in their own book: every open spread, then the closed ones of the chosen period. Research = the 2H and
+        mean reversion spreads, tracked only. Only AI-approved or
         alerted spreads count on Today&apos;s P&amp;L; a spread blocks a new one on the same index only on the day it
         was opened. Details on the Option Spreads page.
       </p>
@@ -292,7 +293,7 @@ function OptionSpreadsSection({ range, book }: { range: Range; book: BookChoice 
               {rows.map((s) => (
                 <tr key={s.id} className="border-t">
                   <td className="px-2 py-1">{s.signal_date}</td>
-                  <td className="px-2 py-1">{!s.book || s.book === "live" ? "live" : `shadow ${s.book.replace("v2_", "")}`}</td>
+                  <td className="px-2 py-1">{!s.book || s.book === "live" ? "live" : `research ${s.book.replace("v2_", "")}`}</td>
                   <td className="px-2 py-1 font-medium">{s.symbol}</td>
                   <td className="px-2 py-1">{s.strategy.replace(/_/g, " ")}</td>
                   <td className="px-2 py-1 whitespace-nowrap">
@@ -324,7 +325,7 @@ function OptionSpreadsSection({ range, book }: { range: Range; book: BookChoice 
 const PERIOD_KEY = "journal.period";
 type BookChoice = "live" | "shadow" | "all";
 const BOOKS: { value: BookChoice; label: string }[] = [
-  { value: "live", label: "Live trades" }, { value: "shadow", label: "Shadow (tracked only)" }, { value: "all", label: "All" },
+  { value: "live", label: "Live" }, { value: "shadow", label: "Research" }, { value: "all", label: "Both" },
 ];
 
 export default function JournalPage() {
@@ -415,7 +416,7 @@ export default function JournalPage() {
         <div>
           <h1 className="text-2xl font-bold">Trade Journal</h1>
           <p className="text-sm text-muted-foreground">
-            Every signal — taken or rejected — followed to its outcome. The learning engine only recommends; it never changes rules.
+            Two groups: live strategies, which alert you, and research strategies, which are only tracked.
           </p>
           {usage && (
             <p className="text-xs mt-1">
@@ -439,7 +440,7 @@ export default function JournalPage() {
               {" · "}F&amp;O open {usage.fno_open}/{usage.fno_max_open}
               {usage.shadow_strategies && usage.shadow_strategies.length > 0 && (
                 <span className="text-muted-foreground">
-                  {" · "}shadow (tracked, not reviewed): {usage.shadow_strategies.join(", ").replace(/_/g, " ")}
+                  {" · "}other strategies are research: tracked, not reviewed
                 </span>
               )}
               {usage.limit_block && (
@@ -457,6 +458,14 @@ export default function JournalPage() {
         </Button>
         <DownloadJournals />
       </div>
+
+      <div role="group" aria-label="Group" className="flex w-fit rounded-lg bg-card p-1 ring-1 ring-border">
+        {BOOKS.map((b) => (
+          <button key={b.value} type="button" aria-pressed={b.value === book} onClick={() => changeBook(b.value)}
+                  className={`rounded-md px-4 py-1.5 text-sm font-medium ${b.value === book ? "bg-primary text-primary-foreground" : ""}`}>{b.label}</button>
+        ))}
+      </div>
+      <StrategyRecords show={book === "live" ? ["live"] : book === "shadow" ? ["research"] : ["live", "research"]} />
 
       {loading && !report ? (
         <Loader2 className="h-6 w-6 animate-spin" />
@@ -482,19 +491,11 @@ export default function JournalPage() {
 
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-semibold">Records</h2>
+              <h2 className="font-semibold">Signals of the futures and MCX scans</h2>
               <span className="text-xs text-muted-foreground">{records.length} · {describeRange(range)}</span>
               <select
-                aria-label="Book"
-                className="ml-auto rounded-md border bg-background px-2 py-1 text-xs"
-                value={book}
-                onChange={(e) => changeBook(e.target.value as BookChoice)}
-              >
-                {BOOKS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
-              </select>
-              <select
                 aria-label="Decision"
-                className="rounded-md border bg-background px-2 py-1 text-xs"
+                className="ml-auto rounded-md border bg-background px-2 py-1 text-xs"
                 value={decision}
                 onChange={(e) => changeDecision(e.target.value)}
               >
@@ -558,7 +559,7 @@ export default function JournalPage() {
               </table>
             </div>
             <p className="text-xs text-muted-foreground">
-              ₹ figures use notional sizing (₹10,000 risk, max ₹2.5L per stock) and delivery charges, for every record — shadow trades included.
+              ₹ figures use notional sizing (₹10,000 risk, max ₹2.5L per stock) and delivery charges, for every record, research trades included.
             </p>
           </div>
 
@@ -592,11 +593,11 @@ export default function JournalPage() {
               </Question>
               <Question title="3. Does 1.5× volume help breakouts?">
                 <StatLine label="Volume ≥ 1.5×" s={report.q3_volume_confirmation.passed_1_5x} />
-                <StatLine label="Volume < 1.5× (shadow)" s={report.q3_volume_confirmation.failed_1_5x} />
+                <StatLine label="Volume < 1.5× (research)" s={report.q3_volume_confirmation.failed_1_5x} />
               </Question>
               <Question title="4. Does the RSI filter help pullbacks?">
                 <StatLine label="RSI turn passed" s={report.q4_rsi_filter.rsi_turn_passed} />
-                <StatLine label="RSI turn failed (shadow)" s={report.q4_rsi_filter.rsi_turn_failed} />
+                <StatLine label="RSI turn failed (research)" s={report.q4_rsi_filter.rsi_turn_failed} />
               </Question>
               <Question title="5. Which AI agent is most useful?">
                 <p className="text-xs text-muted-foreground">{report.q5_agents.note}</p>

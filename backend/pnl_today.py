@@ -342,7 +342,7 @@ def system_rows(today: date) -> list[dict]:
                 p = spread_pnl(sp, sp["last_value"], cfg) if sp.get("last_value") is not None else {}
                 out.append({**base, "state": "open", "at": sp["signal_date"], "price": sp.get("last_value"),
                             "r": _r(p.get("pnl_r")), "pnl": _r(p.get("pnl_inr"))})
-    return out + trend_rows(today)
+    return out + trend_rows(today) + book_rows(today)
 
 
 def trend_rows(today: date) -> list[dict]:
@@ -354,7 +354,7 @@ def trend_rows(today: date) -> list[dict]:
         x = t.get("extra") or {}
         base = {"book": "system", "id": t["id"], "name": t["symbol"], "segment": LABELS[key],
                 "direction": t["direction"], "entry": t["entry_price"], "alert": "rules only",
-                "r": _r(t["pnl_r"]), "pnl": _r(t["pnl_1r"])}
+                "r": _r(t["pnl_r"]), "pnl": _r(t["pnl_1r"]), "duplicate_of": t.get("duplicate_of")}
         if t["status"] == "open":
             level, initial = x.get("stop_now"), t["stop"]
             state = "trailing" if level is not None and abs(level - initial) > 0.005 else "initial"
@@ -376,7 +376,36 @@ def trend_rows(today: date) -> list[dict]:
     return out
 
 
+def book_rows(today: date) -> list[dict]:
+    """Live strategies from the books (``books.live``): waiting for the open, open at the last checked price, or
+    closed today. An option trade's price is what the whole position is worth, in points."""
+    from backend.books.live import all_trades, label
+    out = []
+    for key, t in all_trades():
+        x, plan = t["extra"], t["plan"]
+        base = {"book": "system", "id": t["id"], "name": t["symbol"], "segment": label(key), "direction": t["direction"],
+                "entry": t["entry_price"], "alert": "rules only", "r": _r(t["pnl_r"]), "pnl": _r(t["pnl_rupees"]),
+                "duplicate_of": t["duplicate_of"]}
+        if t["status"] == "waiting":
+            out.append({**base, "state": "pending", "at": t["signal_date"], "price": plan.get("signal_close"),
+                        "note": "buy at the next session's open"})
+        elif t["status"] == "open":
+            price = x.get("last_price")
+            if plan.get("legs") and x.get("gross_points") is not None:
+                price = round(plan["base"] + (-x["gross_points"] if plan["credit"] else x["gross_points"]), 2)
+            level = x.get("stop_now") if x.get("stop_now") is not None else t["stop"]
+            out.append({**base, **_stop_fields(t["direction"], t["entry_price"], t["stop"], level,
+                                               "initial" if level == t["stop"] else "trailing"),
+                        "state": "open", "at": f"{x.get('last_day') or t['entry_date']}{'T' + x['at'] if x.get('at') else ''}", "price": price})
+        elif t["exit_date"] == today.isoformat():
+            out.append({**base, "state": "closed", "at": t["exit_date"], "price": t["exit_price"],
+                        "note": (t["exit_reason"] or "").replace("_", " ")})
+    return out
+
+
 def _totals(rows: list[dict]) -> dict:
+    """One bet counts once: rows with ``duplicate_of`` are listed but left out."""
+    rows = [x for x in rows if not x.get("duplicate_of")]
     done = [x for x in rows if x["state"] in ("closed", "awaiting_exit")]
     live = [x for x in rows if x["state"] == "open"]
 
@@ -407,7 +436,7 @@ def today_summary(today: date | None = None) -> dict:
     counted = {x["journal_id"] for x in mine if x.get("journal_id") is not None}
     # a trade you took counts once, as yours — only when it is in "Your trades" (10 Dec 2026)
     yours = [x for x in mine if not x.get("duplicate_of")]
-    both = _totals(yours + [x for x in system if not (x.get("taken") and x["id"] in counted)])
+    both = _totals(yours + [x for x in system if not (x.get("taken") and x["id"] in counted)])      # ``taken`` = journal rows only
     for row in mine + system:      # an open trade still priced at an earlier day's bar
         row["stale"] = row["state"] == "open" and not row.get("live") and bool(row.get("at")) and str(row["at"])[:10] < today.isoformat()
     from backend.marketdata.live import feed, settings as live_settings

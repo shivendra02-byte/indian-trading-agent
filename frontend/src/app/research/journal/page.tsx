@@ -19,6 +19,7 @@ type Overview = {
     key: string;
     label: string;
     enabled: boolean;
+    live: boolean;
     page: string;
     kind: string;
     record: RStats;
@@ -41,7 +42,7 @@ export default function ResearchJournalPage() {
       .then((res) => {
         if (!alive) return;
         const r = res as Overview;
-        setOverview({ ...r, strategies: r.strategies.filter((s) => s.enabled) });   // retired ones stay out
+        setOverview({ ...r, strategies: r.strategies.filter((s) => s.enabled && !s.live) });   // live ones are in the Trade Journal
       })
       .catch((e) => toast.error(errorMessage(e, "Could not load research strategies")));
     return () => {
@@ -70,8 +71,8 @@ export default function ResearchJournalPage() {
       <div>
         <h1 className="text-xl font-semibold">Research Journal</h1>
         <p className="text-sm text-muted-foreground">
-          Every trade the research strategies would have taken since {overview?.live_start ?? "the research start"}.
-          Kept apart from the live Trade Journal.
+          Every trade the trend and cash research strategies would have taken since {overview?.live_start ?? "the research start"}.
+          All 19 research strategies, and the live ones, are in the Trade Journal.
         </p>
         <ShadowNote />
         <div className="mt-3"><DownloadJournals /></div>

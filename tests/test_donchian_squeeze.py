@@ -100,12 +100,12 @@ class SqueezeSignalTests(unittest.TestCase):
 
 
 class RegisteredTests(unittest.TestCase):
-    def test_registered_research_book_on_the_five_minis_alerts_off(self):
+    def test_registered_research_book_on_the_five_minis(self):
         from backend.research.registry import _entries
         self.assertIn("donchian_squeeze", _entries())
         p = rcfg.strategy("donchian_squeeze")
         self.assertEqual(p["instruments"], ["GOLDM", "SILVERM", "CRUDEOILM", "NATGASMINI", "ZINCMINI"])
-        self.assertFalse(p["alerts"]["enabled"])
+        self.assertTrue(p["alerts"]["enabled"])          # live since 30 Dec 2026
         self.assertIn("squeeze_pct", trend.GRID_KEYS["donchian_squeeze"])
 
 

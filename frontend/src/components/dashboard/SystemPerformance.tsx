@@ -176,7 +176,7 @@ export function SystemPerformance() {
           </div>
         </div>
         <CardDescription className="text-xs">
-          Closed paper trades you were alerted on. Shadow trades and your own trades are not included.
+          Closed paper trades you were alerted on. Research trades and your own trades are not included; a trade two strategies share counts once in the total.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

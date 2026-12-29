@@ -4,11 +4,11 @@ Three books, never mixed:
 
 * ``live`` — the paper trades you were told about; the same trades and ₹ as System performance
   (``system_performance.load``), with entry time, charges and, for options, the expiry and side;
-* ``shadow`` — closed journal trades of shadow strategies (scanned and tracked, never alerted), with
+* ``shadow`` — "Research" on the page: closed trades of the research strategies (tracked, never alerted), with
   same-signal duplicates counted once;
 * ``mine`` — My futures trades plus journal trades you marked Taken and closed with your own exit price.
 
-₹ are what each book stores: journal and trend books after charges, option spreads, momentum and your own
+₹ are what each book stores: journal, trend books and book strategies after charges, option spreads, momentum and your own
 trades before costs (``after_costs`` false; the page says so). The page does the arithmetic.
 """
 
@@ -55,7 +55,7 @@ def live_trades() -> list[dict]:
     from backend.journal.store import list_records
     from backend.momentum import book as momentum
     from backend.options import spreads
-    from backend.research.live_book import all_trades
+    from backend import live_trades
     out = [_journal(r) for r in list_records(f"decision IN ('approved', 'shortlisted') AND {CLOSED}", limit=100_000)
            if was_alerted(r)]
     spreads.ensure_table()
@@ -70,11 +70,11 @@ def live_trades() -> list[dict]:
                  exit_=p["exit_ts"], pnl=p["pnl_inr"], r=p.get("pnl_r"), reason=p.get("exit_reason"))
             for p in momentum.positions("closed")
             if p.get("exit_ts") and p.get("pnl_inr") is not None and momentum_row(p)["book"] == "momentum"]
-    names = {"trend_ewma": "EWMA 20/250 trend", "tsmom_metals": "Momentum, gold + silver"}
-    out += [_row(f"t{t['id']}", names[key], symbol=t["symbol"], setup=key, direction=t["direction"],
-                 entry=t.get("entry_ts") or t["entry_date"], exit_=t.get("exit_ts") or t["exit_date"], pnl=t["pnl_1r"],
-                 r=t.get("pnl_r"), reason=t.get("exit_reason"), after_costs=True)
-            for key, t in all_trades() if t["status"] == "closed" and t.get("exit_date") and t.get("pnl_1r") is not None]
+    # a trade two books of the same rules share is listed once, as in System performance's total
+    out += [_row(r["id"], r["label"], symbol=r["symbol"], setup=r["key"], direction=r["direction"], entry=r["entry_at"],
+                 exit_=r["exit_at"], pnl=r["pnl"], r=r["r"], reason=r["reason"], expiry=r["expiry"], option=r["option"], after_costs=True)
+            for r in live_trades.rows()
+            if r["status"] == "closed" and r["exit_date"] and r["pnl"] is not None and not r["duplicate_of"]]
     return out
 
 
@@ -84,7 +84,16 @@ def shadow_trades() -> list[dict]:
     from backend.routers.journal import shadow_clause
     cond, params = shadow_clause("shadow")
     recs = list_records(f"decision IN ('approved', 'shortlisted') AND {CLOSED} AND {cond}", params, limit=100_000)
-    return [_journal(r) for r in dedupe_same_trade(recs)]
+    out = [_journal(r) for r in dedupe_same_trade(recs)]
+    # 29 Dec 2026: the research strategies kept outside the trade journal too
+    from backend import groups
+    for key, name, source, ref, *_ in groups.STRATEGIES:
+        if source not in ("research", "books", "shadow_spreads") or groups.is_live(source, ref):
+            continue
+        out += [_row(f"g{key}{n}", name, symbol=t["symbol"], setup=key, direction=t["side"], entry=t["entry_date"], exit_=t["exit_date"],
+                     pnl=t["pnl"], r=t["r"], reason=t["reason"], option="spread" if source == "shadow_spreads" else None, after_costs=True)
+                for n, t in enumerate(groups.trades(key)) if t["status"] == "closed" and t["exit_date"] and t["pnl"] is not None]
+    return out
 
 
 def my_trades() -> list[dict]:

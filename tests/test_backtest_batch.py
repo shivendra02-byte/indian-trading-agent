@@ -65,7 +65,7 @@ class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
 
         def rule(key, start, end, split, progress):
             calls.append(key)
-            if key == "sector_leaders":
+            if key == "index_futures_proxy":
                 raise RuntimeError("not enough history")
             return [_trade(key, 1.0, "2026-02-02"), _trade(key, -1.0, "2026-04-02", shortlisted=False)], {"run_id": 3}
 
@@ -93,7 +93,7 @@ class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(cash["headline"]["trades"], 1)            # shortlisted only
         self.assertEqual(cash["all_signals"]["trades"], 2)
         self.assertEqual(cash["period"]["train"]["trades"], 1)
-        self.assertEqual(next(j for j in got["jobs"] if j["key"] == "sector_leaders")["status"], "error")
+        self.assertEqual(next(j for j in got["jobs"] if j["key"] == "index_futures_proxy")["status"], "error")
 
     def test_validation_and_restart_recovery(self):
         from backend.backtest import batch
@@ -112,7 +112,7 @@ class BatchRunTests(RetiredDec22On, IsolatedStateTestCase, unittest.TestCase):
     def test_covers_every_trading_setup(self):
         from backend.backtest import batch
         keys = {k for k, _ in batch.JOBS}
-        self.assertTrue({"sector_leaders", "stock_futures_proxy", "index_futures_proxy", "mcx",
+        self.assertTrue({"stock_futures_proxy", "index_futures_proxy", "mcx",
                          "option_spreads", "spreads_v2", "momentum"} <= keys)
         # 14 Dec 2026: retired books are no longer in the batch
         self.assertFalse(keys & batch.RETIRED)

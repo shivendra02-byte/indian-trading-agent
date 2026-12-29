@@ -24,6 +24,7 @@ def _entry(key: str) -> dict:
 @router.get("/")
 def research_overview():
     from backend.research.journal import last_runs, list_trades
+    from backend.research.live_book import live_from
     from backend.research.registry import all_entries
     from backend.research.stats import stats
     from backend.research import config as rcfg
@@ -32,7 +33,7 @@ def research_overview():
     for key, e in all_entries().items():
         rows = list_trades(key, limit=100_000) if e["kind"] == "trades" else []
         last = next((r for r in runs if r["strategy"] == key), None)
-        out.append({"key": key, "label": e["label"], "enabled": e["enabled"], "page": e["page"], "kind": e["kind"],
+        out.append({"key": key, "label": e["label"], "enabled": e["enabled"], "live": live_from(key) is not None, "page": e["page"], "kind": e["kind"],
                     "record": stats(rows) if rows else {"n": 0},
                     "open": sum(1 for r in rows if r["status"] == "open"),
                     "last_run": last})
@@ -44,13 +45,15 @@ def research_overview():
 @router.get("/journal")
 def research_journal(strategy: str | None = None, status: Literal["open", "closed"] | None = None,
                      limit: int = 1000, active_only: bool = False):
-    """``active_only`` leaves out trades of switched-off (retired) strategies (the page, 16 Dec 2026)."""
+    """``active_only`` (the page): research strategies that run now. Retired ones are left out (16 Dec 2026), and so are
+    the live ones, whose trades are in the Trade Journal under Live (29 Dec 2026)."""
     from backend.research.journal import list_trades
     from backend.research.stats import summary
     limit = min(max(limit, 1), 5000)
     if active_only:
         from backend.research.registry import all_entries
-        on = {k for k, e in all_entries().items() if e["enabled"]}
+        from backend.research.live_book import live_from
+        on = {k for k, e in all_entries().items() if e["enabled"] and not live_from(k)}
         rows = [r for r in list_trades(strategy, status, limit=100_000) if r["strategy"] in on][:limit]
     else:
         rows = list_trades(strategy, status, limit=limit)
