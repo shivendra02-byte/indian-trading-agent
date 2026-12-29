@@ -615,7 +615,7 @@ class RealBacktesterTests(IsolatedStateTestCase, unittest.TestCase):
         ensure_marketdata_tables()
 
     def test_trend(self):
-        daily = {s: market(i, 900, 0)[0] for i, s in enumerate(("GOLDM", "SILVERM", "CRUDEOILM"), 1)}
+        daily = {s: market(i, 900, 0)[0] for i, s in enumerate(("GOLDM", "SILVERM", "CRUDEOILM", "NATGASMINI"), 1)}
         from backend.research import trend
         with mock.patch.object(trend, "daily_bars", side_effect=lambda s: daily.get(s, [])):
             out = runner.run("trend_ewma", [{}, {"step_atr": 0.5}, {"target_r": None}], date(2024, 1, 1), date(2030, 1, 1))
