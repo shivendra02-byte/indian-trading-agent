@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { errorMessage, setupName } from "@/lib/utils";
+import { ReasonsCard, type Reasons } from "@/components/review/ReasonsCard";
 
 type Stats = {
   n: number;
@@ -67,6 +68,7 @@ type Expectation = {
   all_trackable: Stats | null;
 };
 type Summary = {
+  reasons?: Reasons; // 29 Dec 2026: older reports lack it
   retired_closes?: { n: number; pnl_r: number; pnl_rupees: number; by_setup: Record<string, number> };
   week_start: string;
   week_end: string;
@@ -679,6 +681,8 @@ export default function PostmortemPage() {
               </p>
             </CardContent>
           </Card>
+
+          <ReasonsCard reasons={s.reasons} />
 
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-sm">Trades</CardTitle></CardHeader>

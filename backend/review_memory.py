@@ -23,8 +23,9 @@ from backend.db import get_db
 
 EARLIER_WEEKS = 3
 SECTION_CHARS = 1800
-LIVE_SECTIONS = ("What went wrong", "Patterns", "Missed trades", "Proposed experiments")
-RESEARCH_SECTIONS = ("What to watch", "Proposed experiments")
+LIVE_SECTIONS = ("What went wrong", "Why trades lost", "Possible bugs", "Patterns",   # the first one until 28 Dec 2026
+                 "Missed trades", "Proposed experiments")
+RESEARCH_SECTIONS = ("Why trades lost", "Possible bugs", "What to watch", "Proposed experiments")
 
 _HEADING = re.compile(r"^##\s+(.+?)\s*$")
 
@@ -191,5 +192,5 @@ INSTRUCTIONS = (
 )
 
 
-def block(mem: dict, cap: int = 12000) -> str:
+def block(mem: dict, cap: int = 16000) -> str:
     return f"MEMORY (JSON):\n{json.dumps(mem, default=str)[:cap]}\n"

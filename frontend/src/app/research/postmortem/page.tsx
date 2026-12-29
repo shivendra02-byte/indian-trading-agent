@@ -8,6 +8,7 @@ import { getResearchPostmortem, getResearchPostmortems, researchPostmortemFileUr
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ReasonsCard, type Reasons } from "@/components/review/ReasonsCard";
 import { errorMessage } from "@/lib/utils";
 import { ShadowNote, StatsTable, type RStats } from "@/components/research/shared";
 
@@ -17,6 +18,7 @@ type Report = ReportRow & {
   ai_review: string | null;
   summary: {
     closed_this_week: number;
+    reasons?: Reasons;
     strategies: Record<string, {
       label: string;
       enabled?: boolean;
@@ -136,6 +138,7 @@ export default function ResearchPostmortemPage() {
           </CardContent>
         </Card>
       )}
+      <ReasonsCard reasons={report?.summary?.reasons} names={Object.fromEntries(Object.entries(report?.summary?.strategies ?? {}).map(([k, v]) => [k, v.label]))} />
     </div>
   );
 }

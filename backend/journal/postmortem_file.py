@@ -126,6 +126,7 @@ def postmortem_sheets(item: dict) -> list[tuple[str, list[list]]]:
         ("Your trades vs system", kv_sheet(s.get("your_trades_vs_system") or {})),
         ("Adherence", kv_sheet(s.get("adherence") or {})),
         ("Trades", trades),
+        *reasons_sheets(s.get("reasons")),
     ]
 
 
@@ -139,7 +140,31 @@ def research_sheets(item: dict) -> list[tuple[str, list[list]]]:
             if isinstance(st, dict) and "n" in st:
                 strat.append([key, period, *_stat_cells(st)])
     return [("Review", review_sheet(header, item.get("ai_review"))), ("Strategies", strat),
-            ("Details", kv_sheet({k: v for k, v in s.items()}))]
+            ("Details", kv_sheet({k: v for k, v in s.items() if k != "reasons"})), *reasons_sheets(s.get("reasons"))]
+
+
+def reasons_sheets(r: dict | None) -> list[tuple[str, list[list]]]:
+    """Why trades won and lost, and the running list (29 Dec 2026); older reports have none."""
+    r = r or {}
+    if r.get("error") or not r:
+        return []
+    rows = [["Setup or book", "Trades from", "Weeks combined", "What", "Value", "Trades", "Avg R", "Total R", "Avg R of the rest", "Beyond luck"]]
+    for part in ("setups", "combined"):
+        for name, g in (r.get(part) or {}).items():
+            for source, h in ((g.get("from"), g), (f"backtest #{(g.get('backtest') or {}).get('run_id')}", g.get("backtest") or {})):
+                if not h.get("n"):
+                    continue
+                weeks = g.get("weeks") if h is g else None
+                rows.append([name, source, weeks, "All trades", "enough to review" if h.get("enough") else "too few to review", h["n"], h.get("avg_r"), h.get("total_r")])
+                for kind in ("won", "lost"):
+                    rows += [[name, source, weeks, f"How they {kind}", x["label"], x["n"], None, x["total_r"]] for x in h.get(kind) or []]
+                rows += [[name, source, weeks, f["label"], f["value"], f["n"], f["avg_r"], f["total_r"], f["rest_avg_r"], "yes" if f["clear"] else "no"]
+                         for f in h.get("findings") or []]
+    led = r.get("ledger") or {}
+    weekly = [["Loss reason", "Trades", "Total R", "Weeks it showed", "This week", "Share of losses, last 4 weeks %", "Share before %"]]
+    weekly += [[c["label"], c["n"], c["total_r"], c["weeks_seen"], c["this_week"], c["share_last_4_weeks_pct"], c["share_before_pct"]] for c in led.get("causes") or []]
+    bugs = [["Possible bug", "Trades", "Examples"], *[[o["what"], o["n"], "; ".join(o["examples"])] for o in r.get("odd_data") or []]]
+    return [("Why won and lost", rows), ("Loss reasons", weekly), ("Possible bugs", bugs)]
 
 
 def _write(name: str, sheets: list[tuple[str, list[list]]]) -> str:
