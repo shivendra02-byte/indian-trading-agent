@@ -15,19 +15,20 @@ _J, _R, _B, _S, _V = "journal", "research", "books", "spreads", "shadow_spreads"
 STRATEGIES: tuple[tuple, ...] = (
     ("trend_ewma", "EWMA trend, buys only", _R, "trend_ewma", "/research/trend", "Trend Book"),
     ("tsmom_metals", "Gold and silver momentum", _R, "tsmom_metals", "/research/trend", "Trend Book"),
-    ("ewma_base_metals", "EWMA with zinc and copper", _R, "ewma_base_metals", "/research/trend", "Trend Book"),
-    ("tsmom_metals_stop3", "Gold and silver momentum, 3 ATR stop", _R, "tsmom_metals_stop3", "/research/trend", "Trend Book"),
-    ("ewma_micro", "EWMA in micro contracts", _R, "ewma_micro", "/research/trend", "Trend Book"),
     ("option_spreads", "Option spreads", _S, None, "/option-spreads", "Option Spreads page"),
     ("panic_quiet", "Panic low, very quiet retest", _B, "panic_quiet", "/books", "Strategy from Books"),
     ("sweep", "Liquidity sweep", _J, ("sweep_range",), "/hourly-scan", "here: Liquidity sweep 1H"),
     ("donchian_1h", "Donchian 20/10-day, buys", _R, "donchian_1h", "/research/trend", "Trend Book"),
-    ("iron_butterfly_3_12", "Iron butterfly, 3 to 12 days", _B, "iron_butterfly_3_12", "/books", "Strategy from Books"),
     ("iron_butterfly", "Iron butterfly", _B, "iron_butterfly", "/books", "Strategy from Books"),
     ("breakout", "Breakout and breakdown, 20 bars", _J, ("breakout",), "/hourly-scan", "here: index futures 1H; MCX in Backtest every setup"),
     ("donchian_squeeze", "Donchian squeeze breakout", _R, "donchian_squeeze", "/research/trend", "Trend Book"),
-    ("ewma_both", "EWMA, buys and sells", _R, "ewma_both", "/research/trend", "Trend Book"),
     ("breakout_tight", "Tight breakout, then a dip", _B, "breakout_tight", "/books", "Strategy from Books"),
+    # Copies of a live strategy with one setting changed, to compare with it (moved out of live on 29 Dec 2026)
+    ("ewma_base_metals", "EWMA with zinc and copper", _R, "ewma_base_metals", "/research/trend", "Trend Book"),
+    ("tsmom_metals_stop3", "Gold and silver momentum, 3 ATR stop", _R, "tsmom_metals_stop3", "/research/trend", "Trend Book"),
+    ("ewma_micro", "EWMA in micro contracts", _R, "ewma_micro", "/research/trend", "Trend Book"),
+    ("iron_butterfly_3_12", "Iron butterfly, 3 to 12 days", _B, "iron_butterfly_3_12", "/books", "Strategy from Books"),
+    ("ewma_both", "EWMA, buys and sells", _R, "ewma_both", "/research/trend", "Trend Book"),
     ("panic_retest", "Panic low, then a quiet retest", _B, "panic_retest", "/books", "Strategy from Books"),
     ("spreads_2h", "Option spreads, 2H with daily check", _V, "v2_2h_daily", "/option-spreads", "Option Spreads page"),
     ("breakout_10", "10-bar breakout", _J, ("breakout_10",), "/hourly-scan", "here: stock and index futures 1H; MCX in Backtest every setup"),
@@ -48,7 +49,7 @@ STRATEGIES: tuple[tuple, ...] = (
     ("expansion_breakout", "Expansion breakout (MCX)", _J, ("expansion_breakout",), "/hourly-scan", "MCX in Backtest every setup"),
     ("reversal", "Trend reversal", _J, ("reversal",), "/hourly-scan", "no backtest"),
 )
-# Live copies whose settings are versions of another strategy's Auto-Tune test
+# Copies: their settings are versions of the original's Auto-Tune test
 TUNED_WITH = {"ewma_base_metals": "trend_ewma", "ewma_both": "trend_ewma", "ewma_micro": "trend_ewma",
               "tsmom_metals_stop3": "tsmom_metals", "iron_butterfly_3_12": "iron_butterfly"}
 _TUNE_KEY = {"sweep": "sweep_range", "breakout": "mcx_breakout"}

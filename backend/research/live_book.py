@@ -1,4 +1,4 @@
-"""Research strategies that are live paper books (17 Dec 2026, "make EWMA 20/250 live"; eight since 29 Dec 2026).
+"""Research strategies that are live paper books (17 Dec 2026, "make EWMA 20/250 live"; four since 29 Dec 2026).
 
 A strategy with ``live: {enabled: true, from: <day>}`` in config/research.yaml still runs, is stored
 (``research_trades``) and alerts exactly as before; its trades are also counted in Today's P&L, the weekly
@@ -18,12 +18,9 @@ from __future__ import annotations
 # The order decides which book keeps a shared trade; registry.py runs them in this order too.
 LABELS = {"trend_ewma": "EWMA 20/250 trend",
           "tsmom_metals": "Time-series momentum, gold + silver",   # live 21 Dec 2026
-          "donchian_squeeze": "Donchian squeeze breakout",         # these six live from 30 Dec 2026
-          "ewma_micro": "EWMA in micro contracts",
-          "ewma_both": "EWMA, buys and sells",
-          "ewma_base_metals": "EWMA with zinc and copper",
-          "tsmom_metals_stop3": "Gold + silver momentum, 3 ATR stop",
+          "donchian_squeeze": "Donchian squeeze breakout",         # these two live from 30 Dec 2026
           "donchian_1h": "Donchian 20/10-day, 1H bars"}
+# Copies (EWMA both sides / zinc and copper / micro contracts, momentum with a 3 ATR stop) are research: no second alert
 # trend_4h was live 21–23 Dec 2026; research only again since (failed its backtest bar)
 
 

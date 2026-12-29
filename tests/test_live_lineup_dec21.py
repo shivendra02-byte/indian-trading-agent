@@ -78,12 +78,11 @@ class ResearchBooksTests(unittest.TestCase):
     def test_live_research_books(self):
         from backend.research import config as rcfg
         from backend.research.live_book import LABELS, live_from
-        self.assertEqual(set(LABELS), {"trend_ewma", "tsmom_metals", "donchian_squeeze", "ewma_micro", "ewma_both", "ewma_base_metals",
-                                       "tsmom_metals_stop3", "donchian_1h"})       # the last six since 30 Dec 2026
+        self.assertEqual(set(LABELS), {"trend_ewma", "tsmom_metals", "donchian_squeeze", "donchian_1h"})       # the last two since 30 Dec 2026
         for key in LABELS:
             self.assertTrue(live_from(key), key)
             self.assertTrue(rcfg.strategy(key)["alerts"]["enabled"], key)
-        for key in ("tsmom", "trend_portfolio", "ewma_long", "ma_cross_1h", "trend_4h"):
+        for key in ("tsmom", "trend_portfolio", "ewma_long", "ewma_both", "ewma_base_metals", "ewma_micro", "tsmom_metals_stop3", "ma_cross_1h", "trend_4h"):
             self.assertFalse((rcfg.strategy(key).get("alerts") or {}).get("enabled"), key)
             self.assertIsNone(live_from(key), key)
 

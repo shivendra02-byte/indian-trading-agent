@@ -24,8 +24,9 @@ def load() -> dict:
     key = (str(path), path.stat().st_mtime)
     if _cache["key"] != key:
         data = yaml.safe_load(path.read_text())
-        # a test copy (28 Dec 2026): the settings of ``copy_of`` with a few changed, its own journal and account
-        data["strategies"] = {k: {**data["strategies"][s["copy_of"]], **s} if s.get("copy_of") else s
+        # a test copy (28 Dec 2026): the settings of ``copy_of`` with a few changed, its own journal and account.
+        # ``live`` is never inherited: a copy is research unless it says so itself.
+        data["strategies"] = {k: {**data["strategies"][s["copy_of"]], "live": None, **s} if s.get("copy_of") else s
                               for k, s in data["strategies"].items()}
         _cache.update(key=key, data=data)
     return copy.deepcopy(_cache["data"])

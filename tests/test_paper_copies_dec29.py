@@ -12,7 +12,7 @@ class CopyTests(unittest.TestCase):
     def test_trend_copies_change_one_thing(self):
         from backend.research import config as rcfg
         from backend.research.exposure import comparison_copies
-        from backend.research.live_book import LABELS
+        from backend.research.live_book import LABELS, live_from
         from backend.research.registry import all_entries
         for key, base, change in (
                 ("ewma_base_metals", "trend_ewma",
@@ -23,8 +23,9 @@ class CopyTests(unittest.TestCase):
             diff = {k: copy.get(k) for k in (set(copy) | set(live)) - own if copy.get(k) != live.get(k)}
             self.assertEqual(diff, change, key)
             self.assertEqual(copy["compare_to"], base)
-            self.assertTrue(copy["alerts"]["enabled"] and copy["live"]["enabled"])       # live since 30 Dec 2026
-            self.assertIn(key, LABELS)
+            self.assertFalse(copy["alerts"]["enabled"])       # research: no alerts, not in the live totals
+            self.assertIsNone(live_from(key))
+            self.assertNotIn(key, LABELS)
             self.assertIn(key, comparison_copies())
             self.assertTrue(all_entries()[key]["enabled"])
 

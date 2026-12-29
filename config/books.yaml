@@ -166,7 +166,6 @@ strategies:
     max_range_atr: 6
     min_body: 0.7
   iron_butterfly_3_12:             # 29 Dec 2026: 116 trades +21.7R, biggest drop 7.8R, against 102 +15.4R, 11.0R (Auto-Tune run 7)
-    live: {from: "2026-12-30"}
     copy_of: iron_butterfly
     label: Iron butterfly, expiry 3 to 12 days away (test copy)
     note: "Test copy of the iron butterfly: a wider choice of expiry, for more trades."

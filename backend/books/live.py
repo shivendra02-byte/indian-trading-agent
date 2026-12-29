@@ -9,8 +9,8 @@ from __future__ import annotations
 from backend.books import config as bcfg, journal
 from backend.db import get_db
 
-LABELS = {"iron_butterfly": "Iron butterfly", "iron_butterfly_3_12": "Iron butterfly, 3 to 12 days",
-          "panic_quiet": "Panic low, very quiet retest", "breakout_tight": "Tight breakout, then a dip"}
+LABELS = {"iron_butterfly": "Iron butterfly", "panic_quiet": "Panic low, very quiet retest",
+          "breakout_tight": "Tight breakout, then a dip"}
 
 
 def live_from(key: str) -> str | None:

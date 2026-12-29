@@ -1,4 +1,4 @@
-"""29 Dec 2026: only two groups, live (15 strategies) and research (19); four strategies switched off."""
+"""29 Dec 2026: only two groups, live (10 strategies) and research (24); four strategies switched off."""
 
 from __future__ import annotations
 
@@ -9,8 +9,27 @@ from unittest import mock
 from backend import groups
 from tests._support import IsolatedStateTestCase
 
-LIVE = {"trend_ewma", "tsmom_metals", "ewma_base_metals", "tsmom_metals_stop3", "ewma_micro", "option_spreads", "panic_quiet", "sweep",
-        "donchian_1h", "iron_butterfly_3_12", "iron_butterfly", "breakout", "donchian_squeeze", "ewma_both", "breakout_tight"}
+LIVE = {"trend_ewma", "tsmom_metals", "option_spreads", "panic_quiet", "sweep", "donchian_1h", "iron_butterfly", "breakout",
+        "donchian_squeeze", "breakout_tight"}
+COPIES = {"ewma_both": "EWMA, buys and sells", "ewma_micro": "EWMA in micro contracts", "ewma_base_metals": "EWMA with zinc and copper"}
+
+
+def copies_live(case):
+    """Switch the EWMA copies and the second butterfly live again: a copy that goes live must never count or alert twice."""
+    from backend.books import config as bcfg, live
+    from backend.research import config as rcfg
+    from backend.research.live_book import LABELS
+    data = rcfg.load()
+    for key in COPIES:
+        data["strategies"][key].update(alerts={"enabled": True, "from": "2026-12-30"}, live={"enabled": True, "from": "2026-12-30"})
+    rcfg.set_override(data)
+    case.addCleanup(rcfg.set_override, None)
+    books = bcfg.load()
+    books["strategies"]["iron_butterfly_3_12"]["live"] = {"from": "2026-12-30"}
+    for p in (mock.patch.dict(LABELS, COPIES), mock.patch.dict(live.LABELS, {"iron_butterfly_3_12": "Iron butterfly, 3 to 12 days"}),
+              mock.patch.object(bcfg, "load", return_value=books)):
+        p.start()
+        case.addCleanup(p.stop)
 
 
 def gold(entry="2026-12-30", **kw):
@@ -29,12 +48,12 @@ def book_trade(key, symbol="NIFTY", day="2026-12-30", **out):
 
 
 class GroupTests(IsolatedStateTestCase, unittest.TestCase):
-    def test_fifteen_live_nineteen_research(self):
+    def test_ten_live_twenty_four_research(self):
         o = groups.overview()
         self.assertEqual({s["key"] for s in o["live"]}, LIVE)
-        self.assertEqual((len(o["live"]), len(o["research"])), (15, 19))
+        self.assertEqual((len(o["live"]), len(o["research"])), (10, 24))
         self.assertTrue(all(s["tune"] for s in o["live"]))                  # every live strategy can be tuned
-        self.assertFalse(any(s["tune"] for s in o["research"]))             # and only those
+        self.assertEqual({s["key"] for s in o["research"] if s["tune"]}, set(groups.TUNED_WITH))   # copies: as versions of the original
         for s in o["live"] + o["research"]:
             self.assertNotIn("error", s)
             self.assertEqual(groups.trades(s["key"]), [])
@@ -52,7 +71,7 @@ class GroupTests(IsolatedStateTestCase, unittest.TestCase):
         from tests._support import fresh_test_client, login
         with fresh_test_client() as client:
             login(client)
-            self.assertEqual(len(client.get("/api/journal/strategies").json()["live"]), 15)
+            self.assertEqual(len(client.get("/api/journal/strategies").json()["live"]), 10)
             self.assertEqual(client.get("/api/journal/strategies/sweep").json(), {"key": "sweep", "total": 0, "trades": []})
             self.assertEqual(client.get("/api/journal/strategies/nope").status_code, 404)
 
@@ -84,6 +103,7 @@ class GroupTests(IsolatedStateTestCase, unittest.TestCase):
 class SharedTradeTests(IsolatedStateTestCase, unittest.TestCase):
     def setUp(self):
         super().setUp()
+        copies_live(self)
         from backend.research.journal import sync
         sync("trend_ewma", [gold()], "2026-11-27")
         sync("ewma_both", [gold(), gold(symbol="NIFTY", direction="short", stop=105.0)], "2026-11-27")
@@ -128,10 +148,30 @@ class SharedTradeTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("28 micro lot(s) — risk ₹9,900 (1.0%", _risk_line("GOLDM", 3500, 28, 10, 10000, 1_000_000, 9900))
 
 
+class CopiesAreResearchTests(IsolatedStateTestCase, unittest.TestCase):
+    def test_a_copy_is_silent_and_outside_the_live_totals(self):
+        from backend import system_performance, trade_history
+        from backend.books import live
+        from backend.pnl_today import today_summary
+        from backend.research import config as rcfg
+        from backend.research.journal import sync
+        for key in ("ewma_both", "ewma_base_metals", "ewma_micro", "tsmom_metals_stop3"):
+            sync(key, [gold(), gold(symbol="SILVERM", status="closed", exit_date="2026-12-31", exit_price=105.0, exit_reason="target")], "2026-11-27")
+            self.assertFalse(rcfg.strategy(key)["alerts"]["enabled"])
+        book_trade("iron_butterfly_3_12")
+        self.assertEqual(live.notify(lambda t: "sent")["sent"], 0)
+        self.assertEqual(today_summary(date(2026, 12, 31))["system"]["rows"], [])
+        self.assertEqual([b["open"] for b in system_performance.performance()["books"]], [0])
+        self.assertEqual(trade_history.history("live")["trades"], [])
+        self.assertEqual(len(trade_history.history("shadow")["trades"]), 4)
+        self.assertEqual(len(groups.trades("ewma_both")), 2)                # still recorded
+
+
 class BooksLiveTests(IsolatedStateTestCase, unittest.TestCase):
     def test_alerts_once_and_a_shared_butterfly_counts_once(self):
         from backend.books import journal, live
         from backend.pnl_today import today_summary
+        copies_live(self)
         first = book_trade("iron_butterfly")
         book_trade("iron_butterfly_3_12")
         book_trade("calendar_spread")                       # research: silent

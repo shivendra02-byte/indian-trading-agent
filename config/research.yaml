@@ -232,15 +232,9 @@ strategies:
     short_enabled: true
     warmup_bars: 300
     max_gap_days: 10
-    alerts:                        # 29 Dec 2026 (asked): one of the 15 live strategies
-      enabled: true
-      from: "2026-12-30"
-      stop_move_r: 0.25
-    live:                          # Today's P&L, weekly review and System performance, in rupees at 1% risk
-      enabled: true
-      from: "2026-12-30"
+    alerts: {enabled: false, from: "2026-12-30", stop_move_r: 0.25}   # research (29 Dec 2026): a copy, no alerts, not in the live totals
 
-  # Copies of the two live books (29 Dec 2026, asked; Auto-Tune run 9, 2018-2026 after costs), live from 30 Dec 2026.
+  # Copies of the two live books (29 Dec 2026, asked; Auto-Tune run 9, 2018-2026 after costs), research only.
   # Both were picked after seeing the results, so judge them on trades entered from 2026-12-30 against the live book.
   # With zinc and copper: 125 trades +39.7R, biggest drop 6.7R, against 81 +31.9R, 7.8R. The extra trades lost 1.8R before
   # 2023 and made 9.6R since. 3 ATR first stop: 246 trades +41.4R, 8.0R, against 207 +27.0R, 5.3R.
@@ -262,13 +256,7 @@ strategies:
     short_enabled: false
     warmup_bars: 300
     max_gap_days: 10
-    alerts:                        # 29 Dec 2026 (asked): one of the 15 live strategies
-      enabled: true
-      from: "2026-12-30"
-      stop_move_r: 0.25
-    live:                          # Today's P&L, weekly review and System performance, in rupees at 1% risk
-      enabled: true
-      from: "2026-12-30"
+    alerts: {enabled: false, from: "2026-12-30", stop_move_r: 0.25}   # research (29 Dec 2026): a copy, no alerts, not in the live totals
 
   tsmom_metals_stop3:
     enabled: true
@@ -290,17 +278,11 @@ strategies:
     warmup_bars: 150
     max_gap_days: 10
     trail: {timeframe: 2h, atr_period: 14, atr_mult: 3.0, start_r: 1.0}
-    alerts:                        # 29 Dec 2026 (asked): one of the 15 live strategies
-      enabled: true
-      from: "2026-12-30"
-      stop_move_r: 0.25
-    live:                          # Today's P&L, weekly review and System performance, in rupees at 1% risk
-      enabled: true
-      from: "2026-12-30"
+    alerts: {enabled: false, from: "2026-12-30", stop_move_r: 0.25}   # research (29 Dec 2026): a copy, no alerts, not in the live totals
 
   # The EWMA 20/250 book on gold and silver in MCX micro contracts (asked 18 Dec 2026, long and short):
   # same rules as trend_ewma on the daily chart, but sized in the smallest contract so a trade risks about
-  # 1% of capital. R here = rupees after costs ÷ 1% of capital. Live from 30 Dec 2026.
+  # 1% of capital. R here = rupees after costs ÷ 1% of capital. Research only: a copy of the EWMA book.
   ewma_micro:
     enabled: true
     label: "Trend book — EWMA 20/250 on MCX daily, gold / silver micro contracts (long and short)"
@@ -329,13 +311,7 @@ strategies:
         GOLDM: {name: GOLDPETAL, value_per_point: 0.1}
         SILVERM: {name: SILVERMIC, value_per_point: 1.0}
       max_lot_risk_pct: 2.0          # when one micro lot risks more than 1R: take 1 lot up to this % of capital, else skip
-    alerts:                        # 29 Dec 2026 (asked): one of the 15 live strategies
-      enabled: true
-      from: "2026-12-30"
-      stop_move_r: 0.25
-    live:                          # Today's P&L, weekly review and System performance, in rupees at 1% risk
-      enabled: true
-      from: "2026-12-30"
+    alerts: {enabled: false, from: "2026-12-30", stop_move_r: 0.25}   # research (29 Dec 2026): a copy, no alerts, not in the live totals
 
   # Time-series momentum (Moskowitz et al.; Sepp & Lucic's best M = L = 10): the sign of each of
   # the last M blocks of L days of volatility-scaled returns, averaged; rebalanced weekly.
@@ -420,7 +396,7 @@ strategies:
     short_enabled: true
     warmup_bars: 120
     max_gap_days: 10               # 15 Dec 2026: no trade is carried over a longer hole in the price history
-    alerts:                        # 29 Dec 2026 (asked): one of the 15 live strategies
+    alerts:                        # 29 Dec 2026 (asked): one of the 10 live strategies
       enabled: true
       from: "2026-12-30"
       stop_move_r: 0.25
@@ -548,7 +524,7 @@ strategies:
     short_enabled: false           # 28 Dec 2026: buys only (2018-2026 sells lost 21R, buys made 94R, most of it in 2025; chosen after seeing that)
     max_gap_days: 10               # no trade is carried over a longer hole in the price history
     journal_from: "2026-12-15"
-    alerts:                        # 29 Dec 2026 (asked): one of the 15 live strategies
+    alerts:                        # 29 Dec 2026 (asked): one of the 10 live strategies
       enabled: true
       from: "2026-12-30"
       stop_move_r: 0.25

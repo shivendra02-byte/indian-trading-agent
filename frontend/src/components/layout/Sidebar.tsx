@@ -72,7 +72,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/research/trend", label: "Trend Book", icon: Activity, hint: "EWMA, gold / silver, Donchian" },
       { href: "/option-spreads", label: "Option Spreads", icon: Scale, hint: "NIFTY / SENSEX / BANKNIFTY spreads" },
-      { href: "/books", label: "Strategy from Books", icon: Library, hint: "4 live, 2 research" },
+      { href: "/books", label: "Strategy from Books", icon: Library, hint: "3 live, 3 research" },
       { href: "/hourly-scan", label: "Futures & MCX", icon: Radar, hint: "Sweep and breakout live, rest research" },
       { href: "/my-trades", label: "My Futures Trades", icon: Crosshair, hint: "Your trades with a trailing stop" },
     ],

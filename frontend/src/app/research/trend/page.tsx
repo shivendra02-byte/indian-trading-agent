@@ -40,7 +40,7 @@ export default function ResearchTrendPage() {
           Lucic, &quot;The Science and Practice of Trend-Following Systems&quot; (2026).
         </p>
       </div>
-      <h2 className="text-lg font-semibold">Live: 8 strategies, with Telegram alerts</h2>
+      <h2 className="text-lg font-semibold">Live: 4 strategies, with Telegram alerts</h2>
       <StrategyPanel
         strategy="trend_ewma"
         description="Buy when the 20-day EWMA is above the 250-day EWMA by a buffer of ATR, on gold, silver, crude and natural gas. Entry at the next day's open; stop 5 ATR (1R), trailing behind each close; target 3R. Stop and target are checked on every hourly bar. Buys only since 28 Dec 2026: sells and the indices lost in the past test. Expect a low win rate and a few large winners. Results are in rupees at 1% risk, not one lot; every alert gives the rupee risk of one lot so you decide the size."
@@ -55,24 +55,6 @@ export default function ResearchTrendPage() {
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <StrategyPanel
-        strategy="ewma_base_metals"
-        description="The EWMA book with zinc and copper added. Past test 2018 to 2026 after costs: 125 trades, +39.7R, against 81 trades, +31.9R; the extra trades lost before 2023. A trade the EWMA book above also has is alerted and counted once, there."
-        gridKeys={["fast", "slow", "entry_buffer_atr", "stop_atr", "trail_atr"]}
-        extra={(d) => <AlertList alerts={d.status?.alerts} />}
-      />
-      <StrategyPanel
-        strategy="tsmom_metals_stop3"
-        description="The gold and silver momentum book with its first stop 3 ATR away instead of 5. Past test 2018 to 2026 after costs: 246 trades, +41.4R with a largest drop of 8.0R, against 207 trades, +27.0R and 5.3R. A trade that book also has is alerted and counted once, there."
-        gridKeys={["blocks", "block_days", "entry_threshold", "stop_atr", "trail_atr"]}
-        extra={(d) => <AlertList alerts={d.status?.alerts} />}
-      />
-      <StrategyPanel
-        strategy="ewma_micro"
-        description="The EWMA 20/250 rules on the MCX daily chart for gold and silver, long and short, traded in the smallest contracts (GOLDPETAL, SILVERMIC) instead of GOLDM / SILVERM: one mini lot risks 25–43% of ₹10 lakh at the 5 ATR stop, a micro lot a small fraction of that. Lots = 1% of capital ÷ one micro lot's risk (one lot up to 2% when even one is over 1%, else the trade is skipped). Signals and prices come from the mini contracts' continuous daily series; MCX costs and monthly rolls. R here = rupees ÷ 1% of capital. A trade the EWMA book above also has is alerted and counted once, there."
-        gridKeys={["fast", "slow", "stop_atr", "trail_atr"]}
-        extra={(d) => <AlertList alerts={d.status?.alerts} />}
-      />
-      <StrategyPanel
         strategy="donchian_1h"
         description="The classic 20/10-day channel breakout on the MCX minis, rules only and buys only since 28 Dec 2026 (sells lost in the past test): a 1H close above the previous 20 sessions' high enters at the next 1H open. Fixed stop 2 × the 20-day ATR (1R); exit at the next open after a 1H close beyond the previous 10 sessions' opposite extreme. No target, trail, pyramiding or time stop. Compare it with the squeeze breakout: does the filter add anything?"
         gridKeys={["entry_days", "exit_days", "stop_atr"]}
@@ -84,11 +66,26 @@ export default function ResearchTrendPage() {
         gridKeys={["squeeze_pct", "channel_days", "target_r", "stop_atr"]}
         extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
+      <h2 className="text-lg font-semibold">Copies being compared (research, no alerts)</h2>
+      <StrategyPanel
+        strategy="ewma_base_metals"
+        description="The EWMA book with zinc and copper added. Past test 2018 to 2026 after costs: 125 trades, +39.7R, against 81 trades, +31.9R; the extra trades lost before 2023."
+        gridKeys={["fast", "slow", "entry_buffer_atr", "stop_atr", "trail_atr"]}
+      />
+      <StrategyPanel
+        strategy="tsmom_metals_stop3"
+        description="The gold and silver momentum book with its first stop 3 ATR away instead of 5. Past test 2018 to 2026 after costs: 246 trades, +41.4R with a largest drop of 8.0R, against 207 trades, +27.0R and 5.3R."
+        gridKeys={["blocks", "block_days", "entry_threshold", "stop_atr", "trail_atr"]}
+      />
+      <StrategyPanel
+        strategy="ewma_micro"
+        description="The EWMA 20/250 rules on the MCX daily chart for gold and silver, long and short, traded in the smallest contracts (GOLDPETAL, SILVERMIC) instead of GOLDM / SILVERM: one mini lot risks 25–43% of ₹10 lakh at the 5 ATR stop, a micro lot a small fraction of that. Lots = 1% of capital ÷ one micro lot's risk (one lot up to 2% when even one is over 1%, else the trade is skipped). Signals and prices come from the mini contracts' continuous daily series; MCX costs and monthly rolls. R here = rupees ÷ 1% of capital."
+        gridKeys={["fast", "slow", "stop_atr", "trail_atr"]}
+      />
       <StrategyPanel
         strategy="ewma_both"
-        description="The EWMA rules as they were before 28 Dec 2026: buys and sells, with NIFTY and BANKNIFTY. A trade the EWMA book above also has is alerted and counted once, there; this one adds the sells and the index trades. Sells lost in the past test."
+        description="The EWMA rules as they were before 28 Dec 2026: buys and sells, with NIFTY and BANKNIFTY. Kept to check that leaving out the sells and the index trades was right. Sells lost in the past test."
         gridKeys={["fast", "slow", "entry_buffer_atr", "trail_atr"]}
-        extra={(d) => <AlertList alerts={d.status?.alerts} />}
       />
       <h2 className="text-lg font-semibold">Research and backtests</h2>
       <StrategyPanel
