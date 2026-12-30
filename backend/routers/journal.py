@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.journal import postmortem
+from backend.journal.dedupe import mark_repeats
 from backend.journal.learning import report
 from backend.journal.store import list_records, set_user_action, set_user_qty
 from backend.journal.tracker import track_open_records
@@ -101,7 +102,7 @@ def journal(
     if cond:
         clauses.append(cond)
         params.extend(extra)
-    rows = list_records(" AND ".join(clauses) or "1=1", tuple(params), limit=limit)
+    rows = mark_repeats(list_records(" AND ".join(clauses) or "1=1", tuple(params), limit=limit))
     return {"count": len(rows), "records": rows}
 
 

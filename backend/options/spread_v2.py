@@ -1235,6 +1235,19 @@ def _net(sp: dict, val: float, prices: dict | None, p: dict, cfg: dict) -> tuple
     return res, {**extra, "cost_points": cost, "gross_points": p["pnl_points"]}
 
 
+def with_open_result(rows: list[dict]) -> list[dict]:
+    """Open research spreads with their result at the last check, after costs (as if closed there):
+    ``open_r`` / ``open_inr``, None before the first check. Display only, nothing is stored."""
+    from backend.options import spreads as live
+    cfg, out = settings(), []
+    for sp in rows:
+        val, res = sp.get("last_value"), {}
+        if val is not None and sp.get("credit") and sp.get("lots"):
+            res, _ = _net(sp, val, None, live.pnl(sp, val, cfg), cfg)
+        out.append({**sp, "open_r": res.get("pnl_r"), "open_inr": res.get("pnl_inr")})
+    return out
+
+
 def restate_after_costs() -> int:
     """Closed shadow spreads stored before costs (until 23 Dec 2026) → after costs, once each."""
     cfg, done = settings(), 0

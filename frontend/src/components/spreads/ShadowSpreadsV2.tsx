@@ -24,6 +24,10 @@ type Row = {
   credit: number | null;
   width: number | null;
   lots: number | null;
+  legs: { side: string; strike: number; type: string; price: number }[] | null;
+  last_check_at?: string | null;
+  open_r?: number | null;     // open spreads: result at the last check, after costs
+  open_inr?: number | null;
   regime: string | null;
   decision: string;
   panel_decision: string | null;
@@ -34,6 +38,20 @@ type Row = {
   pnl_inr: number | null;
   extra?: { daily_regime?: string; iv?: number; rv?: number; iv_rv?: number; skew?: number; size_mult?: number } | null;
 };
+
+function Result({ r, inr, open }: { r?: number | null; inr?: number | null; open: boolean }) {
+  const tone = r == null || r === 0 ? "" : r < 0 ? "text-red-600" : "text-green-600";
+  return (
+    <>
+      <td className={`px-2 py-1 whitespace-nowrap ${tone}`}>{r ?? "—"}</td>
+      <td className={`px-2 py-1 whitespace-nowrap ${tone}`}>
+        {inr == null ? "—" : Math.round(inr).toLocaleString("en-IN")}
+        {open && inr != null && <span className="block text-muted-foreground">at last check</span>}
+      </td>
+    </>
+  );
+}
+
 type S = { trades: number; win_rate?: number; avg_r?: number; profit_factor?: number | null; max_drawdown_r?: number; total_inr?: number };
 type Status = {
   enabled: boolean;
@@ -403,7 +421,7 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
               <table className="w-full">
                 <thead className="bg-muted/50 text-left">
                   <tr>
-                    {["Signal", "Book", "Index", "Spread", "Expiry (days)", "Credit / width", "Lots", "Regime", "AI", "Status", "Value / exit", "R", "₹"].map((h) => (
+                    {["Signal", "Book", "Index", "Spread", "Strikes", "Expiry (days)", "Credit / width", "Lots", "Regime", "AI", "Status", "Value / exit", "R", "₹"].map((h) => (
                       <th key={h} className="px-2 py-1.5 font-medium">{h}</th>
                     ))}
                   </tr>
@@ -415,6 +433,14 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
                       <td className="px-2 py-1">{VARIANT_LABEL[r.book.replace(/^v2_/, "")] ?? r.book}</td>
                       <td className="px-2 py-1 font-medium">{r.symbol}</td>
                       <td className="px-2 py-1">{r.strategy.replace(/_/g, " ")}</td>
+                      <td className="px-2 py-1 whitespace-nowrap">
+                        {(r.legs ?? []).map((l) => (
+                          <span key={`${l.side}${l.strike}${l.type}`} className="block">
+                            {l.side === "short" ? "Sell" : "Buy"} {l.strike} {l.type} @ {l.price.toFixed(2)}
+                          </span>
+                        ))}
+                        {!r.legs?.length && "—"}
+                      </td>
                       <td className="px-2 py-1 whitespace-nowrap">{r.expiry} ({r.dte ?? "—"})</td>
                       <td className="px-2 py-1">{r.credit ?? "—"} / {r.width ?? "—"}</td>
                       <td className="px-2 py-1">{r.lots ?? "—"}</td>
@@ -424,13 +450,17 @@ export function ShadowSpreadsV2({ part = "live" }: { part?: "live" | "backtest" 
                       </td>
                       <td className="px-2 py-1">{review(r)}</td>
                       <td className="px-2 py-1">{r.status}{r.exit_reason ? ` (${r.exit_reason.replace(/_/g, " ")})` : ""}</td>
-                      <td className="px-2 py-1">{r.last_value ?? "—"}</td>
-                      <td className={`px-2 py-1 ${r.pnl_r !== null && r.pnl_r < 0 ? "text-red-600" : "text-green-600"}`}>{r.pnl_r ?? "—"}</td>
-                      <td className="px-2 py-1">{r.pnl_inr?.toLocaleString("en-IN") ?? "—"}</td>
+                      <td className="px-2 py-1">
+                        {r.last_value ?? "—"}
+                        {r.status === "open" && r.last_check_at && (
+                          <span className="block whitespace-nowrap text-muted-foreground">{r.last_check_at.replace("T", " ").slice(5, 16)}</span>
+                        )}
+                      </td>
+                      <Result r={r.status === "open" ? r.open_r : r.pnl_r} inr={r.status === "open" ? r.open_inr : r.pnl_inr} open={r.status === "open"} />
                     </tr>
                   ))}
                   {rows.length === 0 && (
-                    <tr><td colSpan={13} className="px-2 py-4 text-center text-muted-foreground">No v2 spreads yet.</td></tr>
+                    <tr><td colSpan={14} className="px-2 py-4 text-center text-muted-foreground">No v2 spreads yet.</td></tr>
                   )}
                 </tbody>
               </table>

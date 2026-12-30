@@ -53,6 +53,8 @@ type JournalRecord = {
   symbol: string;
   segment: string;
   signal_date: string;
+  signal_ts?: string | null;
+  repeat_of?: number | null;   // the same signal again while the earlier one was still running
   setup: string;
   direction: string;
   regime: string | null;
@@ -238,6 +240,8 @@ type SpreadRow = {
   exit_reason: string | null;
   pnl_r: number | null;
   pnl_inr: number | null;
+  open_r?: number | null;     // open research spreads: result at the last check, after costs
+  open_inr?: number | null;
 };
 
 function spreadReview(s: SpreadRow): string {
@@ -307,8 +311,8 @@ function OptionSpreadsSection({ range, book }: { range: Range; book: BookChoice 
                   </td>
                   <td className="px-2 py-1">{s.status}{s.exit_reason ? ` (${s.exit_reason.replace(/_/g, " ")})` : ""}</td>
                   <td className="px-2 py-1">{s.status === "closed" ? `${s.exit_value ?? "—"} on ${s.exit_date ?? "—"}` : s.last_value ?? "—"}</td>
-                  <td className={`px-2 py-1 ${s.pnl_r !== null && s.pnl_r < 0 ? "text-red-600" : "text-green-600"}`}>{s.pnl_r ?? "—"}</td>
-                  <td className="px-2 py-1">{s.pnl_inr?.toLocaleString("en-IN") ?? "—"}</td>
+                  <td className={`px-2 py-1 whitespace-nowrap ${(s.pnl_r ?? s.open_r ?? 0) < 0 ? "text-red-600" : "text-green-600"}`}>{s.pnl_r ?? s.open_r ?? "—"}</td>
+                  <td className="px-2 py-1 whitespace-nowrap">{(s.pnl_inr ?? s.open_inr)?.toLocaleString("en-IN") ?? "—"}</td>
                 </tr>
               ))}
               {rows.length === 0 && (
@@ -332,6 +336,7 @@ export default function JournalPage() {
   const [report, setReport] = useState<Report | null>(null);
   const [records, setRecords] = useState<JournalRecord[]>([]);
   const [decision, setDecision] = useState("");
+  const [showRepeats, setShowRepeats] = useState(false);
   const [period, setPeriod] = useState<Period>(DEFAULT_PERIOD);
   const [book, setBook] = useState<BookChoice>("live");
   const [range, setRange] = useState<Range>({});
@@ -409,6 +414,10 @@ export default function JournalPage() {
     }
     fetchData(decision, period, book);
   };
+
+  const repeats = new Map<number, number>();
+  for (const r of records) if (r.repeat_of) repeats.set(r.repeat_of, (repeats.get(r.repeat_of) ?? 0) + 1);
+  const hidden = records.filter((r) => r.repeat_of).length;
 
   return (
     <div className="space-y-6">
@@ -493,6 +502,11 @@ export default function JournalPage() {
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-semibold">Signals of the futures and MCX scans</h2>
               <span className="text-xs text-muted-foreground">{records.length} · {describeRange(range)}</span>
+              {hidden > 0 && (
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setShowRepeats(!showRepeats)}>
+                  {showRepeats ? "Hide repeats" : `Show ${hidden} ${hidden === 1 ? "repeat" : "repeats"}`}
+                </Button>
+              )}
               <select
                 aria-label="Decision"
                 className="ml-auto rounded-md border bg-background px-2 py-1 text-xs"
@@ -512,10 +526,21 @@ export default function JournalPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {records.map((r) => (
+                  {records.filter((r) => showRepeats || !r.repeat_of).map((r) => (
                     <tr key={r.id} className="border-t">
-                      <td className="px-2 py-1">{r.signal_date}</td>
-                      <td className="px-2 py-1 font-medium">{r.symbol}</td>
+                      <td className="px-2 py-1">
+                        {r.signal_date}
+                        {r.signal_ts && <span className="block text-muted-foreground">{r.signal_ts.slice(11, 16)}</span>}
+                      </td>
+                      <td className="px-2 py-1 font-medium">
+                        {r.symbol}
+                        {(repeats.get(r.id) ?? 0) > 0 && !showRepeats && (
+                          <span className="block font-normal text-muted-foreground">
+                            signalled {repeats.get(r.id)} more {repeats.get(r.id) === 1 ? "time" : "times"}
+                          </span>
+                        )}
+                        {r.repeat_of && <span className="block font-normal text-muted-foreground">repeat</span>}
+                      </td>
                       <td className="px-2 py-1">{setupName(r.setup, r.direction)} {r.direction === "short" ? "↓" : "↑"}</td>
                       <td className="px-2 py-1">{r.regime}</td>
                       <td className="px-2 py-1">{r.score?.toFixed(0)}</td>

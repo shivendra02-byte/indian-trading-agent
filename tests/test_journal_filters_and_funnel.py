@@ -31,6 +31,21 @@ class JournalFilterTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
         args = dict(segment=None, decision=None, status=None, book="all", date_from=None, date_to=None, limit=200)
         return {r["symbol"] for r in journal(**{**args, **kw})["records"]}
 
+    def test_a_signal_again_while_the_first_still_runs_is_a_repeat(self):
+        from backend.journal.dedupe import mark_repeats
+        def r(i, hour, **kw):
+            return {**rec(signal_ts=f"2026-12-29T{hour}:15:00", decision="soft_rejected", setup="breakout_10"),
+                    "id": i, "track_status": "open", "exit_ts": None, "panel": None, "user_action": None, **kw}
+        def marks(*rows):
+            return {x["id"]: x["repeat_of"] for x in mark_repeats(rows)}
+        self.assertEqual(marks(r(3, 13), r(2, 12), r(1, 11)), {3: 1, 2: 1, 1: None})      # newest first, as listed
+        ended = {"track_status": "closed", "exit_ts": "2026-12-29T12:00:00"}
+        self.assertEqual(marks(r(1, 11, **ended), r(2, 12)), {1: None, 2: None})          # the first had ended
+        self.assertEqual(marks(r(1, 11, track_status="no_fill"), r(2, 12)), {1: None, 2: None})
+        self.assertEqual(marks(r(1, 11), r(2, 12, setup="trend_pullback")), {1: None, 2: None})
+        for told in ({"decision": "approved"}, {"panel": {"alert": "sent"}}, {"user_action": "taken"}):
+            self.assertEqual(marks(r(1, 11), r(2, 12, **told)), {1: None, 2: None})       # never hidden
+
     def test_book_selector(self):
         self.assertEqual(self.get(), {"AAA", "BBB", "NIFTY", "OLD"})
         self.assertEqual(self.get(book="live"), {"AAA", "OLD"})
