@@ -24,6 +24,8 @@ CHART = ("trendline_bounce", "trendline_break", "triangle_breakout", "asc_triang
 SENSEX_OWN_FROM = "2026-12-04"                    # SENSEX spreads read their own daily regime from this day
 BACKTESTS = {"stock_futures_proxy": "stock_futures", "index_futures_proxy": "index_futures", "sweep_proxy": "stock_futures"}
 RETIRED_EXIT = "retired"
+OWN_REGIME = "trend_pullback"                     # NSE setup gated by, and saved with, the instrument's own daily regime
+PASSED = ("shortlisted", "approved", "rejected_panel", "not_selected")     # journal: every rule and the minimum score passed
 
 
 def stale(snap: dict | None, day: str, nse: bool) -> str:
@@ -82,8 +84,8 @@ class Builder:
         """The index's daily snapshot at the open of ``day``."""
         return self.memo(("market", name, day), lambda: labels.snapshot(self.daily(self.r.spot_token(name), day)))
 
-    def own_daily(self, token: int | None, day: str) -> dict | None:
-        return self.memo(("own", token, day), lambda: labels.snapshot(self.daily(token, day)))
+    def own_daily(self, token: int | None, day: str, high_vol_trend: bool = False) -> dict | None:
+        return self.memo(("own", token, day, high_vol_trend), lambda: labels.snapshot(self.daily(token, day), high_vol_trend=high_vol_trend))
 
     def index_extra(self, name: str, at: datetime) -> dict:
         """The 2H label at ``at`` and the older 50/200 label at the open of the day."""
@@ -131,16 +133,19 @@ class Builder:
             nifty = self.r.spot_token("NIFTY")
             gate = market = self.market("NIFTY", day)
             token = self.r.spot_token(rec["symbol"])
-            own = self.own_daily(token, day)
-            source = self.daily(token, day) if setup == "fhm" else self.daily(nifty, day)
-            rebuilt = labels.era_regime(source[-300:], era)["regime"] if source else None
+            mine = setup == OWN_REGIME                                # as fno.run_hourly_scan: own regime, High Vol keeps its trend
+            own = self.own_daily(token, day, high_vol_trend=mine)
+            source = self.daily(token, day) if mine or setup == "fhm" else self.daily(nifty, day)
+            rebuilt = labels.era_regime(source[-300:], era, high_vol_trend=mine)["regime"] if source else None
             out.update(self.index_extra("NIFTY", at))
         nse = seg != "mcx"
         why = {n: w for n, v in (("regime", gate), ("own", own)) if (w := stale(v, day, nse))}
         if "regime" in why:                                           # reported as missing, never guessed
-            rebuilt = gate = None
+            gate = None
         if "own" in why:
             own = None
+        if ("own" if nse and setup == OWN_REGIME else "regime") in why:
+            rebuilt = None
         return {**out, "rebuilt": rebuilt, "gate": gate, "own": own, "market": market,
                 "missing": ", ".join(f"{n}: {w}" for n, w in why.items())}
 
@@ -218,7 +223,7 @@ def _row(source: str, group: str, rec: dict, lab: dict, r_net: float | None, **m
     match = None if recorded is None or lab["rebuilt"] is None else recorded == lab["rebuilt"]
     return {"source": source, "id": rec.get("id"), "group": group, "symbol": rec["symbol"], "segment": rec.get("segment"),
             "setup": more.pop("setup"), "direction": rec.get("direction"), "signal_ts": rec.get("signal_ts") or rec.get("signal_date"),
-            "recorded": recorded, "match": match, "r_net": r_net, "eligible": _eligible(rec), **more, **lab}
+            "recorded": recorded, "match": match, "r_net": r_net, "eligible": _eligible(rec), "passed": True, **more, **lab}
 
 
 def journal_rows(b: Builder) -> list[dict]:
@@ -232,7 +237,7 @@ def journal_rows(b: Builder) -> list[dict]:
         done = r["track_status"] == "closed" and r.get("exit_reason") != RETIRED_EXIT and r["id"] in keep
         extra = r.get("extra") or {}
         out.append(_row("journal", "MCX" if r["segment"] == "mcx" else "NSE futures", r, b.futures(r), futures_net(r) if done else None,
-                        setup=r["setup"], decision=r["decision"], htf=extra.get("htf_trend"), duplicate=r["id"] not in keep))
+                        setup=r["setup"], decision=r["decision"], htf=extra.get("htf_trend"), duplicate=r["id"] not in keep, passed=r["decision"] in PASSED))
     return out
 
 
@@ -272,7 +277,7 @@ def backtest_rows(b: Builder) -> tuple[list[dict], list[dict]]:
             rec = {**t, "id": i, "segment": seg, "rule_version": run["rule_version"]}
             out.append(_row(f"backtest:{segment}", "NSE futures", rec, b.futures(rec),
                             futures_net(rec) if t.get("status") == "closed" else None,
-                            setup=t["setup"], decision=t.get("decision"), htf=t.get("htf_trend"), duplicate=False))
+                            setup=t["setup"], decision=t.get("decision"), htf=t.get("htf_trend"), duplicate=False, passed=bool(t.get("shortlisted"))))
             n += 1
         used.append({**run, "signals": n})
     return out, used

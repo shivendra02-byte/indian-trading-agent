@@ -8,7 +8,7 @@ from backend.decision.config import get_config
 from backend.signals.regime import HIGH_VOL, direction
 from backend.signals.setups import block_matches
 
-SWEEP, EXPANSION = "sweep_range", "expansion_breakout"
+SWEEP, EXPANSION, TREND_PULLBACK = "sweep_range", "expansion_breakout", "trend_pullback"
 
 
 def _side(row: dict) -> int:
@@ -29,7 +29,7 @@ def _with_trend(row: dict, fully: bool = True) -> bool:
 
 def source(row: dict) -> str:
     """Whose label decides: the market's (``gate``) or the instrument's ``own``."""
-    return "own" if row["setup"] in (SWEEP, EXPANSION) else "gate"
+    return "own" if row["setup"] in (SWEEP, EXPANSION, TREND_PULLBACK) else "gate"
 
 
 def allowed(row: dict, label: str | None) -> bool | None:

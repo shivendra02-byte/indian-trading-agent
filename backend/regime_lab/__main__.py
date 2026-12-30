@@ -14,7 +14,7 @@ from backend.db import get_db_path
 from backend.regime_lab import collect, report
 from backend.regime_lab.reader import Reader
 
-FLAT = ("source", "group", "id", "symbol", "setup", "direction", "signal_ts", "decision_ts", "decision", "eligible", "recorded", "rebuilt",
+FLAT = ("source", "group", "id", "symbol", "setup", "direction", "signal_ts", "decision_ts", "decision", "eligible", "passed", "recorded", "rebuilt",
         "match", "exact_rules", "era", "label_2h", "legacy", "missing", "r_net")
 
 
