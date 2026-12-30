@@ -31,3 +31,25 @@ def dedupe_same_trade(records: Iterable[dict]) -> list[dict]:
         elif DECISION_RANK.get(r.get("decision"), 9) < DECISION_RANK.get(best[k].get("decision"), 9):
             best[k] = r
     return [best[k] for k in order]
+
+
+def mark_repeats(records: Iterable[dict]) -> list[dict]:
+    """``repeat_of`` = the id of an earlier listed record of the same book, symbol, setup and direction that
+    was still waiting or open when this one signalled (30 Dec 2026: a 10-bar breakdown signals again on
+    every new low). For the journal page only: every record is kept and tracked, no statistic reads it.
+    A signal you were told about, or marked Taken / skipped, is never a repeat."""
+    rows = list(records)
+    first: dict[tuple, list[dict]] = {}
+    marks: dict[int, int] = {}
+    for r in sorted(rows, key=lambda x: (x["signal_ts"], x["id"])):
+        running = first.setdefault((r["segment"], r["symbol"], r["setup"], r["direction"]), [])
+        told = (r["decision"] in ("approved", "shortlisted") or r.get("user_action")
+                or (r.get("panel") or {}).get("alert") == "sent")
+        same = None if told else next(
+            (x for x in running if x["signal_ts"] < r["signal_ts"] and x["track_status"] != "no_fill"
+             and (x["track_status"] in ("pending", "open") or (x.get("exit_ts") or "") > r["signal_ts"])), None)
+        if same:
+            marks[r["id"]] = same["id"]
+        else:
+            running.append(r)
+    return [{**r, "repeat_of": marks.get(r["id"])} for r in rows]

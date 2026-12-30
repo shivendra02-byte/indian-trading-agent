@@ -32,23 +32,23 @@ export function MarketOverview() {
   const formatChange = (change: number, pct: number) => {
     const color = change >= 0 ? "text-green-400" : "text-red-400";
     const arrow = change >= 0 ? "+" : "";
-    return <span className={color}>{arrow}{change.toFixed(2)} ({arrow}{pct.toFixed(2)}%)</span>;
+    return <span className={`whitespace-nowrap text-sm ${color}`}>{arrow}{change.toFixed(2)} ({arrow}{pct.toFixed(2)}%)</span>;
   };
 
   return (
-    <div className="flex items-center gap-6 p-4 bg-card rounded-lg border border-border">
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 p-4 bg-card rounded-lg border border-border">
       <Badge className={sessionColors[data.session] || sessionColors.closed}>
         {data.session.replace("_", " ").toUpperCase()}
       </Badge>
 
       <div className="flex items-center gap-2">
-        <span className="text-sm text-muted-foreground">NIFTY 50</span>
+        <span className="whitespace-nowrap text-sm text-muted-foreground">NIFTY 50</span>
         <span className="font-sans font-semibold">{data.nifty.price.toLocaleString()}</span>
         {formatChange(data.nifty.change, data.nifty.change_percent)}
       </div>
 
       <div className="flex items-center gap-2">
-        <span className="text-sm text-muted-foreground">BANK NIFTY</span>
+        <span className="whitespace-nowrap text-sm text-muted-foreground">BANK NIFTY</span>
         <span className="font-sans font-semibold">{data.banknifty.price.toLocaleString()}</span>
         {formatChange(data.banknifty.change, data.banknifty.change_percent)}
       </div>

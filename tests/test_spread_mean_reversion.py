@@ -82,6 +82,17 @@ class ResultTests(IsolatedStateTestCase, unittest.TestCase):
         other, _ = v2._net({**sp, "variant": "2h_daily"}, 14.0, prices, gross, cfg)     # 23 Dec 2026: every book
         self.assertEqual(other, net)
 
+    def test_open_spread_shows_its_result_at_the_last_check(self):
+        sp = {"strategy": "bull_put", "symbol": "NIFTY", "signal_date": "2026-12-28", "expiry": "2027-01-12",
+              "credit": 26.06, "width": 200, "lot_size": 65, "lots": 2, "extra": None, "last_value": 29.02,
+              "legs": [{"side": "short", "strike": 24850.0, "type": "PE", "price": 67.18},
+                       {"side": "long", "strike": 24650.0, "type": "PE", "price": 41.12}]}
+        row, unchecked = v2.with_open_result([sp, {**sp, "last_value": None}])
+        self.assertLess(row["open_inr"], -2.96 * 130)      # the move plus the costs
+        self.assertLess(row["open_r"], 0)
+        self.assertNotIn("pnl_r", row)                     # display only: nothing looks closed
+        self.assertEqual((unchecked["open_r"], unchecked["open_inr"]), (None, None))
+
     def test_old_results_are_restated_once(self):
         from backend.db import get_db
         v2.ensure_table()

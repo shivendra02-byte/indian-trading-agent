@@ -137,7 +137,7 @@ function BookBlock({ title, book, href, day, onSaved }: { title: string; book: B
             {book.rows.map((r) => (
               <tr key={`${r.book}-${r.segment}-${r.id}`} className="border-t align-top" title={r.note ?? undefined}>
                 <td className="!whitespace-normal py-1 pr-2">
-                  <div className="font-medium">{r.name}</div>
+                  <div className="break-words font-medium">{r.name}</div>
                   <div className="text-muted-foreground">
                     {r.segment}
                     {r.setup && setupName(r.setup, r.direction).toLowerCase() !== r.segment.toLowerCase() ? ` · ${setupName(r.setup, r.direction)}` : ""}

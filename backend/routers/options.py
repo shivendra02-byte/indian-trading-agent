@@ -141,7 +141,7 @@ def spreads_status(book: Literal["live", "shadow", "all"] = "live"):
         "regime_strategy", "mode", "intraday", "debit_below_iv_pct", "debit_below_vix")}}
     live_open = [{**r, "book": "live"} for r in spreads("open")] if book != "shadow" else []
     live_closed = [{**r, "book": "live"} for r in spreads("closed")] if book != "shadow" else []
-    sh_open = spread_v2.spreads("open") if book != "live" else []
+    sh_open = spread_v2.with_open_result(spread_v2.spreads("open")) if book != "live" else []
     sh_closed = spread_v2.spreads("closed") if book != "live" else []
     out.update(open=live_open + sh_open, closed=live_closed + sh_closed, record=record())
     if book != "live":
@@ -168,7 +168,7 @@ def spreads_v2_status():
                                              "debit_below_iv_pct", "debit_below_vix", "max_vix", "max_loss_pct",
                                              "ai_reviews_per_day", "first_signal", "last_signal")},
             "ai_reviews_today": spread_v2.evaluations_today(date.today()),
-            "alignment": align, "open": spread_v2.spreads("open"), "closed": spread_v2.spreads("closed"),
+            "alignment": align, "open": spread_v2.with_open_result(spread_v2.spreads("open")), "closed": spread_v2.spreads("closed"),
             "record": spread_v2.record(), "last_scan": spread_v2.last_scan()}
 
 
