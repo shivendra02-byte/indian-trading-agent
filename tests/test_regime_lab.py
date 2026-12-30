@@ -188,6 +188,42 @@ class DatabaseTests(IsolatedStateTestCase, unittest.TestCase):
             live = spread_v2.regime_now(spread_v2.completed(spread_v2.resample_2h(spread_v2.completed(h1, "1h", at)), "2h", at), cfg, "2h")
             self.assertEqual(self.builder().index_extra("NIFTY", at)["label_2h"], live)
 
+    def test_trend_pullback_uses_the_stocks_own_regime(self):
+        """fno.run_hourly_scan saves the stock's own label on it, not NIFTY's (four false mismatches in the first real report)."""
+        from backend.regime_lab.permissions import source
+        from backend.signals.regime import current_regime
+        store_nifty(self.db, closes=wave(420)[::-1])                  # NIFTY and the stock point different ways
+        b, differs = self.builder(), 0
+        for d in ("2026-12-01", "2026-12-08", "2026-12-15"):
+            rec = journal(setup="trend_pullback", signal_ts=f"{d}T11:15:00", rule_version=self.live())
+            lab = b.futures(rec)
+            live = current_regime(b.daily(2, d)[-300:], high_vol_trend=True)["regime"]
+            self.assertEqual((lab["rebuilt"], lab["own"]["regime"]), (live, live))
+            nifty = b.futures({**rec, "setup": "breakout"})["rebuilt"]
+            self.assertEqual(lab["gate"]["regime"], nifty)
+            differs += live != nifty
+        self.assertGreater(differs, 0)
+        self.assertEqual(source(rec), "own")
+
+    def test_trend_pullback_without_stock_bars_is_not_guessed(self):
+        store_nifty(self.db)
+        lab = self.builder().futures(journal(setup="trend_pullback", symbol="NOBARS", rule_version=self.live()))
+        self.assertIsNone(lab["rebuilt"])
+        self.assertIn("own: no bars", lab["missing"])
+
+    def test_range_tables_leave_out_rejected_trades(self):
+        from backend.regime_lab.report import Doc, _performance_section
+        snap = {"regime": "SIDEWAYS", "vol_state": "NORMAL", "status": "stable", "trend": "SIDEWAYS", "ema_gap_atr": 1.0, "ema50_slope_atr": 1.0}
+        rows = [{"source": "backtest:sweep_proxy", "group": "NSE futures", "segment": "stock_futures", "symbol": "X", "setup": "sweep_range",
+                 "direction": "long", "signal_ts": f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}T10:15:00", "duplicate": False, "passed": i < 60,
+                 "r_net": 1.0 if i < 60 else -1.0, "gate": snap, "own": {**snap, "range_ratio": 1 + i / 10}} for i in range(120)]
+        d = Doc()
+        _performance_section(d, rows, {("backtest:sweep_proxy", "NSE futures")})
+        tables = {p[1][0]: p[2] for p in d.parts if p[0] == "t"}
+        self.assertEqual([r[1] for r in tables["Regime"]], ["120"])
+        self.assertEqual([r[:2] for r in tables["Rules"]], [["Passed every rule", "60"], ["Rejected, only followed", "60"]])
+        self.assertEqual([(r[1], r[4]) for r in tables["RangeRatio"]], [("20", "+1.00")] * 3)
+
     def test_stale_bars_are_reported_not_used(self):
         store_nifty(self.db, end=date(2026, 12, 10))
         lab = self.builder().futures(journal())

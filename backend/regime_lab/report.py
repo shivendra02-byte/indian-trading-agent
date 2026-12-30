@@ -153,6 +153,8 @@ def _terciles(values: list[float]) -> tuple[float, float] | None:
 def _performance_section(d: Doc, rows: list[dict], usable: set) -> None:
     d.h(2, "2. Results by regime, after costs")
     d.p("Every followed signal counts, including ones the system rejected. The label is today's rules applied to the bars known at the signal.")
+    d.p("The RangeRatio, EMA gap and EMA50 slope tables count only trades that passed every rule: in a backtest the shortlisted trades of that run, "
+        "in the journal the rules in force on the signal day.")
     for src in dict.fromkeys(r["source"] for r in rows):
         mine = done([r for r in rows if r["source"] == src and r["gate"] and r["own"]])
         if not mine:
@@ -163,14 +165,18 @@ def _performance_section(d: Doc, rows: list[dict], usable: set) -> None:
         d.groups("Setup and regime", grouped(mine, lambda r: f"{r['setup']} {r['direction'] or ''}: {label(r[source(r)]['regime'])}"), str)
         d.groups("Volatility state (instrument)", grouped(mine, lambda r: r["own"]["vol_state"]))
         d.groups("Regime age", grouped(mine, lambda r: r[source(r)]["status"]))
+        passed = [r for r in mine if r["passed"]]
+        d.groups("Rules", {"Passed every rule": stats(passed), "Rejected, only followed": stats([r for r in mine if not r["passed"]])}, str)
         for key, title in (("range_ratio", "RangeRatio"), ("ema_gap_atr", "EMA gap in ATR"), ("ema50_slope_atr", "EMA50 slope in ATR")):
-            have = [r for r in mine if r["own"].get(key) is not None]
+            have = [r for r in passed if r["own"].get(key) is not None]
             t = _terciles([abs(r["own"][key]) for r in have])
             if t:
                 def band(r, t=t, key=key):
                     v = abs(r["own"][key])
                     return f"1. low, under {t[0]:.2f}" if v < t[0] else f"2. middle, {t[0]:.2f} to {t[1]:.2f}" if v < t[1] else f"3. high, from {t[1]:.2f}"
                 d.groups(title, grouped(have, band), str)
+            else:
+                d.p(f"{title}: {len(have)} trades passed every rule, too few to split (30 needed).")
 
 
 def _disagreement_section(d: Doc, rows: list[dict]) -> None:
