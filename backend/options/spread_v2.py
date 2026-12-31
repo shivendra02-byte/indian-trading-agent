@@ -415,7 +415,8 @@ def evaluate(variant: str, label: str, regime_bars: Sequence[dict], confirm_bars
         out["confirm"] = {"ok": bool(setup), "note": why}
         out["entry"] = {"ok": None, "note": f"condor enters on the {tfs['confirm']} close"}
         if setup and in_window(confirm_bars, tfs["confirm"]):
-            out["signal"] = {"direction": "range", **setup, "signal_ts": confirm_bars[-1]["ts"]}
+            out["signal"] = {"direction": "range", **setup, "signal_ts": confirm_bars[-1]["ts"],
+                             "trigger_close": confirm_bars[-1]["close"]}
         else:
             out["reason"] = (f"outside the entry window ({cfg['first_signal']}–{cfg['last_signal']} bar end)"
                              if setup else why)
@@ -694,6 +695,19 @@ def strike_step(chain: Sequence[dict]) -> float:
 def wing_points(spot: float, chain: Sequence[dict], cfg: dict) -> float:
     step = strike_step(chain)
     return max(step, round(spot * cfg["wing_pct"] / 100 / step) * step)
+
+
+def strike_range(symbol: str, sig: dict, spot: float, cfg: dict, ref: float | None = None) -> dict | None:
+    """The signal's range on ``symbol``'s own scale, for the condor strike check in ``build()``.
+
+    31 Dec 2026: SENSEX is timed on NIFTY, so its range is in NIFTY points; compared as it was with SENSEX
+    strikes it refused every SENSEX condor. ``ref`` = the timing index's price at the moment of ``spot``
+    (default: the signal bar's close). The stored ``invalid`` stays on the timing index: exits use its closes."""
+    rng = sig.get("invalid") if sig["direction"] == "range" else None
+    if not rng or cfg["regime_source"].get(symbol, symbol) == symbol:
+        return rng
+    ratio = spot / (ref or sig["trigger_close"])
+    return {k: rng[k] * ratio for k in ("above", "below")}
 
 
 def build(chain: list[dict], strategy: str, spot: float, cfg: dict, rng: dict | None = None) -> tuple[dict | None, str]:
@@ -1176,7 +1190,7 @@ def _open(book: str, variant: str, symbol: str, sig: dict, label: str, now: date
                     "max_loss_pct": size_cfg["max_loss_pct"] * mult}
     elif blocked:
         return blocked
-    built, why = build(chain, strategy, spot, cfg, sig.get("invalid") if sig["direction"] == "range" else None)
+    built, why = build(chain, strategy, spot, cfg, strike_range(symbol, sig, spot, cfg))
     if not built:
         return why
     lot = _lot_size(symbol, expiry, cfg)
@@ -1532,7 +1546,7 @@ def backtest(start: date, end: date, variants: list[str] | None = None, split_da
                         continue
                 c = _backtest_candidate(symbol, d, fired, fired_label, vcfg, store, live, variant=v,
                                         daily=[b for b in d_["daily"] if b["ts"][:10] < iso][-60:],
-                                        daily_regime=daily_regime)
+                                        daily_regime=daily_regime, ref_close=(daily.get(iso) or {}).get("close"))
                 if isinstance(c, str):
                     skipped[skip_reason(c)] += 1
                 else:
@@ -1661,7 +1675,8 @@ def _strip_numbers(text: str) -> str:
 
 def _backtest_candidate(symbol: str, d: date, sig: dict, label: str, cfg: dict, store, live,
                         variant: str = "2h", daily: Sequence[dict] | None = None,
-                        daily_regime: str | None = None) -> dict | str:
+                        daily_regime: str | None = None, ref_close: float | None = None) -> dict | str:
+    """``ref_close``: the timing index's close of the day, matching the end-of-day chain's spot."""
     iso = d.isoformat()
     exps = store.expiries(symbol, iso)
     eligible = eligible_expiries(d, exps, cfg)
@@ -1714,7 +1729,7 @@ def _backtest_candidate(symbol: str, d: date, sig: dict, label: str, cfg: dict, 
                     "max_loss_pct": size_cfg["max_loss_pct"] * mult}
     elif blocked:
         return blocked
-    built, why = build(chain, strategy, spot, cfg, sig.get("invalid") if sig["direction"] == "range" else None)
+    built, why = build(chain, strategy, spot, cfg, strike_range(symbol, sig, spot, cfg, ref_close))
     if not built:
         return f"{strategy}: {why}"
     lot = next((int(r["lot_size"]) for r in chain if r.get("lot_size")), None) or cfg["lot_sizes"].get(symbol)
