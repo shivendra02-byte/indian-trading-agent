@@ -13,6 +13,14 @@ DECISION_RANK = {"approved": 0, "rejected_panel": 1, "shortlisted": 2, "not_sele
                  "below_score": 4, "near_miss": 5, "soft_rejected": 6}
 
 
+def _rank(r: dict) -> tuple:
+    """A trade you were told about first (31 Dec 2026: a CRUDEOILM short alerted as a 10-bar breakdown was dropped for
+    its equally ranked twin, so a winner you were alerted on went missing), then the decision."""
+    panel = r.get("panel")
+    told = r.get("decision") == "approved" or (isinstance(panel, dict) and panel.get("alert") == "sent")
+    return (not told, DECISION_RANK.get(r.get("decision"), 9))
+
+
 def trade_key(r: dict) -> tuple:
     """Same book, symbol, signal bar, direction and levels = the same trade."""
     return (r.get("segment"), r.get("symbol"), r.get("signal_ts") or r.get("signal_date"),
@@ -20,7 +28,8 @@ def trade_key(r: dict) -> tuple:
 
 
 def dedupe_same_trade(records: Iterable[dict]) -> list[dict]:
-    """Records with one ``trade_key`` collapsed to the best-ranked decision; order kept."""
+    """Records with one ``trade_key`` collapsed to the one you were told about, else the best-ranked decision;
+    order kept."""
     best: dict[tuple, dict] = {}
     order: list[tuple] = []
     for r in records:
@@ -28,7 +37,7 @@ def dedupe_same_trade(records: Iterable[dict]) -> list[dict]:
         if k not in best:
             best[k] = r
             order.append(k)
-        elif DECISION_RANK.get(r.get("decision"), 9) < DECISION_RANK.get(best[k].get("decision"), 9):
+        elif _rank(r) < _rank(best[k]):
             best[k] = r
     return [best[k] for k in order]
 

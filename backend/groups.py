@@ -82,6 +82,7 @@ def _journal_trades(setups: tuple) -> list[dict]:
     """Every valid signal, followed to its outcome, whether or not it was picked that hour or the AI liked it. Signals
     that failed a rule are left out."""
     from backend.journal.dedupe import dedupe_same_trade
+    from backend.journal.net import net_r
     from backend.journal.store import list_records
     recs = list_records(f"setup IN ({', '.join('?' * len(setups))}) "
                         "AND decision IN ('approved', 'shortlisted', 'rejected_panel', 'not_selected') "
@@ -91,7 +92,7 @@ def _journal_trades(setups: tuple) -> list[dict]:
         state = (r.get("extra") or {}).get("stop_now") or {}
         out.append(_trade(r["symbol"], r["direction"], {"pending": "waiting"}.get(r["track_status"], r["track_status"]),
                           r.get("fill_ts") or r["signal_ts"], r.get("fill_price") or r["entry"], state.get("level") or r["stop"], r["target"],
-                          r.get("exit_ts"), r.get("exit_price"), r.get("exit_reason"), r.get("pnl_r"), r.get("pnl_rupees"),
+                          r.get("exit_ts"), r.get("exit_price"), r.get("exit_reason"), net_r(r), r.get("pnl_rupees"),
                           state.get("last_close")))
     return out
 

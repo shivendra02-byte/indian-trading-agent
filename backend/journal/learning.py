@@ -11,6 +11,7 @@ import statistics
 from collections import defaultdict
 from typing import Iterable
 
+from backend.journal.net import after_charges
 from backend.journal.store import list_records
 from backend.metrics import risk_metrics
 from backend.journal.dedupe import dedupe_same_trade
@@ -69,7 +70,8 @@ def report(segment: str | None = None) -> dict:
     where, params = "track_status = 'closed'", ()
     if segment:
         where, params = where + " AND segment = ?", (segment,)
-    closed = dedupe_same_trade(list_records(where, params, limit=100_000))   # one outcome per trade
+    before = dedupe_same_trade(list_records(where, params, limit=100_000))   # one outcome per trade
+    closed = after_charges(before)      # 31 Dec 2026: every table but "trailing vs fixed" is after charges
     all_records = list_records("1=1" if not segment else "segment = ?", params[-1:] if segment else (), limit=100_000)
 
     by_setup_regime = _group(closed, lambda r: f"{r['setup']} | {r['regime']}")
@@ -108,8 +110,8 @@ def report(segment: str | None = None) -> dict:
         "by_setup_and_regime": by_setup_regime,
         "exit_reasons": _group(closed, lambda r: r["exit_reason"]),
         "trailing_vs_fixed": {
-            "fixed": stats(closed),
-            "trailing": stats({"pnl_r": (r.get("trail") or {}).get("pnl_r")} for r in closed
+            "fixed": stats(before),          # the trailing exit's R is stored before charges, so both are
+            "trailing": stats({"pnl_r": (r.get("trail") or {}).get("pnl_r")} for r in before
                               if (r.get("trail") or {}).get("status") == "closed"),
         },
     }

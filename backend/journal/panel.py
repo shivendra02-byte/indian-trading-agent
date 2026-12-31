@@ -814,9 +814,10 @@ def ai_comparison(date_from: str | None = None, date_to: str | None = None) -> d
     """Is the AI worth it? Closed trades of live books grouped by what the AI said — live
     verdicts (approved / rejected) and shadow verdicts on trades the live panel skipped —
     against trades no AI looked at. Rejected and skipped trades are tracked like approved ones,
-    so the comparison is like for like. Same trade counted once (``dedupe_same_trade``)."""
+    so the comparison is like for like. R is after charges. Same trade counted once (``dedupe_same_trade``)."""
     from backend.journal.dedupe import dedupe_same_trade
     from backend.journal.learning import stats
+    from backend.journal.net import after_charges
     cfg = get_config().global_
     where = "track_status = 'closed' AND pnl_r IS NOT NULL AND decision IN ('approved', 'rejected_panel', 'shortlisted')"
     params: list = []
@@ -826,7 +827,7 @@ def ai_comparison(date_from: str | None = None, date_to: str | None = None) -> d
     if date_to:
         where += " AND signal_date <= ?"
         params.append(date_to)
-    rows = [r for r in dedupe_same_trade(list_records(where, tuple(params), limit=5000))
+    rows = [r for r in after_charges(dedupe_same_trade(list_records(where, tuple(params), limit=5000)))
             if not cfg.is_shadow(r["segment"], r.get("setup"), on=r.get("signal_date"))]
     groups: dict[str, list[dict]] = {"ai_approved": [], "ai_rejected": [], "shadow_approved": [],
                                      "shadow_rejected": [], "not_reviewed": []}
