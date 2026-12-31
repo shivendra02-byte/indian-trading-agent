@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/rule-backtests", tags=["rule-backtests"])
 class RunRequest(BaseModel):
     # 14 Dec 2026: only the live and shadow books (engine.SEGMENTS); retired ones are refused
     segment: Literal["stock_futures_proxy", "index_futures_proxy",
-                     "sweep_proxy", "sweep_older", "nifty_options_proxy"]   # = engine.SEGMENTS (22 Dec 2026: four more retired)
+                     "sweep_proxy", "sweep_older", "sweep_2016", "nifty_options_proxy"]   # = engine.SEGMENTS (22 Dec 2026: four more retired)
     rule_set: str = Field(max_length=60, pattern=r"^[A-Za-z0-9_\-]+$")
     start_date: date
     end_date: date
@@ -52,16 +52,18 @@ def history_progress():
 
 
 @router.post("/history")
-def download_history(kind: Literal["standard", "older_daily", "older_hourly"] = "standard"):
+def download_history(kind: Literal["standard", "older_daily", "older_hourly", "hourly_2016"] = "standard"):
     """Start a history download in the background; poll GET /history for progress. ``older_daily``: daily prices
-    from 2015, kept apart from the live ones (daily bottoms, round 2). ``older_hourly``: 1H prices for the sweep test on older prices."""
+    from 2015, kept apart from the live ones (daily bottoms, round 2). ``older_hourly``: 1H prices for the sweep test on older prices;
+    ``hourly_2016``: the same for its 2016-2021 test."""
     from backend.backtest.data import PROGRESS
     if jobs._job_lock.locked():
         return {"status": "busy"}
 
     def run():
         result = {"standard": jobs.history_backfill, "older_daily": jobs.older_daily_history,
-                  "older_hourly": jobs.older_hourly_history}[kind]()
+                  "older_hourly": jobs.older_hourly_history,
+                  "hourly_2016": lambda: jobs.older_hourly_history(test="sweep_2016")}[kind]()
         if result.get("status") in ("error", "skipped", "busy") and PROGRESS.get("status") not in ("done", "error"):
             PROGRESS.update(status="error", message=result.get("reason") or "history download failed")
 

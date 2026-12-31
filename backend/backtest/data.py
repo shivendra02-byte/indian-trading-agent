@@ -257,14 +257,18 @@ def _whole_series(client, token: int, interval: str, store_as: str, begin: datet
     return save_candles(token, store_as, done)
 
 
-def download_older_hourly(client, now: datetime | None = None, sleep: Callable[[float], None] = _time.sleep) -> dict:
+def download_older_hourly(client, now: datetime | None = None, sleep: Callable[[float], None] = _time.sleep,
+                          test: str = "sweep_older") -> dict:
     """1H prices of the F&O stocks for the sweep test on older prices (31 Dec 2026), stored under their own interval
     ``60minute_long``: nothing live reads them. A stock without the older daily prices (``day_long``) gets those too.
-    Series already there are skipped, so pressing the button again resumes."""
+    Series already there are skipped, so pressing the button again resumes. ``test="sweep_2016"``: the same for the
+    2016-2021 test, under ``60minute_2016``."""
+    from importlib import import_module
     from backend.backtest.bottoms_round2 import settings as daily_settings
-    from backend.backtest.sweep_older import DAILY, HOURLY, settings
+    module = import_module(f"backend.backtest.{'sweep_2016' if test == 'sweep_2016' else 'sweep_older'}")
+    DAILY, HOURLY, settings = module.DAILY, module.HOURLY, module.settings
     from backend.brokers.kite import KiteAuthExpired, _is_auth_error
-    from backend.marketdata.candles import last_stored
+    from backend.marketdata.candles import first_stored, last_stored
     now = _naive_ist(now or datetime.now(IST))
     x = settings()
     begin, end = datetime.fromisoformat(x["history_from"]), datetime.fromisoformat(x["history_to"])
@@ -287,6 +291,8 @@ def download_older_hourly(client, now: datetime | None = None, sleep: Callable[[
                 need_daily, need_hourly = last_stored(token, DAILY) is None, hourly and (last is None or last < enough)
                 if need_daily:
                     saved += _whole_series(client, token, "day", DAILY, daily_begin, now, now, sleep)
+                if need_hourly and (listed := first_stored(token, DAILY)) and listed > enough:
+                    need_hourly = False                        # not listed yet in this test's years
                 if need_hourly:
                     saved += _whole_series(client, token, "60minute", HOURLY, begin, end, now, sleep)
                 skipped += not (need_daily or need_hourly)

@@ -85,6 +85,13 @@ def last_stored(token: int, interval: str) -> datetime | None:
     return datetime.fromisoformat(row["ts"]) if row and row["ts"] else None
 
 
+def first_stored(token: int, interval: str) -> datetime | None:
+    with get_db() as conn:
+        row = conn.execute("SELECT MIN(ts) AS ts FROM candles WHERE instrument_token = ? AND interval = ?",
+                           (int(token), interval)).fetchone()
+    return datetime.fromisoformat(row["ts"]) if row and row["ts"] else None
+
+
 def sync_candles(client, token: int, interval: str, exchange: str, lookback_days: int,
                  now: datetime | None = None, continuous: bool = False, oi: bool = False,
                  sleep: Callable[[float], None] = _time.sleep, full: bool = False) -> int:
