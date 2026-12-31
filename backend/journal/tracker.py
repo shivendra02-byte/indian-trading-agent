@@ -147,6 +147,10 @@ def track_record(rec: dict) -> dict:
         bars, problem = hourly_bars(rec)
     if not bars:
         return {}
+    split = 1.0
+    if rec.get("exchange") != "MCX" and rec.get("signal_ts"):     # a split or bonus since the signal: the trade keeps its own price level
+        from backend.marketdata.splits import in_old_prices
+        bars, split = in_old_prices(rec["symbol"], rec["signal_ts"], bars)
     result = simulate(direction=rec["direction"], entry=rec["entry"], stop=rec["stop"], target=rec["target"],
                       atr=rec.get("atr"), bars=bars, fill_until=rec["fill_until"],
                       time_stop_date=rec["time_stop_date"],
@@ -172,7 +176,7 @@ def track_record(rec: dict) -> dict:
             fields["extra"] = {**(fields.get("extra") or rec.get("extra") or {}), "data_problem": problem}
         if status == "open" and result.get("trail_stop") is not None:
             fields["extra"] = {**(fields.get("extra") or rec.get("extra") or {}),
-                               "stop_now": _stop_now(rec, result)}
+                               "stop_now": _stop_now(rec, result, split)}
         return fields
     s = 1 if rec["direction"] == "long" else -1
     qty, per_point = _size(rec, result["fill_price"], result["risk_per_unit"])
@@ -192,7 +196,7 @@ def track_record(rec: dict) -> dict:
     return fields
 
 
-def _stop_now(rec: dict, result: dict) -> dict:
+def _stop_now(rec: dict, result: dict, split: float = 1.0) -> dict:
     """Where the managed stop is now (initial / breakeven / trailing), shown on the Trade Journal
     and sent as a "move your stop" message for trades you were alerted on (asked 23 Nov 2026)."""
     from backend.journal.panel import stop_move_alert
@@ -203,6 +207,9 @@ def _stop_now(rec: dict, result: dict) -> dict:
            "locked_r": round(s * (level - result["fill_price"]) / risk, 2) if risk else 0.0,
            "mfe_r": result["mfe_r"], "last_close": result.get("last_close"),
            "at": datetime.now().isoformat(timespec="seconds")}
+    if split != 1.0:       # shown at today's price; the message would name the old stop at the old price
+        return {**now, "level": round(level * split, 2), "last_close": round((now["last_close"] or 0) * split, 2), "split": round(split, 4),
+                **{k: v for k, v in ((rec.get("extra") or {}).get("stop_now") or {}).items() if k in ("alerted_level", "alert")}}
     try:
         return stop_move_alert(rec, now, risk)
     except Exception as exc:   # a message must never stop the tracker

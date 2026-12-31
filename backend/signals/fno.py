@@ -26,6 +26,7 @@ from backend.decision.config import get_config, lots_within_risk
 from backend.journal.store import add_records as journal_add
 from backend.journal.tracker import track_open_records
 from backend.marketdata.candles import bars_for_timeframe, get_candles, resample_hours
+from backend.marketdata import splits
 from backend.marketdata.stitch import stitched_hourly
 from backend.marketdata.instruments import active_future, ban_status, fno_universe, spot_instrument
 from backend.signals import rel_strength
@@ -347,6 +348,9 @@ def run_hourly_scan(group: str, now: datetime | None = None, client=None, force:
             continue
         if inst["ban"] == "unknown":
             reject("F&O ban list not verified today")
+            continue
+        if seg == "stock_futures" and (why := splits.waiting(sym)):     # 31 Dec 2026
+            reject(why)
             continue
         if seg == "mcx":   # 1 Dec 2026: earlier contracts stitched in front after a roll (marketdata/stitch.py)
             hourly_long = stitched_hourly(sym, contract, limit=1300)
