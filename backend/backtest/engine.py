@@ -44,6 +44,7 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("stock_futures_proxy", "index_futures_proxy",
             "sweep_proxy",         # liquidity sweep back on the menu, 28 Dec 2026: the book is live
+            "sweep_older",         # the same rules on older prices, 31 Dec 2026 (backtest only)
             "nifty_options_proxy")   # NIFTY option buying back as shadow, 21 Dec 2026
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nr7_proxy",
@@ -243,6 +244,15 @@ LIMITATIONS = {
         "Hourly history covers about 12 months. MCX is replayed separately (MCX replay, shadow setups).",
         "Each setup (trend sweep / range sweep) is its own book: one open trade per stock per setup.",
         "R is before costs except in the tables marked 'after costs'.",
+        *_COMMON],
+    "sweep_older": [
+        _SURVIVORSHIP,
+        "Backtest only: nothing live reads this. Dates, versions and pass bar: sweep_older in config/research.yaml.",
+        "Stock futures are approximated by the spot stock, because expired contracts cannot be downloaded; no F&O ban "
+        "list, bid-ask spreads, lot sizing or results dates.",
+        "Each version is its own book: one open trade per stock. The limit of 3 alerts a day is not applied.",
+        "If one 1H bar touches both the stop and the target, the stop is assumed.",
+        "R is after costs in every table of this run.",
         *_COMMON],
     "nifty_options_proxy": [
         "Results are in R on the NIFTY index (5-minute bars): the option's premium can't be replayed, because "
@@ -549,7 +559,7 @@ class Funnel:
 SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_proxy": "index_futures",
                       "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options",
                       "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures", "fhm_proxy": "index_futures",
-                      "sweep_proxy": "stock_futures", "trend_day_proxy": "stock_futures",
+                      "sweep_proxy": "stock_futures", "sweep_older": "stock_futures", "trend_day_proxy": "stock_futures",
                       "orb15_proxy": "stock_futures", "triangles": "triangle"}
 
 
@@ -1675,6 +1685,7 @@ _SHORTLIST = {
     "nr7_proxy": ("stock_futures", "ts"),
     "rsi_fade_proxy": ("stock_futures", "ts"),
     "sweep_proxy": ("stock_futures", "ts"),
+    "sweep_older": ("stock_futures", "ts"),
     "high52": ("high52", "ts"),
     "winner_dip": ("winner_dip", "ts"), "lowvol_mom": ("lowvol_mom", "ts"),
     "sector_leaders": ("sector_leaders", "ts"),
@@ -2162,6 +2173,7 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"triangles": triangles_summary(trades, split_date)} if segment == "triangles" else {}),
         **({"turning_points": turning_points_summary(trades, split_date)} if segment == "turning_points" else {}),
         **({"bottoms_round2": bottoms_round2_summary(trades)} if segment == "bottoms_round2" else {}),
+        **({"sweep_older": sweep_older_summary(trades)} if segment == "sweep_older" else {}),
         **({"premium": premium_summary([t for t in closed if not t.get("premium_book")]),
             "option_buying_v2": _v2_summary(closed_all, split_date)} if segment == "nifty_options_proxy" else {}),
         **({"after_costs": after_costs(closed, segment, split_date),
@@ -2362,6 +2374,17 @@ def run_bottoms_round2(*args, **kw) -> list[dict]:
     return run(*args, **kw)
 
 
+def sweep_older_summary(trades: list[dict]) -> dict:
+    from backend.backtest.sweep_older import summary
+    return summary(trades)
+
+
+def run_sweep_older(*args, **kw) -> list[dict]:
+    """The liquidity sweep on older prices (31 Dec 2026): ``backend/backtest/sweep_older.py``."""
+    from backend.backtest.sweep_older import run
+    return run(*args, **kw)
+
+
 def _v2_summary(closed: list[dict], split_date: str | None) -> dict:
     from backend.backtest.option_pullback import summary
     return summary(closed, split_date)
@@ -2430,6 +2453,10 @@ def start_backtest(segment: str, rule_set: str, start: date, end: date, max_symb
     if segment == "bottoms_round2":     # fixed dates: say so at once, not after the run started
         from backend.backtest.bottoms_round2 import check_dates, settings as round2_settings
         check_dates(start, end, round2_settings())
+    if segment == "sweep_older":
+        from backend.backtest.sweep_older import check_dates as check_older, settings as older_settings
+        check_older(start, end, older_settings())
+        split_date = date.fromisoformat(older_settings()["split"])
     if split_date and not (start < split_date <= end):
         raise ValueError("split date must be after the start date and on/before the end date")
     if _run_lock.locked():
@@ -2492,7 +2519,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "stock_futures_proxy": run_futures_proxy, "index_futures_proxy": run_index_futures,
                       "nifty_options_proxy": run_nifty_options, "nr7_proxy": run_nr7,
                       "rsi_fade_proxy": run_rsi_fade, "high52": run_high52, "fhm_proxy": run_fhm,
-                      "sweep_proxy": run_sweep, "trend_day_proxy": run_trend_day, "orb15_proxy": run_orb15,
+                      "sweep_proxy": run_sweep, "sweep_older": run_sweep_older, "trend_day_proxy": run_trend_day, "orb15_proxy": run_orb15,
                       "volume_reclaim": run_volume_reclaim, "turning_points": run_turning_points,
                       "bottoms_round2": run_bottoms_round2, "triangles": run_triangles,
                       "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom,
@@ -2507,7 +2534,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                 per_scan = (cup_handle_settings()["shortlist"] if segment == "cup_handle"
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
-                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "trend_day_proxy",
+                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "sweep_older", "trend_day_proxy",
                                                                   "orb15_proxy", "volume_reclaim", "turning_points",
                                                                   "bottoms_round2", "triangles")
                             # every NIFTY option signal is a trade (one book per setup); the option

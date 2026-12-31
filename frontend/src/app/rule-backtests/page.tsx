@@ -109,6 +109,7 @@ type Summary = {
   sweep_momentum?: VersionsSide | null;
   sweep_filters?: VersionsSide | null;
   sweep_entry_facts?: VersionsSide | null;
+  sweep_older?: VersionsSide | null;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -135,6 +136,7 @@ type HistoryProgress = {
 
 const SEGMENT_LABEL: Record<string, string> = {
   sweep_proxy: "Liquidity sweep 1H (stock futures)",
+  sweep_older: "Liquidity sweep on older prices (2022–2025)",
   index_futures_proxy: "Index futures 1H: breakout live, the rest research",
   stock_futures_proxy: "Stock futures 1H: 10-bar breakout, and the setups switched off",
   nifty_options_proxy: "NIFTY option buying (5-minute, recorded premiums)",
@@ -469,6 +471,20 @@ function SweepEntryFacts({ v }: { v: VersionsSide }) {
   );
 }
 
+// The older-prices test has fixed dates (config/research.yaml, sweep_older).
+const OLDER_SWEEP = { segment: "sweep_older", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01" };
+
+function SweepOlder({ v }: { v: VersionsSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="Do the sweep's rules work on prices they were not chosen on? After costs" side={v} />
+      <p className="text-xs text-muted-foreground">
+        Each version is on its own: one open trade per stock. Steps: the stop goes to the entry at 1R and locks +0.5R at 1.5R; the target stays at 2R. A result smaller than its “± luck” could still be chance.
+      </p>
+    </div>
+  );
+}
+
 function RunDetailCard({ run }: { run: RunDetail }) {
   const s = run.summary;
   if (!s) return null;
@@ -531,6 +547,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         )}
         {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
         {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
+        {s.sweep_older && <SweepOlder v={s.sweep_older} />}
         {s.sweep_entry_facts && <SweepEntryFacts v={s.sweep_entry_facts} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
@@ -720,9 +737,22 @@ export default function RuleBacktestsPage() {
     }
   };
 
-  const download = async () => {
+  const pickSegment = (s: string) => {
+    setSegment(s);
+    if (s === OLDER_SWEEP.segment) {
+      setStart(OLDER_SWEEP.start);
+      setEnd(OLDER_SWEEP.end);
+      setSplitDate(OLDER_SWEEP.split);
+    } else if (segment === OLDER_SWEEP.segment) {
+      setStart(isoDaysAgo(365));
+      setEnd(isoDaysAgo(10));
+      setSplitDate("");
+    }
+  };
+
+  const download = async (kind: "standard" | "older_hourly" = "standard") => {
     try {
-      const r = (await downloadBacktestHistory()) as { status: string };
+      const r = (await downloadBacktestHistory(kind)) as { status: string };
       if (r.status === "busy") {
         toast.message("Another data job is running; try again shortly");
       } else {
@@ -798,7 +828,7 @@ export default function RuleBacktestsPage() {
         <CardContent className="flex flex-wrap items-end gap-3 pt-6 text-sm">
           <label className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">Strategy</span>
-            <select className="rounded border bg-background px-2 py-1" value={segment} onChange={(e) => setSegment(e.target.value)}>
+            <select className="rounded border bg-background px-2 py-1" value={segment} onChange={(e) => pickSegment(e.target.value)}>
               {[true, false].map((live) => (
                 <optgroup key={String(live)} label={live ? "Live" : "Research"}>
                   {segments.filter((s) => LIVE_SEGMENTS.includes(s) === live).map((s) => (
@@ -837,6 +867,16 @@ export default function RuleBacktestsPage() {
           <Button size="sm" onClick={() => run(chosen)} disabled={busy || running}>
             <Play className="mr-1 h-4 w-4" /> Run
           </Button>
+          {segment === OLDER_SWEEP.segment && (
+            <div className="flex w-full flex-wrap items-center gap-2 rounded border p-2 text-xs">
+              <Button variant="outline" size="sm" onClick={() => download("older_hourly")} disabled={downloading}>
+                <Download className="mr-1 h-4 w-4" /> Download older 1H prices
+              </Button>
+              <span className="text-muted-foreground">
+                Needed once, with today&apos;s Kite login. The dates of this test are fixed. Backtest only: nothing live changes.
+              </span>
+            </div>
+          )}
           <p className="w-full text-xs text-muted-foreground">
             One run at a time. To compare, run each rule set on the same segment and dates, then tick both below. Stock futures runs take longer (hourly bars).
             A split date reports the rules&apos; results before it (train) and from it (test) side by side: set rules on the train half, trust only what holds in the test half.

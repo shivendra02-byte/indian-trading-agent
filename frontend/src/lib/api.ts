@@ -239,7 +239,7 @@ export const startRuleBacktest = (data: {
 }) => fetchAPI(`/api/rule-backtests`, { method: "POST", body: JSON.stringify(data) });
 export const deleteRuleBacktest = (id: number) => fetchAPI(`/api/rule-backtests/${id}`, { method: "DELETE" });
 export const deleteFinishedRuleBacktests = () => fetchAPI(`/api/rule-backtests`, { method: "DELETE" });
-export const downloadBacktestHistory = (kind: "standard" | "older_daily" = "standard") =>
+export const downloadBacktestHistory = (kind: "standard" | "older_daily" | "older_hourly" = "standard") =>
   fetchAPI(`/api/rule-backtests/history?kind=${kind}`, { method: "POST" });
 export const getHistoryProgress = () => fetchAPI(`/api/rule-backtests/history`);
 export const getBacktestBatches = () => fetchAPI(`/api/rule-backtests/batch`);
