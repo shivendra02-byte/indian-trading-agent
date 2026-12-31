@@ -271,6 +271,7 @@ class BacktestTests(SweepOn, unittest.TestCase):
         minimum = getattr(self, "minimum", 0)
         both = lambda extra: {**real(extra), "setups": list(ls.SETUPS), "min_stop_pct": minimum}   # 14 Dec 2026: sweep_trend retired live
         with mock.patch.object(engine, "get_candles", lambda token, interval, limit=0: bars[interval]), \
+                mock.patch.object(engine, "spot_instrument", lambda name: {"instrument_token": 2}), \
                 mock.patch.object(ls, "config_for", both):
             trades = engine.run_sweep(date(2026, 1, 1), date(2027, 1, 1), [{"symbol": "TEST", "spot_token": 1}], [])
         mine = [t for t in trades if t["signal_ts"] == hourly[-1]["ts"]]
@@ -281,6 +282,7 @@ class BacktestTests(SweepOn, unittest.TestCase):
         self.assertEqual(t["status"], "closed")
         self.assertGreater(t["pnl_r"], 0)
         self.assertIn("rsi_divergence", t)                       # noted on every trade, never a filter
+        self.assertIsNotNone(t["entry_facts"]["nifty"])
         engine.apply_position_books(trades, 999)
         self.assertEqual((t["decision"], t["shortlisted"]), ("soft_rejected", False) if minimum else ("passed", True))
 
