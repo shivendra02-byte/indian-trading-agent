@@ -124,8 +124,9 @@ class ShadowReviewTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase):
         self.add("NR", panel_decision="not_sent", pnl_r=0.5, **common)
         self.add("ORB", setup="orb", panel_decision="not_sent", pnl_r=3.0, **common)   # shadow strategy: left out
         out = ai_comparison()
-        self.assertEqual((out["ai_says_yes"]["n"], out["ai_says_yes"]["avg_r"]), (2, 1.5))
-        self.assertEqual((out["ai_says_no"]["n"], out["ai_says_no"]["avg_r"]), (2, -1.0))
+        # after charges (31 Dec 2026): no size is stored here, so the estimated cost, 0.02R a trade, comes off
+        self.assertEqual((out["ai_says_yes"]["n"], out["ai_says_yes"]["avg_r"]), (2, 1.48))
+        self.assertEqual((out["ai_says_no"]["n"], out["ai_says_no"]["avg_r"]), (2, -1.02))
         self.assertEqual(out["not_reviewed"]["n"], 1)
         self.assertIn("too early", out["verdict"])
 

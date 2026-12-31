@@ -27,6 +27,8 @@ NOTES = [
     ["Topic", "What it means"],
     ["Period", "Every record from the start of each journal up to the time in the file name (Indian time)."],
     ["R", "Profit or loss divided by the amount risked at the first stop. +1R = made what was risked, -1R = lost it."],
+    ["R after charges", "The trade journal's R with the same charges taken off as its ₹ (31 Dec 2026); the Summary uses it. "
+                        "Where no size or charges are stored, the backtests' estimated cost is used."],
     ["Told to you", "yes = approved, or a Telegram alert was sent. no = only tracked."],
     ["Trade journal", "One row per signal, also rejected ones, each followed to its outcome. ₹ are after charges. "
                       "Two setups with the same order on the same bar are two rows here; the Summary counts them once."],
@@ -85,6 +87,7 @@ def _legs(r: dict) -> str:
 
 def _trade_rows() -> list[dict]:
     from backend.decision.config import get_config
+    from backend.journal.net import net_r
     from backend.journal.panel import was_alerted
     from backend.journal.store import list_records
     from backend.signals.setups import setup_display
@@ -94,6 +97,7 @@ def _trade_rows() -> list[dict]:
         r["book"] = "research" if g.is_shadow(r["segment"], r["setup"], on=r["signal_date"]) else "live"
         r["told"] = was_alerted({**r, "panel": _dict(r.get("panel"))})
         r["setup_name"] = setup_display(r["setup"], r["direction"])
+        r["net_r"] = net_r(r)
     return rows
 
 
@@ -107,7 +111,7 @@ TRADE_COLUMNS = [
     ("Fill price", _col("fill_price")), ("Exit time", _col("exit_ts")), ("Exit price", _col("exit_price")),
     ("Exit reason", lambda r: r.get("exit_reason") or r.get("no_fill_reason")),
     ("Stop now", lambda r: _dict(_dict(r.get("extra")).get("stop_now")).get("level") if r.get("track_status") == "open" else None),
-    ("R", _col("pnl_r")), ("₹", _col("pnl_rupees")), ("Charges ₹", _col("charges")), ("Quantity", _col("qty")),
+    ("R after charges", _col("net_r")), ("R before charges", _col("pnl_r")), ("₹", _col("pnl_rupees")), ("Charges ₹", _col("charges")), ("Quantity", _col("qty")),
     ("Best move R", _col("mfe_r")), ("Worst move R", _col("mae_r")), ("AI verdict", _col("panel_decision")),
     ("AI confidence", _ai("confidence")), ("AI reasons", _ai("reasons")), ("AI risks", _ai("risks")),
     ("Why not reviewed", _ai("skipped")), ("You", _col("user_action")), ("Your fill", _col("user_fill_price")),
@@ -200,18 +204,19 @@ SUMMARY_HEADER = ["Journal", "Strategy", "Book", "Told to you", "Open", "Closed"
                   "₹", "Enough trades to judge"]
 
 
-def _summary(name: str, rows: Iterable[dict], key: Callable[[dict], tuple], status: str, rupees: str) -> list[list]:
+def _summary(name: str, rows: Iterable[dict], key: Callable[[dict], tuple], status: str, rupees: str,
+             r_key: str = "pnl_r") -> list[list]:
     groups: dict[tuple, list[dict]] = {}
     for r in rows:
         if r.get("exit_reason") != "retired":
             groups.setdefault(key(r), []).append(r)
     out = []
     for k, items in groups.items():
-        closed = [r for r in items if r.get(status) == "closed" and r.get("pnl_r") is not None]
+        closed = [r for r in items if r.get(status) == "closed" and r.get(r_key) is not None]
         opened = sum(1 for r in items if r.get(status) == "open")
         if not closed and not opened:
             continue
-        rs = [r["pnl_r"] for r in closed]
+        rs = [r[r_key] for r in closed]
         money = [r[rupees] for r in closed if r.get(rupees) is not None]
         n = len(rs)
         out.append([name, *k, opened, n, round(100 * sum(1 for x in rs if x > 0) / n, 1) if n else None,
@@ -226,7 +231,7 @@ def journal_sheets() -> list[tuple[str, list[list]]]:
     summary = [
         SUMMARY_HEADER,
         *_summary("Trade journal", dedupe_same_trade(trades),
-                  lambda r: (f"{r['segment']} · {r['setup_name']}", r["book"], r["told"]), "track_status", "pnl_rupees"),
+                  lambda r: (f"{r['segment']} · {r['setup_name']}", r["book"], r["told"]), "track_status", "pnl_rupees", "net_r"),
         *_summary("Option spreads", live, lambda r: (r["strategy"], "live", r["told"]), "status", "pnl_inr"),
         *_summary("Shadow spreads", shadow, lambda r: (r["book"], "research", False), "status", "pnl_inr"),
         *_summary("Research journal", research, lambda r: (r["label"], r["book"], None), "status", "pnl_1r"),

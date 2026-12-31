@@ -67,6 +67,7 @@ type JournalRecord = {
   track_status: string;
   exit_reason: string | null;
   pnl_r: number | null;
+  net_r?: number | null;     // after charges, like ₹
   mfe_r: number | null;
   mae_r: number | null;
   pnl_rupees: number | null;
@@ -484,8 +485,8 @@ export default function JournalPage() {
             <CardContent className="grid gap-3 pt-6 text-sm sm:grid-cols-4">
               <div><p className="text-xs text-muted-foreground">Records</p><p className="text-lg font-semibold">{report.records}</p></div>
               <div><p className="text-xs text-muted-foreground">Closed</p><p className="text-lg font-semibold">{report.closed}</p></div>
-              <div><p className="text-xs text-muted-foreground">Win rate · avg R</p><p className="text-lg font-semibold">{report.overall.n ? `${report.overall.win_rate}% · ${report.overall.avg_r}R` : "—"}</p></div>
-              <div><p className="text-xs text-muted-foreground">Fixed vs trailing (avg R)</p><p className="text-lg font-semibold">{report.trailing_vs_fixed.fixed.avg_r ?? "—"} vs {report.trailing_vs_fixed.trailing.avg_r ?? "—"}</p></div>
+              <div><p className="text-xs text-muted-foreground">Win rate · avg R after charges</p><p className="text-lg font-semibold">{report.overall.n ? `${report.overall.win_rate}% · ${report.overall.avg_r}R` : "—"}</p></div>
+              <div><p className="text-xs text-muted-foreground">Fixed vs trailing (avg R before charges)</p><p className="text-lg font-semibold">{report.trailing_vs_fixed.fixed.avg_r ?? "—"} vs {report.trailing_vs_fixed.trailing.avg_r ?? "—"}</p></div>
               <p className="text-xs text-muted-foreground sm:col-span-4">
                 Conclusions need at least {report.min_sample} closed trades per group; smaller groups are marked &quot;too few&quot;.
               </p>
@@ -520,7 +521,7 @@ export default function JournalPage() {
               <table className="w-full text-xs">
                 <thead className="bg-muted/50 text-left">
                   <tr>
-                    {["Date", "Symbol", "Setup", "Regime", "Score", "Decision", "Entry / Stop / Target", "Stop now", "Status", "Exit", "R", "MFE / MAE", "₹", "You"].map((h) => (
+                    {["Date", "Symbol", "Setup", "Regime", "Score", "Decision", "Entry / Stop / Target", "Stop now", "Status", "Exit", "R after charges", "MFE / MAE", "₹", "You"].map((h) => (
                       <th key={h} className="px-2 py-1.5 font-medium">{h}</th>
                     ))}
                   </tr>
@@ -569,7 +570,10 @@ export default function JournalPage() {
                       <td className="px-2 py-1"><StopNow r={r} /></td>
                       <td className="px-2 py-1">{r.track_status}</td>
                       <td className="px-2 py-1">{r.exit_reason ?? "—"}</td>
-                      <td className={`px-2 py-1 ${r.pnl_r !== null && r.pnl_r < 0 ? "text-red-600" : "text-green-600"}`}>{r.pnl_r ?? "—"}</td>
+                      <td className={`px-2 py-1 ${(r.net_r ?? 0) < 0 ? "text-red-600" : "text-green-600"}`}>
+                        {r.net_r ?? "—"}
+                        {r.net_r != null && r.net_r !== r.pnl_r && <span className="block text-muted-foreground">{r.pnl_r} before</span>}
+                      </td>
                       <td className="px-2 py-1">{r.mfe_r ?? "—"} / {r.mae_r ?? "—"}</td>
                       <td className="px-2 py-1">{r.pnl_rupees?.toLocaleString("en-IN") ?? "—"}</td>
                       <td className="px-2 py-1"><ActionCell r={r} /></td>
@@ -585,6 +589,7 @@ export default function JournalPage() {
             </div>
             <p className="text-xs text-muted-foreground">
               ₹ figures use notional sizing (₹10,000 risk, max ₹2.5L per stock) and delivery charges, for every record, research trades included.
+              R is after the same charges; &quot;before&quot; is the R without them.
             </p>
           </div>
 

@@ -92,7 +92,7 @@ class JournalExportTests(IsolatedStateTestCase, unittest.TestCase):
         trades = self.rows(wb, "Trade journal")
         self.assertEqual(len(trades), 4)
         abdl = next(t for t in trades if t["Symbol"] == "ABDL")
-        self.assertEqual((abdl["R"], abdl["Live or research"], abdl["Told to you"], abdl["AI confidence"]),
+        self.assertEqual((abdl["R before charges"], abdl["Live or research"], abdl["Told to you"], abdl["AI confidence"]),
                          (2, "live", "yes", 71))
         self.assertIn("<b> & c", abdl["AI reasons"])
         self.assertLessEqual(len(abdl["AI reasons"]), 32_767)

@@ -47,7 +47,7 @@ export function AiComparison() {
               <th className="py-1 pr-2">Group</th>
               <th className="py-1 pr-2 text-right">Closed</th>
               <th className="py-1 pr-2 text-right">Win %</th>
-              <th className="py-1 pr-2 text-right">Avg R</th>
+              <th className="py-1 pr-2 text-right">Avg R after charges</th>
               <th className="py-1 pr-2 text-right">PF</th>
             </tr>
           </thead>
