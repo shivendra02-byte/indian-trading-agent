@@ -19,6 +19,11 @@ Sources:
   futures backtests run on **spot** bars, so their levels sit a basis away from the contract's:
   compare them in %, and expect the outcome to differ a little.
 
+For a backtest run, every **replay only** row also carries ``live_reason``: what the live hourly scan stored about that
+stock in that hour (31 Dec 2026: none of a backtest's 15 breakout and pullback signals of 3-14 Dec was in the journal).
+A signal whose one lot risks more than the per-trade limit is dropped before the journal, and the backtest has no such
+check.
+
 CLI::
 
     python -m backend.replay_match --since 2026-12-01 [--until 2026-12-19] [--symbol GOLDM]
@@ -129,6 +134,53 @@ def match(replay_rows: list[dict], journal_rows: list[dict]) -> dict:
             "journal_only": journal_only, "summary": _summary(matched, setup_differs, replay_only, journal_only)}
 
 
+def live_reasons(rows: list[dict], scan: str = "fno_1h") -> list[str]:
+    """Per backtest signal: why the live scan of that hour did not take it, from its stored rows. Reads only."""
+    from backend.live_funnel import parts
+    from backend.signals.setups import setup_display
+    with get_db() as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if not {"scan_runs", "scan_candidates"} <= tables:
+            return ["no live scans stored"] * len(rows)
+        runs: dict[str, list[int]] = {}
+        for day in sorted({r["signal_ts"][:10] for r in rows}):
+            for run in conn.execute("SELECT id, detail FROM scan_runs WHERE segment = ? AND signal_date = ? AND status = 'ok' "
+                                    "ORDER BY id", (scan, day)):
+                try:
+                    bar = (json.loads(run["detail"] or "{}") or {}).get("signal_bar")
+                except ValueError:
+                    bar = None
+                if bar:
+                    runs.setdefault(str(bar)[:16], []).append(run["id"])
+        out = []
+        for r in rows:
+            ids = runs.get(str(r["signal_ts"])[:16].replace(" ", "T"))
+            if not ids:
+                out.append("no completed live scan for this hour")
+                continue
+            stored = conn.execute("SELECT setup, direction, valid, reject_reason FROM scan_candidates WHERE symbol = ? AND run_id IN "
+                                  f"({', '.join('?' * len(ids))}) ORDER BY run_id DESC, id", (r["symbol"], *ids)).fetchall()
+            out.append(_reason_for(r, stored, f"{r['direction']} {setup_display(r['setup'], r['direction'])}: ", parts))
+    return out
+
+
+def _reason_for(r: dict, stored: list, label: str, parts) -> str:
+    if not stored:
+        return "stock not in that live scan"
+    same = next((s for s in stored if s["setup"] == r["setup"] and s["direction"] == r["direction"]), None)
+    if same:
+        return same["reject_reason"] or "the live scan found it too, but the journal has no record"
+    whole = [s["reject_reason"] or "" for s in stored if not s["setup"]]
+    if not whole:       # another setup was followed that hour: the scan keeps no reasons for the rest
+        return "live followed another setup (" + ", ".join(sorted({f"{s['direction']} {s['setup']}" for s in stored})) + ")"
+    for text in whole:
+        if label in text:
+            return parts(text[text.index(label):])[0][1]
+        if text and all(name is None for name, _ in parts(text)):
+            return text                                  # the whole contract was left out (data, ban, quote)
+    return "the live scan did not see this setup on the future's own prices"
+
+
 def _summary(matched, setup_differs, replay_only, journal_only) -> dict:
     both = [m for m in matched if m["same_outcome"] is not None]
     taken_both = [m for m in matched if m["journal_taken"] and m["replay_taken"]]
@@ -181,6 +233,13 @@ def backtest_report(run_id: int, since: date | None = None, until: date | None =
     rows = [{**t, "taken": bool(t.get("shortlisted"))} for t in trades
             if start.isoformat() <= t["signal_ts"][:10] <= end.isoformat()]
     out = match(rows, journal_records(segment, start.isoformat(), end.isoformat()))
+    if run["segment"] in BACKTEST_SEGMENTS:
+        from backend.live_funnel import kind
+        for r, why in zip(out["replay_only"], live_reasons(out["replay_only"])):
+            r["live_reason"] = why
+        out["summary"]["replay_only_by_live_reason"] = dict(Counter(
+            why if why.startswith(("no completed", "no live scans", "stock not", "live followed", "the live scan")) else kind(why)
+            for why in (r["live_reason"] for r in out["replay_only"])).most_common())
     out.update(source=f"rule backtest #{run_id} ({run['segment']}, rule set {run.get('rule_set')})",
                segment=segment, since=start.isoformat(), until=end.isoformat(),
                notes=["futures proxies run on spot bars: levels differ by the basis"]
@@ -198,6 +257,9 @@ def _print(rep: dict, show_list: bool) -> None:
     print(f"  closed in both {s['closed_in_both']}: same outcome {s['same_outcome']} · "
           f"journal {s['journal_r_matched']:+.2f}R vs replay {s['replay_r_matched']:+.2f}R")
     print(f"  replay only {s['replay_only']} ({s['replay_only_r']:+.2f}R) by setup: {s['replay_only_by_setup']}")
+    if s.get("replay_only_by_live_reason"):
+        print("  why the live scan did not take them: " +
+              ", ".join(f"{k} {n}" for k, n in s["replay_only_by_live_reason"].items()))
     print(f"  journal only {s['journal_only']} ({s['journal_only_r']:+.2f}R) by setup: {s['journal_only_by_setup']}")
     print(f"  journal only by rule version: {s['journal_only_by_rule_version']}")
     if not show_list:
@@ -211,7 +273,8 @@ def _print(rep: dict, show_list: bool) -> None:
               f"vs replay {m['replay_setup']}")
     for r in rep["replay_only"]:
         print(f"REPLAY  {r['signal_ts']} {r['symbol']:<12} {r['direction']:<5} {r['setup']:<16} score {r['score']} "
-              f"vol {r.get('vol_ratio')}x · {r.get('result') or r.get('pnl_r')}")
+              f"vol {r.get('vol_ratio')}x · {r.get('result') or r.get('pnl_r')}"
+              + (f" · live: {r['live_reason']}" if r.get("live_reason") else ""))
     for j in rep["journal_only"]:
         print(f"JOURNAL {j['signal_ts']} {j['symbol']:<12} {j['direction']:<5} {j['setup']:<16} {j['decision']:<13} "
               f"score {j['score']} · {j['pnl_r']} R · rules {j['rule_version']}")
