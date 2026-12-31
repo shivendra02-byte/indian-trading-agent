@@ -248,6 +248,9 @@ class ApiTests(Base):
             self.assertEqual(s["groups"][0]["confirmed"], 1)
             self.assertEqual(client.get(f"/api/chart-learning/marks/{mid}/image").status_code, 404)
             self.assertEqual(client.post("/api/chart-learning/marks/upload", content=b"x", headers=h).status_code, 400)
+            r = client.post(f"/api/chart-learning/marks/upload?tag={'a' * 41}", content=PNG, headers=h)   # 31 Dec 2026
+            self.assertEqual((r.status_code, r.json()["detail"]), (422, "Tag is too long (40 characters maximum)"))
+            self.assertEqual(client.get("/api/chart-learning/status").json()["reads_today"], 0)
             self.assertEqual(client.delete(f"/api/chart-learning/marks/{mid}", headers=h).status_code, 200)
 
 

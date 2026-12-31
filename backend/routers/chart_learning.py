@@ -14,6 +14,7 @@ router = APIRouter(prefix="/api/chart-learning", tags=["chart-learning"])
 
 Timeframe = Literal["1h", "4h", "day", "week"]
 Direction = Literal["long", "short"]
+TAG_MAX = 40
 
 
 class MarkIn(BaseModel):
@@ -64,7 +65,9 @@ def list_marks(status: Literal["needs_check", "confirmed", "error"] | None = Non
 
 
 @router.post("/marks/upload")
-async def upload(request: Request, tag: str | None = Query(None, max_length=40)):
+async def upload(request: Request, tag: str | None = Query(None)):
+    if tag and len(tag) > TAG_MAX:       # a plain message: the page can't show FastAPI's list of errors
+        raise HTTPException(422, f"Tag is too long ({TAG_MAX} characters maximum)")
     data = await request.body()
     if not data:
         raise HTTPException(400, "empty file")
