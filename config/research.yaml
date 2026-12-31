@@ -149,6 +149,24 @@ sweep_entry_facts:
   nifty_atr: 1.5                   # ... 1.5 of its 1H ATR(14) from its 20-bar average, against the trade
   pass_bar: {min_each: 50, luck_z: 2.5}   # and: the same side better in both periods, and profitable after costs in both; 2.5 = 5% shared by four facts
 
+# The liquidity sweep on older prices (asked 31 Dec 2026; backend/backtest/sweep_older.py, Rule Backtest segment
+# "sweep_older"). BACKTEST ONLY. The sweep's live rules were chosen on trades from December 2025 on, so this judges them,
+# and four single changes, on the four years before. Dates, versions and pass bar were fixed before the first run:
+# don't change them on its result.
+sweep_older:
+  history_from: "2021-09-01"       # 1H warm-up
+  history_to: "2025-12-15"         # the last trades run out here
+  start: "2022-01-01"
+  split: "2024-01-01"              # two halves, judged separately
+  end: "2025-11-30"
+  min_ready_share: 0.8             # of today's F&O stocks must have older prices, else the run says to download them
+  deep_atr: 0.4                    # version shallow: skips sweeps this deep or deeper
+  later_r: 1.5                     # version later: breakeven and the 1.5 ATR trail start here (live: 1R)
+  steps: {start_r: 1.0, step_r: 0.5}   # version steps: stop to the entry at 1R, then up 0.5R for every further 0.5R
+  event_days: ["2022-02-01", "2022-02-10", "2022-04-08", "2022-05-04", "2022-06-08", "2022-08-05", "2022-09-30", "2022-12-07",
+               "2023-02-01", "2023-02-08", "2023-04-06", "2023-06-08", "2023-08-10", "2023-10-06", "2023-12-08"]   # Budget and RBI decisions before signals/events.py starts (2024)
+  pass_bar: {min_trades: 100, min_days: 30, max_drop_worse_pct: 10}   # and: profit after costs in both halves and without the five best trades; a change must also beat today's rules a trade in both halves
+
 # Daily bottoms, round 2 (asked 23 Dec 2026; backend/backtest/bottoms_round2.py, Rule Backtest segment
 # "bottoms_round2"). BACKTEST ONLY. Round 1's best rule and five single changes to it, judged on 2016-2023, which no
 # version had been tested on. Everything not listed here comes from turning_points above. The dates, the list and

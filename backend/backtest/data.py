@@ -237,3 +237,66 @@ def download_older_daily(client, now: datetime | None = None, sleep: Callable[[f
         raise
     finished(status="done", current=None)
     return {"series": len(tokens), "already_there": skipped, "candles_saved": saved, "errors": errors[:20]}
+
+
+def _whole_series(client, token: int, interval: str, store_as: str, begin: datetime, end: datetime, now: datetime,
+                  sleep: Callable[[float], None]) -> int:
+    """Fetches one series afresh and replaces what is stored under ``store_as`` once all of it has arrived."""
+    rows, cursor = {}, begin
+    while cursor < end:
+        stop = min(cursor + timedelta(days=INTERVALS[interval][1]), end)
+        for r in client.historical_data(token, cursor, stop, interval, continuous=False, oi=False) or []:
+            rows[_naive_ist(r["date"])] = r
+        cursor = stop
+        sleep(REQUEST_GAP_SECONDS)
+    done = completed(rows.values(), interval, NSE, now)
+    if not done:
+        return 0
+    with get_db() as conn:
+        conn.execute("DELETE FROM candles WHERE instrument_token = ? AND interval = ?", (int(token), store_as))
+    return save_candles(token, store_as, done)
+
+
+def download_older_hourly(client, now: datetime | None = None, sleep: Callable[[float], None] = _time.sleep) -> dict:
+    """1H prices of the F&O stocks for the sweep test on older prices (31 Dec 2026), stored under their own interval
+    ``60minute_long``: nothing live reads them. A stock without the older daily prices (``day_long``) gets those too.
+    Series already there are skipped, so pressing the button again resumes."""
+    from backend.backtest.bottoms_round2 import settings as daily_settings
+    from backend.backtest.sweep_older import DAILY, HOURLY, settings
+    from backend.brokers.kite import KiteAuthExpired, _is_auth_error
+    from backend.marketdata.candles import last_stored
+    now = _naive_ist(now or datetime.now(IST))
+    x = settings()
+    begin, end = datetime.fromisoformat(x["history_from"]), datetime.fromisoformat(x["history_to"])
+    enough = datetime.fromisoformat(x["end"])
+    daily_begin = datetime.fromisoformat(daily_settings()["history_from"])
+    nifty = spot_instrument("NIFTY")
+    tokens = [("NIFTY", nifty["instrument_token"], False)] if nifty else []
+    tokens += [(s["symbol"], s["spot_token"], True) for s in fno_universe() if s["spot_token"]]
+    saved, skipped, errors = 0, 0, []
+    _set_progress(status="running", started_at=now.isoformat(timespec="seconds"), finished_at=None, done=0,
+                  total=len(tokens), current=None, candles_saved=0, errors=[], message=None)
+
+    def finished(**kw) -> None:
+        _set_progress(finished_at=datetime.now(IST).replace(tzinfo=None).isoformat(timespec="seconds"), **kw)
+    try:
+        for i, (name, token, hourly) in enumerate(tokens, 1):
+            _set_progress(current=name)
+            try:
+                last = last_stored(token, HOURLY)
+                need_daily, need_hourly = last_stored(token, DAILY) is None, hourly and (last is None or last < enough)
+                if need_daily:
+                    saved += _whole_series(client, token, "day", DAILY, daily_begin, now, now, sleep)
+                if need_hourly:
+                    saved += _whole_series(client, token, "60minute", HOURLY, begin, end, now, sleep)
+                skipped += not (need_daily or need_hourly)
+            except Exception as exc:
+                if _is_auth_error(exc):
+                    raise KiteAuthExpired("Kite session expired. Please connect Kite again.") from exc
+                errors.append(f"{name}: {type(exc).__name__}")
+            _set_progress(done=i, candles_saved=saved, errors=errors[-20:])
+    except Exception as exc:
+        finished(status="error", message=str(exc)[:200])
+        raise
+    finished(status="done", current=None)
+    return {"series": len(tokens), "already_there": skipped, "candles_saved": saved, "errors": errors[:20]}
