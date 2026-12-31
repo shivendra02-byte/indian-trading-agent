@@ -23,6 +23,8 @@ type Mark = {
   bar_ts: string | null; bar_close: number | null; snap_note: string | null; error: string | null;
   ai_read: { confidence?: number | null; notes?: string; symbol?: string | null } | null;
 };
+const TAG_MAX = 40;     // the same limit as the upload route
+
 type Group = { market: string; timeframe: Timeframe; direction: "long" | "short"; tag: string | null; confirmed: number };
 type Status = {
   reads_today: number; reads_limit: number; counts: Record<string, number>; groups: Group[];
@@ -142,7 +144,7 @@ function MarkRow({ mark, onChange }: { mark: Mark; onChange: () => void }) {
         <td className="py-1 pr-1"><Input className={`${cls} w-16`} placeholder="HH:MM" value={f.entry_time ?? ""} onChange={(e) => set("entry_time", e.target.value)} /></td>
         <td className="py-1 pr-1"><Input className={`${cls} w-20`} value={f.entry_price ?? ""} onChange={(e) => set("entry_price", e.target.value)} /></td>
         <td className="py-1 pr-1"><Input className={`${cls} w-20`} value={f.stop_price ?? ""} onChange={(e) => set("stop_price", e.target.value)} /></td>
-        <td className="py-1 pr-1"><Input className={`${cls} w-20`} value={f.tag ?? ""} onChange={(e) => set("tag", e.target.value)} /></td>
+        <td className="py-1 pr-1"><Input className={`${cls} w-20`} maxLength={TAG_MAX} value={f.tag ?? ""} onChange={(e) => set("tag", e.target.value)} /></td>
         <td className="py-1 pr-1 text-[11px] text-muted-foreground max-w-xs">
           {mark.error || mark.snap_note}
           {mark.ai_read?.confidence !== undefined && mark.ai_read?.confidence !== null
@@ -260,6 +262,7 @@ export default function ChartLearningPage() {
   }, [status?.running_study, fetchData]);
 
   const upload = async (files: FileList | null) => {
+    if (tag.trim().length > TAG_MAX) { toast.error(`Tag is too long (${TAG_MAX} characters maximum)`); return; }
     if (!files?.length) return;
     const list = Array.from(files);
     for (let k = 0; k < list.length; k++) {
@@ -306,11 +309,11 @@ export default function ChartLearningPage() {
           <CardDescription>
             Show the symbol, timeframe, dates on the time axis, and mark your entry (and stop if you used one). The AI reads
             each picture once (~₹1–2; {status ? `${status.reads_today} of ${status.reads_limit}` : "…"} used today, its own
-            allowance). Use one tag per kind of trade, e.g. &quot;pullback&quot;.
+            allowance). Use one short tag per kind of trade (up to {TAG_MAX} characters), e.g. &quot;pullback&quot;.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2">
-          <Input className="w-40" placeholder="tag, e.g. pullback" value={tag} onChange={(e) => setTag(e.target.value)} />
+          <Input className="w-40" maxLength={TAG_MAX} placeholder="tag, e.g. pullback" value={tag} onChange={(e) => setTag(e.target.value)} />
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple className="hidden"
             onChange={(e) => upload(e.target.files)} />
           <Button onClick={() => fileRef.current?.click()} disabled={!!uploading}>
@@ -387,7 +390,7 @@ export default function ChartLearningPage() {
             <select className="h-8 rounded border bg-background px-1" value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value })}>
               <option value="long">Long</option><option value="short">Short</option>
             </select>
-            <Input className="h-8 w-32 text-xs" placeholder="tag (optional)" value={form.tag} onChange={(e) => setForm({ ...form, tag: e.target.value })} />
+            <Input className="h-8 w-32 text-xs" placeholder="tag (optional)" maxLength={TAG_MAX} value={form.tag} onChange={(e) => setForm({ ...form, tag: e.target.value })} />
             <Button size="sm" disabled={!!status?.running_study} onClick={() => runStudy(form)}>Run study</Button>
           </div>
           {studies.length ? (

@@ -106,6 +106,11 @@ async function fetchAPI<T>(path: string, options?: RequestInit): Promise<T> {
     try {
       const body = await res.json() as { detail?: unknown };
       if (typeof body?.detail === "string") detail = body.detail;
+      else if (Array.isArray(body?.detail)) {
+        // FastAPI's validation errors: say which field and what is wrong with it (31 Dec 2026).
+        detail = (body.detail as { loc?: unknown[]; msg?: string }[])
+          .map((d) => [d?.loc?.at(-1), d?.msg].filter(Boolean).join(": ")).filter(Boolean).join("; ");
+      }
     } catch {
       // Non-JSON error body; fall back to the status line.
     }
