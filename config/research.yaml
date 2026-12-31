@@ -131,6 +131,24 @@ sweep_filters:
   stop_fractions: [0.75, 0.5]      # the same trades with the stop at 75% / 50% of its distance (same target price)
   pass_bar: {min_trades: 100, min_removed: 20}   # and: profit in both periods, better than now in both, and the removed trades lose in both
 
+# What was visible before a sweep's entry (asked 31 Dec 2026; backend/backtest/sweep_entry_facts.py, same Rule Backtest
+# segment "sweep_proxy"). BACKTEST ONLY. Four facts, round numbers, fixed before the first run: don't change them on its
+# result. The same block corrects trades whose stop and target fell in one hour (10- / 15-minute bars decide).
+sweep_entry_facts:
+  level_atr: 1.0                   # level: the sweep's extreme within this many daily ATR(14) of an old daily swing ...
+  level_swing_days: 3              # ... (3 days each side)
+  level_lookback_days: 120         # ... of the last 120 days
+  level_min_age_days: 10           # ... at least 10 days old, no close beyond it since
+  reaction_days: 10                # reaction: in the last 10 completed days, one day with ...
+  reaction_volume: 1.5             # ... at least 1.5x the average volume of the ...
+  volume_days: 20                  # ... 20 days before it
+  reaction_atr: 1.0                # ... and a close at least 1 daily ATR in the trade's direction; the sweep stays short of where it began
+  break_days: 5                    # break: a close outside the ...
+  break_range_days: 20             # ... previous 20-day range within the last 5 completed days (either way)
+  nifty_ema: 20                    # nifty: NIFTY's 1H close at least ...
+  nifty_atr: 1.5                   # ... 1.5 of its 1H ATR(14) from its 20-bar average, against the trade
+  pass_bar: {min_each: 50, luck_z: 2.5}   # and: the same side better in both periods, and profitable after costs in both; 2.5 = 5% shared by four facts
+
 # Daily bottoms, round 2 (asked 23 Dec 2026; backend/backtest/bottoms_round2.py, Rule Backtest segment
 # "bottoms_round2"). BACKTEST ONLY. Round 1's best rule and five single changes to it, judged on 2016-2023, which no
 # version had been tested on. Everything not listed here comes from turning_points above. The dates, the list and

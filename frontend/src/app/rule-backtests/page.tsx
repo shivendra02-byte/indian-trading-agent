@@ -108,6 +108,7 @@ type Summary = {
   gap_stops_by_setup?: Record<string, Stats>;
   sweep_momentum?: VersionsSide | null;
   sweep_filters?: VersionsSide | null;
+  sweep_entry_facts?: VersionsSide | null;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -457,6 +458,17 @@ function SweepFilters({ v }: { v: VersionsSide }) {
   );
 }
 
+function SweepEntryFacts({ v }: { v: VersionsSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="What separated winners from losers before entry? After costs" side={v} />
+      <p className="text-xs text-muted-foreground">
+        Old support / resistance: a daily low (high) at least 10 days old, within one day&apos;s normal range. Bounce: a day in the last 10 on 1.5x volume that moved at least a normal range the trade&apos;s way. Range break: a close outside the previous 20 days within the last 5. Order corrected: when the stop and the target fell in the same hour, shorter bars decide which came first; the other tables on this page still assume the stop.
+      </p>
+    </div>
+  );
+}
+
 function RunDetailCard({ run }: { run: RunDetail }) {
   const s = run.summary;
   if (!s) return null;
@@ -519,6 +531,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         )}
         {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
         {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
+        {s.sweep_entry_facts && <SweepEntryFacts v={s.sweep_entry_facts} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
         {s.by_score_band && Object.keys(s.by_score_band).length > 0 && (
