@@ -167,6 +167,29 @@ sweep_older:
                "2023-02-01", "2023-02-08", "2023-04-06", "2023-06-08", "2023-08-10", "2023-10-06", "2023-12-08"]   # Budget and RBI decisions before signals/events.py starts (2024)
   pass_bar: {min_trades: 100, min_days: 30, max_drop_worse_pct: 10}   # and: profit after costs in both halves and without the five best trades; a change must also beat today's rules a trade in both halves
 
+# The liquidity sweep, one last test (asked 31 Dec 2026; backend/backtest/sweep_2016.py, Rule Backtest segment
+# "sweep_2016"). BACKTEST ONLY. Prices no sweep rule has been tested on. Five versions: today's rules; buys only, in a
+# strong uptrend; the same closed the same day; sweep + break of structure (BOS) + fair value gap (FVG); and, as a
+# comparison only, sweep + BOS entered at once. Everything here was fixed before the first run. It is a single try: if
+# nothing passes, the sweep is not tuned any further. Don't change these numbers on its result.
+sweep_2016:
+  history_from: "2015-09-01"       # 1H warm-up
+  history_to: "2022-01-20"         # the last trades run out here
+  start: "2016-01-01"
+  split: "2019-01-01"              # two halves, judged separately
+  end: "2021-12-31"
+  min_ready_share: 0.95            # of the stocks that traded then must have their 1H prices (also from the first year)
+  trend_regimes: [STRONG_UP]       # buys / buys_day: NIFTY's daily regime before the day
+  bos_bars: 8                      # a close beyond the last swing before the sweep, within this many 1H bars
+  gap_bars: 10                     # the limit order in the gap is valid for this many 1H bars
+  event_days: ["2016-02-02", "2016-02-29", "2016-04-05", "2016-06-07", "2016-08-09", "2016-10-04", "2016-12-07",
+               "2017-02-01", "2017-02-08", "2017-04-06", "2017-06-07", "2017-08-02", "2017-10-04", "2017-12-06",
+               "2018-02-01", "2018-02-07", "2018-04-05", "2018-06-06", "2018-08-01", "2018-10-05", "2018-12-05",
+               "2019-02-01", "2019-02-07", "2019-04-04", "2019-06-06", "2019-07-05", "2019-08-07", "2019-10-04", "2019-12-05",
+               "2020-02-01", "2020-02-06", "2020-08-06", "2020-10-09", "2020-12-04",
+               "2021-02-01", "2021-02-05", "2021-04-07", "2021-06-04", "2021-08-06", "2021-10-08", "2021-12-08"]   # scheduled Budget and RBI days; the surprise RBI moves of Mar and May 2020 could not have been skipped
+  pass_bar: {min_trades: 80, best_trades: 5, luck_z: 2.5}   # and: profit after costs in both halves and without the best_trades best; better than today's rules in both halves (the gap version also better than its comparison); 2.5 standard errors, not 2: four versions share one 5% chance of a lucky pass
+
 # Daily bottoms, round 2 (asked 23 Dec 2026; backend/backtest/bottoms_round2.py, Rule Backtest segment
 # "bottoms_round2"). BACKTEST ONLY. Round 1's best rule and five single changes to it, judged on 2016-2023, which no
 # version had been tested on. Everything not listed here comes from turning_points above. The dates, the list and

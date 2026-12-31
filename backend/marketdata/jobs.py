@@ -393,7 +393,7 @@ def older_daily_history(client=None) -> dict:
     return _run("older_daily_history", body, client)
 
 
-def older_hourly_history(client=None) -> dict:
+def older_hourly_history(client=None, test: str = "sweep_older") -> dict:
     """1H prices from before December 2025 for the F&O stocks, in their own store (the sweep on older prices)."""
     from backend.backtest.data import download_older_hourly
     from backend.marketdata.instruments import fno_universe
@@ -401,5 +401,5 @@ def older_hourly_history(client=None) -> dict:
     def body(c):
         if not fno_universe():
             refresh_instruments(c)
-        return download_older_hourly(c)
+        return download_older_hourly(c, test=test)
     return _run("older_hourly_history", body, client)

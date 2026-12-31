@@ -110,6 +110,7 @@ type Summary = {
   sweep_filters?: VersionsSide | null;
   sweep_entry_facts?: VersionsSide | null;
   sweep_older?: VersionsSide | null;
+  sweep_2016?: VersionsSide | null;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -137,6 +138,7 @@ type HistoryProgress = {
 const SEGMENT_LABEL: Record<string, string> = {
   sweep_proxy: "Liquidity sweep 1H (stock futures)",
   sweep_older: "Liquidity sweep on older prices (2022–2025)",
+  sweep_2016: "Liquidity sweep: last test (2016–2021)",
   index_futures_proxy: "Index futures 1H: breakout live, the rest research",
   stock_futures_proxy: "Stock futures 1H: 10-bar breakout, and the setups switched off",
   nifty_options_proxy: "NIFTY option buying (5-minute, recorded premiums)",
@@ -471,8 +473,13 @@ function SweepEntryFacts({ v }: { v: VersionsSide }) {
   );
 }
 
-// The older-prices test has fixed dates (config/research.yaml, sweep_older).
-const OLDER_SWEEP = { segment: "sweep_older", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01" };
+// The older-prices tests have fixed dates (config/research.yaml, sweep_older and sweep_2016).
+type HistoryKind = "standard" | "older_hourly" | "hourly_2016";
+const FIXED_TESTS: { segment: string; start: string; end: string; split: string; download: HistoryKind; button: string }[] = [
+  { segment: "sweep_older", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01", download: "older_hourly", button: "Download older 1H prices" },
+  { segment: "sweep_2016", start: "2016-01-01", end: "2021-12-31", split: "2019-01-01", download: "hourly_2016", button: "Download 2016–2021 1H prices" },
+];
+const fixedTest = (segment: string) => FIXED_TESTS.find((t) => t.segment === segment);
 
 function SweepOlder({ v }: { v: VersionsSide }) {
   return (
@@ -480,6 +487,17 @@ function SweepOlder({ v }: { v: VersionsSide }) {
       <VersionsTable title="Do the sweep's rules work on prices they were not chosen on? After costs" side={v} />
       <p className="text-xs text-muted-foreground">
         Each version is on its own: one open trade per stock. Steps: the stop goes to the entry at 1R and locks +0.5R at 1.5R; the target stays at 2R. A result smaller than its “± luck” could still be chance.
+      </p>
+    </div>
+  );
+}
+
+function Sweep2016({ v }: { v: VersionsSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="The sweep's last test, on 2016–2021 prices no sweep rule has seen. After costs" side={v} />
+      <p className="text-xs text-muted-foreground">
+        Break of structure: a close beyond the last swing before the sweep, within 8 hours. Fair value gap: three candles of one day where the first and third don&apos;t overlap; the order waits at the gap&apos;s near edge. The comparison takes the same breaks at once, without a gap. This is a single try: if nothing passes, the sweep is not tuned further.
       </p>
     </div>
   );
@@ -548,6 +566,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
         {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
         {s.sweep_older && <SweepOlder v={s.sweep_older} />}
+        {s.sweep_2016 && <Sweep2016 v={s.sweep_2016} />}
         {s.sweep_entry_facts && <SweepEntryFacts v={s.sweep_entry_facts} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
         {s.by_period && <PeriodView p={s.by_period} />}
@@ -737,20 +756,22 @@ export default function RuleBacktestsPage() {
     }
   };
 
+  const picked = fixedTest(segment);
   const pickSegment = (s: string) => {
     setSegment(s);
-    if (s === OLDER_SWEEP.segment) {
-      setStart(OLDER_SWEEP.start);
-      setEnd(OLDER_SWEEP.end);
-      setSplitDate(OLDER_SWEEP.split);
-    } else if (segment === OLDER_SWEEP.segment) {
+    const fixed = fixedTest(s);
+    if (fixed) {
+      setStart(fixed.start);
+      setEnd(fixed.end);
+      setSplitDate(fixed.split);
+    } else if (fixedTest(segment)) {
       setStart(isoDaysAgo(365));
       setEnd(isoDaysAgo(10));
       setSplitDate("");
     }
   };
 
-  const download = async (kind: "standard" | "older_hourly" = "standard") => {
+  const download = async (kind: HistoryKind = "standard") => {
     try {
       const r = (await downloadBacktestHistory(kind)) as { status: string };
       if (r.status === "busy") {
@@ -867,10 +888,10 @@ export default function RuleBacktestsPage() {
           <Button size="sm" onClick={() => run(chosen)} disabled={busy || running}>
             <Play className="mr-1 h-4 w-4" /> Run
           </Button>
-          {segment === OLDER_SWEEP.segment && (
+          {picked && (
             <div className="flex w-full flex-wrap items-center gap-2 rounded border p-2 text-xs">
-              <Button variant="outline" size="sm" onClick={() => download("older_hourly")} disabled={downloading}>
-                <Download className="mr-1 h-4 w-4" /> Download older 1H prices
+              <Button variant="outline" size="sm" onClick={() => download(picked.download)} disabled={downloading}>
+                <Download className="mr-1 h-4 w-4" /> {picked.button}
               </Button>
               <span className="text-muted-foreground">
                 Needed once, with today&apos;s Kite login. The dates of this test are fixed. Backtest only: nothing live changes.

@@ -90,24 +90,26 @@ def step_exit(c: dict, path: Sequence[dict], base: dict, time_stop: str, start_r
     return {"status": "open", "mfe_r": round(best / risk, 3), "mae_r": round(worst / risk, 3)}
 
 
-def stock_trades(symbol: str, hourly: list[dict], daily: list[dict], p: dict, x: dict, rule: dict, entry_bars: int,
-                 cost_bps: float, nifty: tuple[list[str], list], note: Callable[[str], None] = lambda k: None) -> list[dict]:
-    """Every version's trades of one stock, in time order, one open trade per version."""
-    from backend.backtest.batch import cost_r
-    from backend.backtest.engine import _record, _simulate, mark_eod
-    from backend.backtest.sweep_momentum import Momentum
+def sessions_of(hourly: list[dict]) -> list[str]:
+    """Real sessions, from the prices: there is no holiday list before 2025."""
+    return sorted({b["ts"][:10] for b in hourly if b["ts"][11:16] == "09:15"})
+
+
+def find_sweeps(hourly: list[dict], daily: list[dict], p: dict, x: dict, nifty: tuple[list[str], list],
+                note: Callable[[str], None] = lambda k: None) -> list[dict]:
+    """Every sweep of one stock that today's rules take, best score first within an hour: ``{j (its bar), c (the live
+    signal), path (the bars after it, up to the last holding day), last, market (NIFTY's regime before the day)}``."""
+    from backend.backtest.engine import mark_eod
     from backend.backtest.turning_points import split_bars
     from backend.signals import liquidity_sweep
     from backend.signals.regime import label_series, regime_at
     days = [b["ts"][:10] for b in daily]
-    labels, momentum = label_series(daily), Momentum(hourly)
-    sessions = sorted({b["ts"][:10] for b in hourly if b["ts"][11:16] == "09:15"})   # real sessions: no holiday list before 2025
+    labels, sessions = label_series(daily), sessions_of(hourly)
     splits = split_bars(hourly)
     news = set(x["event_days"])
     reach = 0 if p["same_bar_reclaim"] else int(p["reclaim_bars"]) - 1
     checks = sorted({(w + k, d) for d in ("long", "short") for w in liquidity_sweep.sweep_bars(hourly, d, p)
                      for k in range(reach + 1) if w + k < len(hourly)})
-    later = {**rule, "breakeven_at_r": x["later_r"], "trail_start_r": x["later_r"]}
     found = []
     for j, direction in checks:
         bar = hourly[j]
@@ -134,12 +136,28 @@ def stock_trades(symbol: str, hourly: list[dict], daily: list[dict], p: dict, x:
         path = mark_eod(hourly[j + 1:j + 1 + n])
         if not path:
             continue
-        until = (datetime.fromisoformat(bar["ts"]) + timedelta(hours=1 + entry_bars)).isoformat(timespec="seconds")
-        found.append((c, bar["ts"], path, until, last, momentum.tags(j, c["pattern"], direction)["rsi_divergence"],
-                      regime_at(nifty[1], bisect.bisect_left(nifty[0], day) - 1) if bisect.bisect_left(nifty[0], day) else None))
+        before = bisect.bisect_left(nifty[0], day)
+        found.append({"j": j, "c": c, "path": path, "last": last, "market": regime_at(nifty[1], before - 1) if before else None})
+    return sorted(found, key=lambda f: (f["j"], -f["c"]["score"]))
+
+
+def entry_until(ts: str, entry_bars: int) -> str:
+    return (datetime.fromisoformat(ts) + timedelta(hours=1 + entry_bars)).isoformat(timespec="seconds")
+
+
+def stock_trades(symbol: str, hourly: list[dict], daily: list[dict], p: dict, x: dict, rule: dict, entry_bars: int,
+                 cost_bps: float, nifty: tuple[list[str], list], note: Callable[[str], None] = lambda k: None) -> list[dict]:
+    """Every version's trades of one stock, in time order, one open trade per version."""
+    from backend.backtest.batch import cost_r
+    from backend.backtest.engine import _record, _simulate
+    from backend.backtest.sweep_momentum import Momentum
+    momentum = Momentum(hourly)
+    later = {**rule, "breakeven_at_r": x["later_r"], "trail_start_r": x["later_r"]}
+    found = [(f["c"], ts, f["path"], entry_until(ts, entry_bars), f["last"],
+              momentum.tags(f["j"], f["c"]["pattern"], f["c"]["direction"])["rsi_divergence"], f["market"])
+             for f in find_sweeps(hourly, daily, p, x, nifty, note) for ts in [hourly[f["j"]]["ts"]]]
     out = []
     label = names(x)
-    found.sort(key=lambda f: (f[1], -f[0]["score"]))
     for version in label:
         busy = ""
         for c, ts, path, until, last, divergence, market in found:
