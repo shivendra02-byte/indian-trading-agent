@@ -109,5 +109,55 @@ class VolumeBandTests(unittest.TestCase):
         self.assertEqual(by["breakout vol 2-3x"]["total_r"], -1.0)
 
 
+class LiveReasonTests(IsolatedStateTestCase, unittest.TestCase):
+    """31 Dec 2026: why the live scan did not take a backtest signal."""
+
+    def setUp(self):
+        super().setUp()
+        from backend.db import get_db
+        from backend.signals.cash_swing import ensure_scan_tables
+        ensure_scan_tables()
+        lot = "1 lot risks ₹15,082, more than the per-trade limit (₹10,000)"
+        with get_db() as conn:
+            conn.execute("INSERT INTO scan_runs (id, segment, signal_date, started_at, status, detail) VALUES "
+                         "(7, 'fno_1h', '2026-12-09', 'x', 'ok', ?)", (json.dumps({"signal_bar": "2026-12-09T12:15"}),))
+            for sym, setup, direction, why in (
+                    ("TCS", None, None, f"long breakout: {lot}; short pullback: 1H EMA20 not below EMA50; trend up"),
+                    ("SRF", None, None, "short 10-bar breakdown: volume 0.9x < 1.2x"),
+                    ("HAL", None, None, "stale daily bars (last 2026-12-07)"),
+                    ("INFY", "breakout", "long", "volume 1.1x < 1.5x"),
+                    ("NBCC", "breakout_10", "short", None)):
+                conn.execute("INSERT INTO scan_candidates (run_id, segment, signal_date, symbol, setup, direction, valid, "
+                             "reject_reason) VALUES (7, 'fno_1h', '2026-12-09', ?, ?, ?, 0, ?)", (sym, setup, direction, why))
+
+    def why(self, sym, setup="breakout", direction="long", ts="2026-12-09T12:15:00"):
+        return rm.live_reasons([rep(sym, ts, setup, direction, 1.0)])[0]
+
+    def test_the_setups_own_reason(self):
+        self.assertTrue(self.why("TCS").startswith("1 lot risks ₹15,082"))
+        self.assertNotIn("EMA20", self.why("TCS"))
+        self.assertEqual(self.why("SRF", "breakout_10", "short"), "volume 0.9x < 1.2x")
+        self.assertEqual(self.why("INFY"), "volume 1.1x < 1.5x")
+
+    def test_the_other_cases_say_what_is_known(self):
+        self.assertEqual(self.why("HAL"), "stale daily bars (last 2026-12-07)")
+        self.assertIn("another setup (short breakout_10)", self.why("NBCC", "pullback", "short"))
+        self.assertIn("did not see this setup", self.why("SRF"))
+        self.assertEqual(self.why("TITAN"), "stock not in that live scan")
+        self.assertEqual(self.why("TCS", ts="2026-12-09T13:15:00"), "no completed live scan for this hour")
+
+    def test_the_backtest_report_counts_them(self):
+        from unittest import mock as m
+        run = {"id": 76, "status": "done", "segment": "stock_futures_proxy", "rule_set": "current", "start_date": "2026-12-01",
+               "end_date": "2026-12-14", "trades": [{**rep("TCS", "2026-12-09T12:15:00", "breakout", "long", -1.0),
+                                                     "decision": "passed", "shortlisted": True}]}
+        with m.patch("backend.backtest.engine.get_run", return_value=run):
+            out = rm.backtest_report(76)
+        self.assertEqual(out["summary"]["replay_only_by_live_reason"], {"one lot is too big": 1})
+        with m.patch("builtins.print") as p:
+            rm._print(out, True)
+        self.assertIn("1 lot risks", " ".join(str(c.args[0]) for c in p.call_args_list))
+
+
 if __name__ == "__main__":
     unittest.main()
