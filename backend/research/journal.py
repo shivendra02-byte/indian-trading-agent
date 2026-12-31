@@ -7,6 +7,7 @@ Strategies are re-run statelessly every evening over the stored bars (like the l
 tracker): ``sync()`` replaces a strategy's rows from ``live_start`` with the fresh result and
 keeps when each trade was first seen. A data repair can therefore change history; that is
 on purpose — the journal always shows what the rules say on the bars we have.
+The 4H crossover is the exception (31 Dec 2026): ``add()`` records a trade once, ``update()`` follows it.
 """
 
 from __future__ import annotations
@@ -100,6 +101,18 @@ def update(strategy: str, trades: list[dict]) -> int:
         for t in known:
             _write(conn, strategy, t, seen, now)
     return len(known)
+
+
+def add(strategy: str, trades: list[dict]) -> int:
+    """Record new trades; one that is already there is left alone."""
+    ensure_tables()
+    now = datetime.now().isoformat(sep=" ", timespec="seconds")
+    with get_db() as conn:
+        have = {r[0] for r in conn.execute("SELECT trade_key FROM research_trades WHERE strategy = ?", (strategy,))}
+        new = [t for t in trades if trade_key(t) not in have]
+        for t in new:
+            _write(conn, strategy, t, {}, now)
+    return len(new)
 
 
 def sync(strategy: str, trades: list[dict], since: str, symbols: list[str] | None = None) -> dict:

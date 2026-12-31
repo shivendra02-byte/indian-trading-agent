@@ -145,13 +145,14 @@ def universe(p: dict, group: str | None = None) -> list[str]:
         out += list(p.get("mcx") or [])
     if group in (None, "nse"):
         out += list(p.get("indices") or [])
-        n = int(p.get("stocks_top_n") or 0)
+        n = p.get("stocks_top_n")            # "all": every F&O stock
         if n:
-            out += liquid_stocks(n, float(p.get("min_turnover_cr", 100)))
+            out += liquid_stocks(None if n == "all" else int(n), float(p.get("min_turnover_cr", 100)))
     return out
 
 
-def liquid_stocks(n: int, min_cr: float) -> list[str]:
+def liquid_stocks(n: int | None, min_cr: float) -> list[str]:
+    """F&O stocks by turnover, the most traded first (``n`` None: all of them)."""
     from backend.marketdata.candles import get_candles
     from backend.marketdata.instruments import fno_universe
     ranked = []
@@ -420,65 +421,118 @@ def apply_position_cap(trades: list[dict], cap: int | None, held: list[dict] | N
     return out, dropped
 
 
-def follow_left_behind(key: str, p: dict, held: list[dict], start: str) -> list[dict]:
-    """Re-simulate the journal's open trades on instruments no longer in the strategy's list; only those
-    same trades are returned. One that can't be simulated keeps its stored row."""
+def _recorded_signal(t: dict, bars: list[dict], exchange: str) -> Callable[[int], dict | None] | None:
+    """A signal function that opens exactly the recorded trade ``t`` and nothing else. Its stop moves with the prices
+    when they were restated since (a split or bonus: in proportion; an MCX contract change: by the difference)."""
+    at = next((i for i, b in enumerate(bars) if b["ts"] == t["entry_ts"]), None)
+    if not at or not t.get("entry_price") or t.get("stop") is None:
+        return None
+    entry, was, sign = bars[at]["open"], float(t["entry_price"]), 1 if t["direction"] == "long" else -1
+    extra = t.get("extra") or {}
+    scale = 1.0 if exchange == MCX else entry / was
+    atr = float(extra.get("atr") or 0) * scale
+    if not atr:
+        return None
+    risk = abs(was - float(t["stop"])) * scale
+    meta = {k: extra[k] for k in ("fast", "slow", "bar_4h") if k in extra}
+    return lambda i: {"direction": t["direction"], "stop": entry - sign * risk, "atr": atr, "trail_atr": atr,
+                      "meta": meta} if i == at - 1 else None
+
+
+def follow_recorded(p: dict, held: list[dict]) -> list[dict]:
+    """The recorded open trades, followed to now from their own entry and stop. The strategy is not asked again, so a
+    trade can't vanish or change because the list of stocks, the open-trade limit or an old price changed. One without
+    prices keeps its stored row."""
     from backend.research import journal
-    keys = {t["trade_key"] for t in held}
     out = []
-    for sym in sorted({t["symbol"] for t in held}):
+    for t in held:
         try:
-            trades, _ = run_symbol(key, sym, p, start=start)
+            exchange = MCX if group_of(t["symbol"]) == "mcx" else NSE
+            bars = hourly_bars(t["symbol"])
+            fn = _recorded_signal(t, bars, exchange)
+            got = run_1h(bars, fn, {**p, "max_stop_atr": 1e9}, t["symbol"], _ctx(t["symbol"]), t.get("timeframe") or "4h") if fn else []
         except Exception:
-            log.exception("%s: could not follow the open trade on %s", key, sym)
+            log.exception("could not follow the open trade on %s", t["symbol"])
             continue
-        out += [t for t in trades if journal.trade_key(t) in keys]
+        if got:
+            new = {**got[0], "key": t["trade_key"]}
+            if exchange == MCX:
+                over = [r for r in roll_adjust(_recorded(t["symbol"], 6000))[1]
+                        if new["entry_ts"] < r["ts"] <= (new.get("exit_ts") or "9999")]
+                if over:
+                    new["extra"]["rolls"] = over
+            out.append(new)
     return out
 
 
+def _on_time(t: dict, bars_days: list[str], sessions: int) -> bool:
+    """Entered in the last ``sessions`` sessions of its own prices: it could still have been taken."""
+    return bool(bars_days) and t["entry_ts"][:10] >= bars_days[-min(sessions, len(bars_days))]
+
+
 def live(key: str, today: date | None = None, group: str | None = None) -> dict:
+    """31 Dec 2026: a trade is recorded when it first appears on time, and from then on only followed. Before, every run
+    rebuilt the whole record, so a change of the stock list or the open-trade limit could add old trades and drop
+    recorded ones."""
     from backend.research import journal
     p = rcfg.strategy(key)
     if group in (None, "mcx"):
         record_mcx_hourly()
     symbols = universe(p, group)
     warm = (date.fromisoformat(rcfg.live_start()) - timedelta(days=5)).isoformat()
-    trades, states = [], {}
-    for sym in symbols:
-        t, st = run_symbol(key, sym, p, start=warm)
-        trades += t
-        states[sym] = st
-    mine = set(symbols)
-    # 23 Dec 2026: a stock that left the most-liquid list while its trade was open (POWERINDIA, 14 Dec)
-    # was never simulated again: old price, stop never checked. Such trades are followed to their exit;
-    # the stock gives no new signals.
-    held = [t for t in journal.list_trades(key, status="open") if t["symbol"] not in mine]
-    followed = follow_left_behind(key, p, [t for t in held if group in (None, group_of(t["symbol"]))], warm)
-    done = {journal.trade_key(t) for t in followed}
-    held = [t for t in held if t["trade_key"] not in done] + followed
-    trades, capped = apply_position_cap(trades, p.get("max_open_positions"), held)
-    synced = journal.sync(key, trades, rcfg.live_start(), symbols=symbols)
+    rows = journal.list_trades(key)
+    followed = follow_recorded(p, [t for t in rows if t["status"] == "open" and group in (None, group_of(t["symbol"]))])
     if followed:
         journal.update(key, followed)
-    symbols = symbols + sorted({t["symbol"] for t in followed})      # their exits are alerted too
-    out = {"status": "ok", **synced, "symbols": len(mine), "states": states, "capped": capped,
-           "followed_outside_list": [t["symbol"] for t in followed]}
+        rows = journal.list_trades(key)
+    known = {t["trade_key"] for t in rows}
+    in_trade = {t["symbol"] for t in rows if t["status"] == "open"}
+    fresh, states, late = [], {}, 0
+    for sym in symbols:
+        found, states[sym] = run_symbol(key, sym, p, start=warm)
+        recorded = next((t for t in rows if t["symbol"] == sym and t["status"] == "open"), None)
+        states[sym] = {k: states[sym].get(k) for k in ("hourly_bars", "last_bar", "note") if k in states[sym]} | _record_state(recorded)
+        new = [t for t in found if journal.trade_key(t) not in known and sym not in in_trade and t["entry_date"] >= rcfg.live_start()]
+        if new:
+            days = sorted({b["ts"][:10] for b in hourly_bars(sym)[-60:]})
+            ok = [t for t in new if _on_time(t, days, int(p.get("record_within_sessions", 2)))]
+            late += len(new) - len(ok)
+            fresh += ok[-1:]
+    # trades nobody could have taken (added late by the old way of recording) don't use up the open-trade limit
+    held = [t for t in rows if not t.get("late_days")]
+    kept, capped = apply_position_cap(fresh, p.get("max_open_positions"), held)
+    journal.add(key, kept)
+    with_open = symbols + sorted({t["symbol"] for t in followed} - set(symbols))      # their exits are alerted too
+    now = journal.list_trades(key)
+    out = {"status": "ok", "trades": len(now), "open": sum(1 for t in now if t["status"] == "open"), "new": len(kept),
+           "new_keys": [journal.trade_key(t) for t in kept][:20], "symbols": len(symbols), "states": states, "capped": capped,
+           "too_late": late}
     if (p.get("alerts") or {}).get("enabled"):     # off for every hourly book since 23 Dec 2026
         from backend.research import alerts
         try:
-            out["alerts"] = alerts.notify(key, {**p, "instruments": symbols}, today=today)
+            out["alerts"] = alerts.notify(key, {**p, "instruments": with_open}, today=today)
         except Exception as exc:          # an alert problem never stops the run
             out["alerts"] = {"status": "error", "reason": f"{type(exc).__name__}: {exc}"[:200]}
     return out
 
 
+def _record_state(t: dict | None) -> dict:
+    """What the journal holds in one instrument."""
+    if not t:
+        return {"position": "flat"}
+    return {"position": t["direction"], "stop_now": (t.get("extra") or {}).get("stop_now"), "target": t.get("target"), "r_now": t["pnl_r"]}
+
+
 def status(key: str) -> dict:
+    """The commodities, the indices and every stock with a recorded open trade (not all ~220 stocks)."""
+    from backend.research import journal
     p = rcfg.strategy(key)
-    warm = (date.fromisoformat(rcfg.live_start()) - timedelta(days=5)).isoformat()
+    held = {t["symbol"]: t for t in journal.list_trades(key, status="open")}
+    names = [*(p.get("mcx") or []), *(p.get("indices") or [])]
     states = {}
-    for sym in universe(p):
-        _, st = run_symbol(key, sym, p, start=warm)
-        states[sym] = st
+    for sym in [*names, *sorted(set(held) - set(names))]:
+        bars = hourly_bars(sym)
+        states[sym] = {"hourly_bars": len(bars), "last_bar": bars[-1]["ts"] if bars else None, **_record_state(held.get(sym))}
     return {"settings": p, "states": states}
 
 

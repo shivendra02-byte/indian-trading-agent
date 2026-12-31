@@ -9,8 +9,8 @@ export default function ResearchHourlyPage() {
       <div>
         <h1 className="text-xl font-semibold">Hourly Research (live market)</h1>
         <p className="text-sm text-muted-foreground">
-          Research strategies that trade during market hours on 1H / 4H bars — MCX minis, NIFTY, BANKNIFTY and the 40 most
-          liquid F&amp;O stocks. Every trade has a stop and a target; exits as in the live futures books (breakeven at 1R,
+          Research strategies that trade during market hours on 1H / 4H bars — MCX minis, NIFTY, BANKNIFTY and every
+          F&amp;O stock. Every trade has a stop and a target; exits as in the live futures books (breakeven at 1R,
           then a 2 ATR trailing stop). They run after every completed hourly bar and write to the Research Journal.
         </p>
         <ShadowNote />
