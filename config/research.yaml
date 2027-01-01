@@ -229,6 +229,29 @@ bottoms_round2:
   hold_days: 40                    # version hold40
   pass_bar: {min_trades: 50, luck_z: 2.64}   # 2.64 standard errors, not 2: six versions share one 5% chance of a lucky pass
 
+# The daily sweep a stock makes alone (asked 1 Jan 2027; backend/backtest/daily_sweep.py, Rule Backtest segment
+# "daily_sweep"). BACKTEST ONLY. Fixed before the first run: don't change these numbers on its result. 2026 is left
+# out on purpose, as prices this idea has not seen.
+daily_sweep:
+  start: "2016-01-01"
+  split: "2021-01-01"              # two halves, judged separately
+  end: "2025-12-31"
+  history_to: "2026-01-31"         # the last trades run out here
+  level_days: 20                   # the 20-day low / high ...
+  level_min_age: 4                 # ... made at least 4 days earlier
+  min_peers: 4                     # the sector needs 4 other F&O stocks
+  max_gap_pct: 3.0                 # news guess: an opening gap this large ...
+  max_volume_mult: 3.0             # ... or this much of the average volume
+  volume_days: 50
+  stop_buffer_atr: 0.5             # beyond the sweep's low / high
+  min_stop_atr: 1.5
+  max_stop_atr: 4.0
+  hold_days: 10                    # no target; out at the 10th day's close
+  max_entry_gap_days: 7            # no entry across a hole in the price history
+  min_turnover_cr: 50
+  ordinary_every: 40               # comparison: each stock every 40 days, both sides, with the sweeps' usual stop
+  pass_bar: {min_trades: 150, luck_z: 2.24}   # a side: trades in each half; profit in both halves; better than both comparisons in both; average above 2.24 standard errors (two sides share one 5% chance; a month of signals = one bet)
+
 strategies:
   # Sepp & Lucic (2026) "American" trend system: EWMA crossover with an ATR buffer to enter,
   # an ATR trailing stop, and an exit only when the stop is hit AND the signal is off.

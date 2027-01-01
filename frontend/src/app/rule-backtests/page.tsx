@@ -109,6 +109,7 @@ type Summary = {
   sweep_momentum?: VersionsSide | null;
   sweep_filters?: VersionsSide | null;
   sweep_entry_facts?: VersionsSide | null;
+  daily_sweep?: VersionsSide | null;
   sweep_older?: VersionsSide | null;
   sweep_2016?: VersionsSide | null;
   sweep_score?: VersionsSide | null;
@@ -139,6 +140,7 @@ type HistoryProgress = {
 
 const SEGMENT_LABEL: Record<string, string> = {
   sweep_proxy: "Liquidity sweep 1H (stock futures)",
+  daily_sweep: "Daily sweep: a stock that breaks alone (2016–2025)",
   sweep_older: "Liquidity sweep on older prices (2022–2025)",
   sweep_2016: "Liquidity sweep: last test (2016–2021)",
   sweep_bos: "Liquidity sweep: enter after the break of structure (2022–2025)",
@@ -480,11 +482,12 @@ function SweepEntryFacts({ v }: { v: VersionsSide }) {
 // The older-prices tests have fixed dates (config/research.yaml, sweep_older, sweep_2016, sweep_bos and sweep_score).
 // sweep_score has no download of its own: it reads the prices of the other two.
 type HistoryKind = "standard" | "older_hourly" | "hourly_2016";
-const FIXED_TESTS: { segment: string; start: string; end: string; split: string; download?: HistoryKind; button?: string }[] = [
+const FIXED_TESTS: { segment: string; start: string; end: string; split: string; download?: HistoryKind | "older_daily"; button?: string }[] = [
   { segment: "sweep_older", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01", download: "older_hourly", button: "Download older 1H prices" },
   { segment: "sweep_2016", start: "2016-01-01", end: "2021-12-31", split: "2019-01-01", download: "hourly_2016", button: "Download 2016–2021 1H prices" },
   { segment: "sweep_bos", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01", download: "older_hourly", button: "Download older 1H prices" },
   { segment: "sweep_score", start: "2016-01-01", end: "2025-11-30", split: "2022-01-01" },
+  { segment: "daily_sweep", start: "2016-01-01", end: "2025-12-31", split: "2021-01-01", download: "older_daily", button: "Download older daily prices" },
 ];
 const fixedTest = (segment: string) => FIXED_TESTS.find((t) => t.segment === segment);
 
@@ -516,6 +519,17 @@ function SweepBos({ v }: { v: VersionsSide }) {
       <VersionsTable title="Is it better to wait for the break of structure? After costs" side={v} />
       <p className="text-xs text-muted-foreground">
         After a sweep today&apos;s rules take, wait up to 8 hours for a close beyond the last swing before the sweep, then enter at that close. Stop beyond the sweep, target 2R.
+      </p>
+    </div>
+  );
+}
+
+function DailySweep({ v }: { v: VersionsSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="Does a sweep the stock makes alone turn around? After costs" side={v} />
+      <p className="text-xs text-muted-foreground">
+        The day trades through the 20-day low (high) and closes back inside while the stock&apos;s sector holds. Entry the next morning, stop beyond the sweep, out after 10 days. The two comparisons have the same exit: sweeps on days the sector broke too, and ordinary days.
       </p>
     </div>
   );
@@ -594,6 +608,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         )}
         {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
         {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
+        {s.daily_sweep && <DailySweep v={s.daily_sweep} />}
         {s.sweep_older && <SweepOlder v={s.sweep_older} />}
         {s.sweep_2016 && <Sweep2016 v={s.sweep_2016} />}
         {s.sweep_bos && <SweepBos v={s.sweep_bos} />}
@@ -802,7 +817,7 @@ export default function RuleBacktestsPage() {
     }
   };
 
-  const download = async (kind: HistoryKind = "standard") => {
+  const download = async (kind: HistoryKind | "older_daily" = "standard") => {
     try {
       const r = (await downloadBacktestHistory(kind)) as { status: string };
       if (r.status === "busy") {

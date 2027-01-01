@@ -44,6 +44,7 @@ from tradingagents.utils.market_calendar import NSE, is_trading_day
 # the API; their runners stay so old runs still open and the code can be revived.
 SEGMENTS = ("stock_futures_proxy", "index_futures_proxy",
             "sweep_proxy",         # liquidity sweep back on the menu, 28 Dec 2026: the book is live
+            "daily_sweep",         # the daily sweep a stock makes alone, 2016-2025, 1 Jan 2027 (backtest only)
             "sweep_older",         # the same rules on older prices, 31 Dec 2026 (backtest only)
             "sweep_2016",          # one last try on 2016-2021, 31 Dec 2026 (backtest only)
             "sweep_score",         # which score parts pick better sweeps, 1 Jan 2027 (backtest only)
@@ -169,6 +170,13 @@ LIMITATIONS = {
         "Futures are approximated by the index / spot stock, because expired contracts cannot be downloaded; no "
         "bid-ask spreads, F&O ban list, lot sizing or results dates.",
         "RBI and Budget days are skipped. Portfolio limits are not applied: live could take only a few of these a day."],
+    "daily_sweep": [
+        "Backtest only: nothing live reads this. Rules, dates and pass bar: daily_sweep in config/research.yaml.",
+        "Today's F&O stocks only, so stocks that fell out of the list are missing.",
+        "News and results days are only guessed from a large gap or very heavy volume.",
+        "Sector = the average of the other F&O stocks of the same industry, by today's industry list.",
+        "Sells use the share price for its future. Buys cost 12 bps a side (shares), sells 4 plus a monthly roll (futures).",
+        "No limit on open trades. R is after costs in every table of this run."],
     "turning_points": [
         "Backtest only: nothing live trades this. Settings: turning_points in config/research.yaml (the rule set "
         "chosen here only changes NIFTY's regime label).",
@@ -595,7 +603,8 @@ SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_pro
                       "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures", "fhm_proxy": "index_futures",
                       "sweep_proxy": "stock_futures", "sweep_older": "stock_futures", "sweep_2016": "stock_futures",
                       "sweep_score": "stock_futures", "sweep_bos": "stock_futures", "trend_day_proxy": "stock_futures",
-                      "orb15_proxy": "stock_futures", "triangles": "triangle"}
+                      "orb15_proxy": "stock_futures", "triangles": "triangle",
+                      "daily_sweep": "stock_futures"}
 
 
 # Auto-Tune (17 Dec 2026): other exit rules {name: rule} tried on every trade in the same pass over the
@@ -1732,6 +1741,7 @@ _SHORTLIST = {
     "orb15_proxy": ("stock_futures", "ts"),
     "volume_reclaim": ("cash_swing", "ts"),
     "triangles": ("triangle", "ts"),
+    "daily_sweep": ("stock_futures", "ts"),
     "turning_points": ("stock_futures", "ts"),
     "bottoms_round2": ("stock_futures", "ts"),
 }
@@ -2209,6 +2219,7 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"orb15_days": orb15_summary(trades, split_date)} if segment == "orb15_proxy" else {}),
         **({"volume_reclaim": volume_reclaim_summary(trades, split_date)} if segment == "volume_reclaim" else {}),
         **({"triangles": triangles_summary(trades, split_date)} if segment == "triangles" else {}),
+        **({"daily_sweep": daily_sweep_summary(trades)} if segment == "daily_sweep" else {}),
         **({"turning_points": turning_points_summary(trades, split_date)} if segment == "turning_points" else {}),
         **({"bottoms_round2": bottoms_round2_summary(trades)} if segment == "bottoms_round2" else {}),
         **({"sweep_older": sweep_older_summary(trades)} if segment == "sweep_older" else {}),
@@ -2393,6 +2404,17 @@ def run_triangles(*args, **kw) -> list[dict]:
     return run(*args, **kw)
 
 
+def daily_sweep_summary(trades: list[dict]) -> dict:
+    from backend.backtest.daily_sweep import summary
+    return summary(trades)
+
+
+def run_daily_sweep(*args, **kw) -> list[dict]:
+    """The daily sweep a stock makes alone (1 Jan 2027): ``backend/backtest/daily_sweep.py``."""
+    from backend.backtest.daily_sweep import run
+    return run(*args, **kw)
+
+
 def turning_points_summary(trades: list[dict], split_date: str | None) -> dict:
     from backend.backtest.turning_points import summary
     return summary(trades, split_date)
@@ -2527,6 +2549,13 @@ def start_backtest(segment: str, rule_set: str, start: date, end: date, max_symb
     if segment == "bottoms_round2":     # fixed dates: say so at once, not after the run started
         from backend.backtest.bottoms_round2 import check_dates, settings as round2_settings
         check_dates(start, end, round2_settings())
+    if segment == "daily_sweep":
+        from backend.backtest.daily_sweep import settings as daily_sweep_settings
+        from backend.backtest.sweep_older import check_dates as check_daily
+        check_daily(start, end, daily_sweep_settings())
+        if rule_set != "current" or max_symbols:
+            raise ValueError("this test runs the current rules on every stock only")
+        split_date = date.fromisoformat(daily_sweep_settings()["split"])
     if segment == "sweep_older":
         from backend.backtest.sweep_older import check_dates as check_older, settings as older_settings
         check_older(start, end, older_settings())
@@ -2619,7 +2648,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "sweep_bos": run_sweep_bos,
                       "trend_day_proxy": run_trend_day, "orb15_proxy": run_orb15,
                       "volume_reclaim": run_volume_reclaim, "turning_points": run_turning_points,
-                      "bottoms_round2": run_bottoms_round2, "triangles": run_triangles,
+                      "bottoms_round2": run_bottoms_round2, "daily_sweep": run_daily_sweep, "triangles": run_triangles,
                       "winner_dip": run_winner_dip, "lowvol_mom": run_lowvol_mom,
                       "sector_leaders": run_sector_leaders}[segment]
             funnel = Funnel()
@@ -2634,7 +2663,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
                             else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "sweep_older", "sweep_2016", "sweep_score", "sweep_bos", "trend_day_proxy",
                                                                   "orb15_proxy", "volume_reclaim", "turning_points",
-                                                                  "bottoms_round2", "triangles")
+                                                                  "bottoms_round2", "daily_sweep", "triangles")
                             # every NIFTY option signal is a trade (one book per setup); the option
                             # block has no shortlist size, which made the batch headline 0 (4 Dec 2026)
                             else max(1, len(_nifty_option_setups())) if segment == "nifty_options_proxy"
@@ -2644,7 +2673,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
             if segment == "volume_reclaim":     # its own exit, from config/research.yaml
                 from backend.backtest.volume_reclaim import settings as reclaim_settings
                 exit_mode = reclaim_settings()["exit"].get("mode", "fixed")
-            elif segment in ("turning_points", "bottoms_round2"):
+            elif segment in ("turning_points", "bottoms_round2", "daily_sweep"):
                 exit_mode = "fixed"
             else:
                 exit_mode = exit_rule_for(SEGMENT_INSTRUMENT.get(segment, segment))["mode"]
