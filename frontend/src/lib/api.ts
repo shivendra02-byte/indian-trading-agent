@@ -781,6 +781,9 @@ export const runWinModel = (data: { source: "journal" | "backtest"; run_id?: num
   fetchAPI(`/api/research/lab/win-model`, { method: "POST", body: JSON.stringify(data) });
 
 // Auto-Tune (17 Dec 2026): baseline → small changes → AI suggestions → checks → shadow → pull request
+// Setup grades (1 Jan 2027): read-only
+export const getSetupGrades = () => fetchAPI(`/api/setup-grades`);
+
 export const getAutoTune = (group: "live" | "books" = "live") => fetchAPI(`/api/autotune?group=${group}`);
 export const startAutoTune = (data: { strategies?: string[]; use_ai: boolean; group?: "live" | "books" }) =>
   fetchAPI(`/api/autotune/run`, { method: "POST", body: JSON.stringify(data) });

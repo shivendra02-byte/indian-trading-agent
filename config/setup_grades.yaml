@@ -1,0 +1,69 @@
+# Setup grades (asked 1 Jan 2027: "a proper scoring system for all my setups"; backend/setup_grades.py, page /setup-grades).
+# DISPLAY ONLY: no scan, alert, size, limit or ranking reads this. The numbers were fixed before the first grades were seen:
+# don't move them because of a grade.
+
+proof_from: "2026-12-30"           # new trades signalled from this day on count as the live record: the live line-up was
+                                   # chosen on 29 Dec 2026 after seeing the results, so earlier trades prove nothing
+limits:
+  min_trades: 50                   # fewer backtest trades in all ...
+  min_each: 20                     # ... or in one of the two periods = C, too few
+  min_trades_a: 100
+  luck_z: 2.0                      # A: average above this many standard errors (a month of trades = one bet)
+  min_live: 30                     # closed new trades before the live record counts, for A or against a grade
+  pull: 100                        # expected R = average × trades ÷ (trades + this): about right when one trade varies by
+                                   # ~1.3R and a real edge is rarely more than ~0.13R
+
+# One line per setup and side. strategy: its key in backend/groups.py (live or research is read from there).
+# side: long | short (left out = the whole setup). segment: the journal book, where a setup runs in several.
+# rules_from: last rule change; a stored test from before it is not used. test: where the backtest is read, after costs:
+#   {autotune: key[, version: key]}  newest finished Auto-Tune run: the live rules, or one version of them
+#   {rule: segment[, setup: name]}   Rule Backtest run of the live rules with a split date (the longest, then the newest)
+#   {research: key} / {book: key}    research / Strategy from Books backtest with a split date (the longest, then the newest)
+#   none: why there is no test
+setups:
+  - {key: ewma_buys, name: "EWMA trend, buys", strategy: trend_ewma, rules_from: "2026-12-28", test: {autotune: trend_ewma}}
+  - {key: metals_buys, name: "Gold and silver momentum, buys", strategy: tsmom_metals, side: long, rules_from: "2026-12-11", test: {autotune: tsmom_metals}}
+  - {key: metals_sells, name: "Gold and silver momentum, sells", strategy: tsmom_metals, side: short, rules_from: "2026-12-11", test: {autotune: tsmom_metals}}
+  - {key: option_spreads, name: "Option spreads", strategy: option_spreads, rules_from: "2026-12-23", live_before_costs: true, test: {autotune: option_spreads}}
+  - {key: panic_quiet, name: "Panic low, very quiet retest", strategy: panic_quiet, rules_from: "2026-12-28", test: {autotune: panic_quiet}}
+  - {key: breakout_tight, name: "Tight breakout, then a dip", strategy: breakout_tight, rules_from: "2026-12-28", test: {autotune: breakout_tight}}
+  - {key: iron_butterfly, name: "Iron butterfly", strategy: iron_butterfly, rules_from: "2026-12-28", test: {autotune: iron_butterfly}}
+  # the sweep's own year (Dec 2025 on) is where its rules were chosen: only the older prices count
+  - {key: sweep_stock_buys, name: "Liquidity sweep, stocks, buys", strategy: sweep, side: long, segment: stock_futures, rules_from: "2026-12-28", test: {rule: sweep_score}}
+  - {key: sweep_stock_sells, name: "Liquidity sweep, stocks, sells", strategy: sweep, side: short, segment: stock_futures, rules_from: "2026-12-28", test: {rule: sweep_score}}
+  - {key: sweep_mcx, name: "Liquidity sweep, MCX", strategy: sweep, segment: mcx, test: {none: "only 17 past trades, and no stored test of its own"}}
+  - {key: breakout_mcx_buys, name: "20-bar breakout, MCX", strategy: breakout, side: long, segment: mcx, test: {autotune: mcx_breakout}}
+  - {key: breakout_mcx_sells, name: "20-bar breakdown, MCX", strategy: breakout, side: short, segment: mcx, test: {autotune: mcx_breakout}}
+  - {key: breakout_index_buys, name: "20-bar breakout, NIFTY and BANKNIFTY", strategy: breakout, side: long, segment: index_futures, test: {rule: index_futures_proxy, setup: breakout}}
+  - {key: breakout_index_sells, name: "20-bar breakdown, NIFTY and BANKNIFTY", strategy: breakout, side: short, segment: index_futures, test: {rule: index_futures_proxy, setup: breakout}}
+  - {key: donchian_1h, name: "Donchian 20/10-day, buys", strategy: donchian_1h, rules_from: "2026-12-28", test: {autotune: donchian_1h}}
+  - {key: squeeze_buys, name: "Donchian squeeze breakout, buys", strategy: donchian_squeeze, side: long, test: {autotune: donchian_squeeze}}
+  - {key: squeeze_sells, name: "Donchian squeeze breakout, sells", strategy: donchian_squeeze, side: short, test: {autotune: donchian_squeeze}}
+  # research
+  - {key: ewma_base_metals, name: "EWMA with zinc and copper", strategy: ewma_base_metals, rules_from: "2026-12-28", test: {autotune: trend_ewma, version: base_metals}}
+  - {key: metals_stop3, name: "Gold and silver momentum, 3 ATR stop", strategy: tsmom_metals_stop3, test: {autotune: tsmom_metals, version: stop_3}}
+  - {key: ewma_micro, name: "EWMA in micro contracts", strategy: ewma_micro, test: {research: ewma_micro}}
+  - {key: butterfly_3_12, name: "Iron butterfly, 3 to 12 days", strategy: iron_butterfly_3_12, rules_from: "2026-12-28", test: {autotune: iron_butterfly, version: days_3_12}}
+  - {key: ewma_both, name: "EWMA, buys and sells", strategy: ewma_both, test: {research: ewma_both}}
+  - {key: panic_retest, name: "Panic low, then a quiet retest", strategy: panic_retest, test: {book: panic_retest}}
+  - {key: calendar_spread, name: "Calendar spread", strategy: calendar_spread, test: {book: calendar_spread}}
+  - {key: cash_momentum, name: "Cash momentum", strategy: cash_momentum, test: {research: cash_momentum}}
+  - {key: trend_portfolio, name: "Combined trend portfolio", strategy: trend_portfolio, test: {research: trend_portfolio}}
+  - {key: trend_4h, name: "4H trend crossover", strategy: trend_4h, rules_from: "2026-12-31", test: {research: trend_4h}}
+  - {key: breakout_10_index, name: "10-bar breakout, NIFTY and BANKNIFTY", strategy: breakout_10, segment: index_futures, test: {rule: index_futures_proxy, setup: breakout_10}}
+  - {key: breakout_10_stocks, name: "10-bar breakout, stocks", strategy: breakout_10, segment: stock_futures, test: {rule: stock_futures_proxy, setup: breakout_10}}
+  - {key: breakout_10_mcx, name: "10-bar breakout, MCX", strategy: breakout_10, segment: mcx, test: {none: "tested only inside Backtest every setup, which keeps no split result per setup"}}
+  - {key: pullback_index, name: "Pullback, NIFTY and BANKNIFTY", strategy: pullback, segment: index_futures, test: {rule: index_futures_proxy, setup: pullback}}
+  - {key: pullback_mcx, name: "Pullback, MCX", strategy: pullback, segment: mcx, test: {none: "tested only inside Backtest every setup, which keeps no split result per setup"}}
+  - {key: momentum, name: "Momentum book", strategy: momentum, live_before_costs: true, test: {none: "its backtest is before costs"}}
+  - {key: spreads_2h, name: "Option spreads, 2H with daily check", strategy: spreads_2h, test: {none: "its backtest is not stored"}}
+  - {key: spreads_mr_a, name: "Mean reversion spreads A", strategy: spreads_mr_a, test: {none: "no backtest"}}
+  - {key: spreads_mr_b, name: "Mean reversion spreads B", strategy: spreads_mr_b, test: {none: "no backtest"}}
+  - {key: option_buying_a, name: "NIFTY option buying A (VWAP)", strategy: option_buying_a, test: {none: "real option prices only since 4 Dec 2026"}}
+  - {key: option_buying_b, name: "NIFTY option buying B (20 EMA)", strategy: option_buying_b, test: {none: "real option prices only since 4 Dec 2026"}}
+  - {key: option_buying_c, name: "NIFTY option buying C (VWAP and volume)", strategy: option_buying_c, test: {none: "real option prices only since 4 Dec 2026"}}
+  - {key: option_buying_d, name: "NIFTY option buying D (VWAP, volume, trend)", strategy: option_buying_d, test: {none: "real option prices only since 4 Dec 2026"}}
+  - {key: rsi14_fade, name: "RSI 14 fade (MCX)", strategy: rsi14_fade, test: {none: "tested only inside Backtest every setup, which keeps no split result per setup"}}
+  - {key: rsi2_fade, name: "RSI 2 fade (MCX)", strategy: rsi2_fade, test: {none: "tested only inside Backtest every setup, which keeps no split result per setup"}}
+  - {key: expansion_breakout, name: "Expansion breakout (MCX)", strategy: expansion_breakout, test: {none: "tested only inside Backtest every setup, which keeps no split result per setup"}}
+  - {key: reversal, name: "Trend reversal", strategy: reversal, test: {none: "no backtest"}}

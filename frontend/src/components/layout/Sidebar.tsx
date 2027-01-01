@@ -30,6 +30,7 @@ import {
   X,
   BookOpen,
   Activity,
+  Award,
   Coins,
   ShieldAlert,
   Beaker,
@@ -94,6 +95,7 @@ const navGroups: NavGroup[] = [
   {
     title: "REVIEW",
     items: [
+      { href: "/setup-grades", label: "Setup Grades", icon: Award, hint: "How good is the evidence for each setup?" },
       { href: "/postmortem", label: "Weekly Post-mortem", icon: ClipboardCheck, hint: "Saturday review of the week" },
       { href: "/research/postmortem", label: "Research Post-mortem", icon: NotebookPen, hint: "Weekly AI review of research" },
       { href: "/rule-backtests", label: "Rule Backtest", icon: FlaskConical, hint: "Rule sets on history" },
