@@ -130,6 +130,28 @@ class HourlyScanTests(OffDec29On, DroppedDec28On, LineUpBeforeDec21, RelativeStr
         self.assertEqual(volume_ratio(usable_volume("stock_futures", bars, {}, spot), 20, True), 1.0)
         self.assertEqual(volume_ratio(usable_volume("stock_futures", bars, {}, spot[:-1]), 20, True), 0.0)
 
+    def test_index_volume_uses_the_contract_traded_before(self):
+        """1 Jan 2027: a normal opening hour read 2.3x for 4 sessions after each contract change."""
+        from backend.marketdata.candles import save_candles
+        from backend.signals.fno import usable_volume
+        from backend.signals.setups import volume_ratio
+        usual = {"09:15": 300, "11:15": 100, "13:15": 90}
+        days = [d for d in range(1, 27) if date(2026, 1, d).weekday() < 5]      # the February contract is traded from 21 January
+        def bars(start, stop, scale):
+            return [{"ts": f"2026-01-{d:02d}T{h}:00", "date": datetime(2026, 1, d, int(h[:2]), 15), "open": 1, "high": 1, "low": 1,
+                     "close": 1, "volume": v * scale, "oi": 0} for d in days if start <= d < stop for h, v in usual.items()]
+        contract = {"name": "NIFTY", "expiry": "2026-02-24"}
+        new = bars(1, 21, .01) + bars(21, 27, 1)
+        opening = new[:-2]                                                     # up to the 09:15 bar of the third session
+        self.assertEqual(usable_volume("index_futures", opening, contract, None)[-1]["volume"], None)    # nothing to compare with
+        save_candles(991, "60minute", bars(1, 27, 1))
+        with self.db.get_db() as conn:
+            conn.execute("INSERT INTO index_contracts VALUES (991, 'NIFTY', '2026-01-27')")
+        got = usable_volume("index_futures", opening, contract, None)
+        self.assertEqual(volume_ratio(got, 20, True), 1.0)
+        self.assertEqual(volume_ratio(usable_volume("index_futures", new, contract, None), 20, True), 1.0)
+        self.assertEqual([b["close"] for b in got], [b["close"] for b in opening])
+
     def test_scan_stores_a_funnel(self):
         """10 Dec 2026: instruments left after each check, in order (``detail.funnel``)."""
         from backend.signals.cash_swing import latest_run

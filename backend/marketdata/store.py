@@ -67,6 +67,14 @@ def ensure_marketdata_tables() -> None:
                 first_seen TEXT NOT NULL
             );
 
+            -- NIFTY / BANKNIFTY futures seen in the master, kept after expiry (1 Jan 2027): their volume is the
+            -- yardstick for the next contract's first sessions (signals/fno.usable_volume)
+            CREATE TABLE IF NOT EXISTS index_contracts (
+                instrument_token INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                expiry TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS marketdata_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 job TEXT NOT NULL,
