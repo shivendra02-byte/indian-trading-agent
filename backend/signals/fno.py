@@ -244,16 +244,24 @@ def _min_daily_bars() -> int:
 def usable_volume(segment: str, hourly: list[dict], contract: dict, spot_1h: list[dict] | None) -> list[dict]:
     """The contract's 1H bars with a volume that can be compared across a contract change (28 Dec 2026: right
     after one, normal volume looked 10-100x too high because the new contract had hardly traded before).
-    Stocks: the share's own volume, as in the backtests. Index futures (the index has no volume): only bars since
-    this contract became the traded one. A bar without a usable volume carries None."""
+    Stocks: the share's own volume, as in the backtests. Index futures (the index has no volume): bars from before
+    this contract became the traded one carry the volume of the contract that was traded then (1 Jan 2027: they had
+    none, so for 4 sessions after each change the signal hour was compared with all hours of the day and a normal
+    opening hour read 2.3x). A bar without a usable volume carries None; with fewer than 5 earlier bars of the
+    signal's own hour its volume can't be judged and is None too, which fails a hard volume check."""
     if segment == "stock_futures":
         spot = {b["ts"]: b.get("volume") for b in spot_1h or []}
         return [{**b, "volume": spot.get(b["ts"])} for b in hourly]
     if not contract.get("expiry"):
         return hourly
-    from backend.marketdata.instruments import front_since
+    from backend.marketdata.instruments import front_since, index_front_volume
     first = front_since(date.fromisoformat(str(contract["expiry"])[:10])).isoformat()
-    return [b if b["ts"][:10] >= first else {**b, "volume": None} for b in hourly]
+    before = {b["ts"][:10] for b in hourly if b["ts"][:10] < first}
+    old = index_front_volume(contract["name"], before) if before and contract.get("name") else {}
+    bars = [b if b["ts"][:10] >= first else {**b, "volume": old.get(b["ts"])} for b in hourly]
+    if bars and sum(1 for b in bars[:-1] if b["ts"][11:16] == bars[-1]["ts"][11:16] and b.get("volume")) < 5:
+        bars[-1] = {**bars[-1], "volume": None}
+    return bars
 
 
 def run_hourly_scan(group: str, now: datetime | None = None, client=None, force: bool = False) -> dict:

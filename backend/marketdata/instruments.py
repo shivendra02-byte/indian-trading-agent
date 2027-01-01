@@ -133,6 +133,9 @@ def refresh_instruments(client) -> dict:
             [(int(r["instrument_token"]), r.get("name") or "", r.get("tradingsymbol") or "", _iso(r.get("expiry")), today)
              for r in rows if r.get("segment") == "MCX-FUT" and r.get("expiry")],
         )
+        conn.executemany("INSERT OR IGNORE INTO index_contracts (instrument_token, name, expiry) VALUES (?, ?, ?)",
+                         [(int(r["instrument_token"]), r["name"], _iso(r["expiry"])) for r in rows
+                          if r.get("segment") == "NFO-FUT" and r.get("name") in ("NIFTY", "BANKNIFTY") and r.get("expiry")])
     return instrument_summary()
 
 
@@ -227,6 +230,23 @@ def front_since(expiry: date, rollover_days: int = DEFAULT_ROLLOVER_DAYS) -> dat
     while front_expiry(first - timedelta(days=1), rollover_days) >= expiry:
         first -= timedelta(days=1)
     return first
+
+
+def index_front_volume(name: str, days: set[str]) -> dict[str, int]:
+    """{1H bar: volume} on ``days`` of the index future that was the traded one on each day (1 Jan 2027).
+    A day whose contract isn't known is left out."""
+    from backend.marketdata.candles import get_candles
+    with get_db() as conn:
+        known = {r["expiry"][:7]: int(r["instrument_token"]) for r in conn.execute(
+            "SELECT instrument_token, expiry FROM index_contracts WHERE name = ? UNION "
+            "SELECT instrument_token, expiry FROM instruments WHERE segment = 'NFO-FUT' AND name = ?", (name, name))}
+    wanted: dict[int, set[str]] = {}
+    for d in days:
+        if token := known.get(front_expiry(date.fromisoformat(d)).isoformat()[:7]):
+            wanted.setdefault(token, set()).add(d)
+    return {b["ts"]: b["volume"] for token, mine in wanted.items()
+            for b in get_candles(token, "60minute", since=datetime.fromisoformat(min(mine)))
+            if b["ts"][:10] in mine and b.get("volume")}
 
 
 def spot_instrument(name: str) -> dict | None:
