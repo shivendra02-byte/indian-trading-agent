@@ -284,7 +284,8 @@ def hourly_run(now: datetime | None = None) -> dict:
     closed, opened, skipped = [], [], {}
     for pos in positions("open"):
         expiry = contract_expiry(pos, now.date())
-        upd = rules.follow_to_expiry(pos, get_candles(pos["token"], "60minute", limit=200),
+        from backend.marketdata.splits import in_old_prices
+        upd = rules.follow_to_expiry(pos, in_old_prices(pos["symbol"], pos["entry_ts"], get_candles(pos["token"], "60minute", limit=200))[0],
                                      {**cfg, **exit_rule_of(pos, cfg)},
                                      expiry_exit_day(expiry, pos["entry_ts"]) if expiry else None,
                                      over=bool(expiry) and now.date().isoformat() > expiry)

@@ -7,6 +7,7 @@ before (``book_state``), at most ``catch_up_days`` back.
 
 from __future__ import annotations
 
+import bisect
 import json
 import threading
 from datetime import date, datetime
@@ -123,6 +124,7 @@ def _each(kind: str, fn) -> dict:
 
 def _run_stocks() -> dict:
     from backend.backtest.turning_points import split_bars
+    from backend.marketdata.splits import adjusted_days
     from backend.signals.regime import label_series, regime_at
     members = universe.members()["stocks"]
     tokens = {s["symbol"]: s["token"] for s in members}
@@ -133,7 +135,10 @@ def _run_stocks() -> dict:
         if symbol not in loaded:
             tok = tokens.get(symbol) or (spot_instrument(symbol) or {}).get("instrument_token")
             bars = universe.recent(tok) if tok else []
-            loaded[symbol] = {"bars": bars, "days": [b["ts"][:10] for b in bars], "splits": split_bars(bars)} if bars else None
+            # 31 Dec 2026: splits already taken out of the stored prices still end a trade planned at the old price
+            days = [b["ts"][:10] for b in bars]
+            known = [bisect.bisect_left(days, d) for d, _ in adjusted_days(symbol)] if bars else []
+            loaded[symbol] = {"bars": bars, "days": days, "splits": sorted({*split_bars(bars), *known})} if bars else None
         return loaded[symbol]
 
     for s in members:

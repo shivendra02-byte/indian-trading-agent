@@ -317,6 +317,9 @@ def _bars_and_atr(trade: dict) -> tuple[list[dict], float | None]:
     from backend.signals.indicators import atr
     ensure_marketdata_tables()
     all_bars = get_candles(trade["instrument_token"], trade["interval"], limit=2000)
+    if trade["exchange"] == "NFO":       # a split or bonus since the entry: follow the trade at its own price level
+        from backend.marketdata.splits import in_old_prices
+        all_bars, _ = in_old_prices(trade["symbol"], trade["entry_time"], all_bars)
     entry = trade["entry_time"]
     before = [b for b in all_bars if b["ts"] < entry]
     # bars that start at/after the entry (the entry bar itself is skipped), inside a session

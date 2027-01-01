@@ -316,11 +316,26 @@ def sector_index_data_job(client=None, force: bool = False) -> dict:
     return _run("sector_index_data", lambda c: sector_index_data(c, force=force), client)
 
 
+def _naive(now: datetime) -> datetime:
+    from backend.marketdata.candles import _naive_ist
+    return _naive_ist(now)
+
+
+def _nse_stocks() -> dict[int, str]:
+    """Spot token -> symbol of every NSE share in the instrument master (no indices, no futures)."""
+    from backend.db import get_db
+    with get_db() as conn:
+        return {r[0]: r[1] for r in conn.execute(
+            "SELECT instrument_token, tradingsymbol FROM instruments WHERE exchange = 'NSE' AND segment = 'NSE'")}
+
+
 def candle_sync(client=None, intervals: tuple[str, ...] | None = None,
                 exchanges: tuple[str, ...] | None = None, now: datetime | None = None) -> dict:
     """Bring stored candles up to date for the whole sync plan."""
     def body(c):
         saved, errors, done = 0, [], 0
+        stocks = _nse_stocks()
+        synced: dict[int, str] = {}
         for item in build_sync_plan():
             if intervals and item["interval"] not in intervals:
                 continue
@@ -340,13 +355,27 @@ def candle_sync(client=None, intervals: tuple[str, ...] | None = None,
                     now=now, continuous=item["continuous"], oi=item["oi"], full=full,
                 )
                 done += 1
+                if item["interval"] in ("60minute", "day") and item["token"] in stocks:
+                    synced[item["token"]] = stocks[item["token"]]
             except Exception as exc:
                 if _is_auth_error(exc):
                     raise KiteAuthExpired("Kite session expired. Please connect Kite again.") from exc
                 errors.append(f"{item['label']} {item['interval']}: {type(exc).__name__}")
                 if len(errors) >= 20:
                     break
-        return {"series_synced": done, "candles_saved": saved, "errors": errors}
+        out = {"series_synced": done, "candles_saved": saved, "errors": errors}
+        if synced:      # 31 Dec 2026: old bars after a split or bonus
+            from backend.marketdata import splits
+            try:
+                found = splits.check(c, [(sym, tok) for tok, sym in synced.items()], _naive(now or _now()))
+                if found["adjusted"] or found["checking"] or found["left"]:
+                    out["splits"] = found
+            except Exception as exc:        # the bars are in: a failed check never fails the sync
+                if _is_auth_error(exc):
+                    raise KiteAuthExpired("Kite session expired. Please connect Kite again.") from exc
+                log.exception("split / bonus check failed")
+                out["splits"] = {"error": type(exc).__name__}
+        return out
     return _run("candle_sync", body, client)
 
 
