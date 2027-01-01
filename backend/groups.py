@@ -90,10 +90,10 @@ def _journal_trades(setups: tuple) -> list[dict]:
     out = []
     for r in dedupe_same_trade(recs):
         state = (r.get("extra") or {}).get("stop_now") or {}
-        out.append(_trade(r["symbol"], r["direction"], {"pending": "waiting"}.get(r["track_status"], r["track_status"]),
-                          r.get("fill_ts") or r["signal_ts"], r.get("fill_price") or r["entry"], state.get("level") or r["stop"], r["target"],
-                          r.get("exit_ts"), r.get("exit_price"), r.get("exit_reason"), net_r(r), r.get("pnl_rupees"),
-                          state.get("last_close")))
+        out.append({**_trade(r["symbol"], r["direction"], {"pending": "waiting"}.get(r["track_status"], r["track_status"]),
+                             r.get("fill_ts") or r["signal_ts"], r.get("fill_price") or r["entry"], state.get("level") or r["stop"], r["target"],
+                             r.get("exit_ts"), r.get("exit_price"), r.get("exit_reason"), net_r(r), r.get("pnl_rupees"),
+                             state.get("last_close")), "segment": r["segment"]})
     return out
 
 

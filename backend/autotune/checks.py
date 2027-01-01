@@ -21,6 +21,13 @@ def stats(rows: list[dict]) -> dict:
             "max_drawdown_r": round(dd, 2)}
 
 
+def se_r(rows: list[dict]) -> float | None:
+    """Standard error of the average R, a month of trades = one bet (1 Jan 2027, for the Setup Grades page)."""
+    from backend.setup_grades import margin
+    se = margin([(r["date"], r["pnl_r"]) for r in rows])
+    return round(se, 4) if se is not None else None
+
+
 def result(rows: list[dict], split: str) -> dict:
     """Headline numbers count every trade; ``train`` / ``test`` count first trades only, so add-ons on one
     big move can't carry a version through the checks."""
@@ -32,7 +39,7 @@ def result(rows: list[dict], split: str) -> dict:
     years = defaultdict(list)
     for r in test:
         years[r["date"][:4]].append(r["pnl_r"])
-    out = {"all": stats(rows), "train": stats([r for r in first if r["date"] < split]), "test": stats(test)}
+    out = {"all": stats(rows), "first": {"trades": len(first), "se_r": se_r(first)}, "train": stats([r for r in first if r["date"] < split]), "test": stats(test)}
     if len(by) > 1:
         best = max(by, key=lambda s: sum(by[s]))
         out["test_without_best_symbol"] = {"left_out": best, **stats([r for r in test if r["symbol"] != best])}
@@ -56,7 +63,7 @@ def groups(rows: list[dict], split: str) -> dict[str, list[dict]]:
                 by[" ".join(str(p).replace("_", " ") for p in parts)].append(r)
         if 1 < len(by) <= 12:
             out[name] = [{"name": k, "train": stats([r for r in v if r["date"] < split]),
-                          "test": stats([r for r in v if r["date"] >= split])} for k, v in sorted(by.items())]
+                          "test": stats([r for r in v if r["date"] >= split]), "se_r": se_r(v)} for k, v in sorted(by.items())]
     if len(out.get("Setup", ())) == 0 or len(out.get("Side", ())) == 0:
         out.pop("Setup and side", None)          # the same table twice
     return out
