@@ -146,11 +146,18 @@ def export_dir() -> str:
 TRADE_COLUMNS = ["setup_key", "setup_name", "symbol", "setup", "direction", "signal_ts", "exit_ts", "exit_reason",
                  "regime", "score", "entry", "stop", "target", "pnl_r", "pnl_r_gross", "cost_r", "size_mult", "pnl_inr",
                  "mfe_r", "mae_r", "reached_0_5r", "reached_1r", "reached_1_5r", "reached_2r",
-                 "shortlisted", "notes"]
+                 "shortlisted", "notes", "score_parts"]
 
 # 14 Dec 2026: how far each trade went in its favour before it ended (MFE, R before costs).
 # Losers that never reach +0.5R point at the entry; losers that reached +1R point at the exit.
 REACHED = (("reached_0_5r", 0.5), ("reached_1r", 1.0), ("reached_1_5r", 1.5), ("reached_2r", 2.0))
+
+
+def score_parts(factors) -> str | None:
+    """The score's parts as text, e.g. "level 25, depth 12.5" (1 Jan 2027)."""
+    if not isinstance(factors, dict):
+        return None
+    return ", ".join(f"{str(k).replace('_', ' ')} {v}" for k, v in factors.items() if v is not None) or None
 
 
 def cost_r(entry: float | None, stop: float | None, bps_per_side: float) -> float | None:
@@ -270,7 +277,8 @@ def _run_rule(key: str, start: date, end: date, split: date | None, progress) ->
                            signal_ts=t.get("signal_ts"), exit_ts=t.get("exit_ts"), exit_reason=t.get("exit_reason"),
                            regime=t.get("regime"), score=t.get("score"), entry=t.get("entry"), stop=t.get("stop"),
                            target=t.get("target"), pnl_r=t.get("pnl_r"), shortlisted=bool(t.get("shortlisted")),
-                           mfe_r=t.get("mfe_r"), mae_r=t.get("mae_r"), notes=t.get("decision")))
+                           mfe_r=t.get("mfe_r"), mae_r=t.get("mae_r"), notes=t.get("decision"),
+                           score_parts=score_parts(t.get("factors"))))
     groups = summary.get("groups") or {}
     return rows, {"run_id": run_id, "limitations": summary.get("limitations") or [],
                   "all_trackable": groups.get("all_trackable"), "passed_all_rules": groups.get("passed_all_rules"),

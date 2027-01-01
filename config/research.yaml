@@ -190,6 +190,20 @@ sweep_2016:
                "2021-02-01", "2021-02-05", "2021-04-07", "2021-06-04", "2021-08-06", "2021-10-08", "2021-12-08"]   # scheduled Budget and RBI days; the surprise RBI moves of Mar and May 2020 could not have been skipped
   pass_bar: {min_trades: 80, best_trades: 5, luck_z: 2.5}   # and: profit after costs in both halves and without the best_trades best; better than today's rules in both halves (the gap version also better than its comparison); 2.5 standard errors, not 2: four versions share one 5% chance of a lucky pass
 
+# Does any part of the sweep's score pick better trades? (asked 1 Jan 2027; backend/backtest/sweep_score.py, Rule Backtest
+# segment "sweep_score"). BACKTEST ONLY. Today's stock-futures sweep rules on both older price sets, the same trades split
+# into high and low scorers. Fixed before the first run: don't change these numbers on its result.
+sweep_score:
+  start: "2016-01-01"              # = sweep_2016's start ... sweep_older's end, whose prices, event days and dates are used
+  split: "2022-01-01"
+  end: "2025-11-30"
+  total_high: 80                   # the whole score: this or more against the rest
+  pass_bar: {min_trades: 100, luck_z: 2.5}   # each side, each period; the high side better in both; the gap above 2.5 standard errors (a month of signals = one bet); the whole score's high side must also make money in both
+
+# Do alerted trades scoring 80 or more beat the rest? (asked 1 Jan 2027; backend/journal/score_check.py, sheet "Score 80+
+# check" of the journal Excel). READ-ONLY. Seen in the journal up to 31 Dec 2026, so only later signals count.
+score_check: {from: "2027-01-04", high: 80, trades: 30, min_side: 10}   # judged once, on the first 30+ closed with 10+ on each side
+
 # Daily bottoms, round 2 (asked 23 Dec 2026; backend/backtest/bottoms_round2.py, Rule Backtest segment
 # "bottoms_round2"). BACKTEST ONLY. Round 1's best rule and five single changes to it, judged on 2016-2023, which no
 # version had been tested on. Everything not listed here comes from turning_points above. The dates, the list and
