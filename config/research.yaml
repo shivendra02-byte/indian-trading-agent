@@ -629,8 +629,9 @@ strategies:
     label: "Hourly — EWMA 20/100 crossover on 4H bars"
     mcx: [GOLDM, SILVERM, CRUDEOILM, NATGASMINI]
     indices: [NIFTY, BANKNIFTY]
-    stocks_top_n: 40
-    min_turnover_cr: 100
+    stocks_top_n: all              # every F&O stock (31 Dec 2026, asked; was the 40 most traded)
+    min_turnover_cr: 0
+    record_within_sessions: 2      # a trade is recorded only when it appears in its entry session or the next one
     fast: 20                       # 4H bars (NSE 2 a day, MCX ~4 a day)
     slow: 100
     buffer_atr: 0.5                # a fresh cross beyond 0.5 × 4H ATR

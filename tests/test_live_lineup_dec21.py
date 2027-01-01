@@ -107,7 +107,7 @@ class ResearchBooksTests(unittest.TestCase):
                 mock.patch.object(intraday, "universe", return_value=["GOLDM"]), \
                 mock.patch.object(intraday, "run_symbol", return_value=([], {})), \
                 mock.patch.object(journal, "list_trades", return_value=[]), \
-                mock.patch.object(journal, "sync", return_value={"added": 0}), \
+                mock.patch.object(journal, "add", return_value=0), \
                 mock.patch.object(alerts, "notify", return_value={"sent": 0}) as notify:
             return intraday.live("trend_4h", group="mcx"), notify
 

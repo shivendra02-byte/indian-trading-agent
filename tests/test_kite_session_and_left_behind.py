@@ -105,41 +105,5 @@ class RefusedSyncTests(Base):
         self.assertIn("candles:MCX:day", self.run_job({"status": "error", "series_synced": 9, "errors": ["X: Error"]}))
 
 
-def trade(symbol, day, status="open", **kw):
-    return {"symbol": symbol, "direction": "long", "entry_date": day, "entry_ts": f"{day}T10:15:00",
-            "entry_price": 100.0, "stop": 90.0, "status": status, "pnl_r": 0.0, "timeframe": "60minute",
-            "extra": {"last_date": day}, **kw}
-
-
-class LeftBehindTests(Base):
-    def run_live(self, sims):
-        from backend.research import alerts, config as rcfg, intraday
-        p = rcfg.strategy("trend_4h")          # its alerts are off since 23 Dec 2026: on here to see the symbols
-        with mock.patch.object(rcfg, "strategy", return_value={**p, "alerts": {**p["alerts"], "enabled": True}}), \
-                mock.patch.object(intraday, "record_mcx_hourly"), \
-                mock.patch.object(intraday, "universe", return_value=["RELIANCE"]), \
-                mock.patch.object(intraday, "run_symbol", side_effect=lambda k, sym, p, start=None: (sims.get(sym, []), {})), \
-                mock.patch.object(alerts, "notify", return_value={"sent": 0}) as self.notify:
-            return intraday.live("trend_4h", group="nse")
-
-    def test_open_trade_is_followed_to_its_exit_without_new_signals(self):
-        from backend.research import journal
-        journal.sync("trend_4h", [trade("POWERINDIA", "2026-12-10"), trade("GOLDM", "2026-12-11")], "2026-11-27")
-        closed = trade("POWERINDIA", "2026-12-10", "closed", exit_date="2026-12-16", exit_ts="2026-12-16T11:15:00",
-                       exit_price=90.0, exit_reason="stop")
-        self.run_live({"POWERINDIA": [closed, trade("POWERINDIA", "2026-12-20")], "GOLDM": []})
-        rows = {(t["symbol"], t["entry_date"]): t for t in journal.list_trades("trend_4h")}
-        self.assertEqual(rows[("POWERINDIA", "2026-12-10")]["exit_date"], "2026-12-16")
-        self.assertNotIn(("POWERINDIA", "2026-12-20"), rows)
-        self.assertEqual(rows[("GOLDM", "2026-12-11")]["status"], "open")       # the other exchange's run
-        self.assertIn("POWERINDIA", self.notify.call_args[0][1]["instruments"])
-
-    def test_a_trade_that_cannot_be_simulated_keeps_its_row(self):
-        from backend.research import journal
-        journal.sync("trend_4h", [trade("POWERINDIA", "2026-12-10")], "2026-11-27")
-        self.run_live({})
-        self.assertEqual(len(journal.list_trades("trend_4h", status="open")), 1)
-
-
 if __name__ == "__main__":
     unittest.main()
