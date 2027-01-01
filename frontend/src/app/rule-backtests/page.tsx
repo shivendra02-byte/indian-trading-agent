@@ -112,6 +112,7 @@ type Summary = {
   sweep_older?: VersionsSide | null;
   sweep_2016?: VersionsSide | null;
   sweep_score?: VersionsSide | null;
+  sweep_bos?: VersionsSide | null;
   option_buying_v2?: OptionBuyingV2Summary;
   untested?: string[];
   soft_checks: Record<string, { passed: Stats; failed: Stats }>;
@@ -140,6 +141,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   sweep_proxy: "Liquidity sweep 1H (stock futures)",
   sweep_older: "Liquidity sweep on older prices (2022–2025)",
   sweep_2016: "Liquidity sweep: last test (2016–2021)",
+  sweep_bos: "Liquidity sweep: enter after the break of structure (2022–2025)",
   sweep_score: "Liquidity sweep: which score parts work (2016–2025)",
   index_futures_proxy: "Index futures 1H: breakout live, the rest research",
   stock_futures_proxy: "Stock futures 1H: 10-bar breakout, and the setups switched off",
@@ -475,12 +477,13 @@ function SweepEntryFacts({ v }: { v: VersionsSide }) {
   );
 }
 
-// The older-prices tests have fixed dates (config/research.yaml, sweep_older, sweep_2016 and sweep_score).
+// The older-prices tests have fixed dates (config/research.yaml, sweep_older, sweep_2016, sweep_bos and sweep_score).
 // sweep_score has no download of its own: it reads the prices of the other two.
 type HistoryKind = "standard" | "older_hourly" | "hourly_2016";
 const FIXED_TESTS: { segment: string; start: string; end: string; split: string; download?: HistoryKind; button?: string }[] = [
   { segment: "sweep_older", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01", download: "older_hourly", button: "Download older 1H prices" },
   { segment: "sweep_2016", start: "2016-01-01", end: "2021-12-31", split: "2019-01-01", download: "hourly_2016", button: "Download 2016–2021 1H prices" },
+  { segment: "sweep_bos", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01", download: "older_hourly", button: "Download older 1H prices" },
   { segment: "sweep_score", start: "2016-01-01", end: "2025-11-30", split: "2022-01-01" },
 ];
 const fixedTest = (segment: string) => FIXED_TESTS.find((t) => t.segment === segment);
@@ -502,6 +505,17 @@ function Sweep2016({ v }: { v: VersionsSide }) {
       <VersionsTable title="The sweep's last test, on 2016–2021 prices no sweep rule has seen. After costs" side={v} />
       <p className="text-xs text-muted-foreground">
         Break of structure: a close beyond the last swing before the sweep, within 8 hours. Fair value gap: three candles of one day where the first and third don&apos;t overlap; the order waits at the gap&apos;s near edge. The comparison takes the same breaks at once, without a gap. This is a single try: if nothing passes, the sweep is not tuned further.
+      </p>
+    </div>
+  );
+}
+
+function SweepBos({ v }: { v: VersionsSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="Is it better to wait for the break of structure? After costs" side={v} />
+      <p className="text-xs text-muted-foreground">
+        After a sweep today&apos;s rules take, wait up to 8 hours for a close beyond the last swing before the sweep, then enter at that close. Stop beyond the sweep, target 2R.
       </p>
     </div>
   );
@@ -582,6 +596,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
         {s.sweep_older && <SweepOlder v={s.sweep_older} />}
         {s.sweep_2016 && <Sweep2016 v={s.sweep_2016} />}
+        {s.sweep_bos && <SweepBos v={s.sweep_bos} />}
         {s.sweep_score && <SweepScore v={s.sweep_score} />}
         {s.sweep_entry_facts && <SweepEntryFacts v={s.sweep_entry_facts} />}
         {s.option_buying_v2 && <OptionBuyingV2 v={s.option_buying_v2} />}
