@@ -200,6 +200,15 @@ sweep_score:
   total_high: 80                   # the whole score: this or more against the rest
   pass_bar: {min_trades: 100, luck_z: 2.5}   # each side, each period; the high side better in both; the gap above 2.5 standard errors (a month of signals = one bet); the whole score's high side must also make money in both
 
+# The sweep entered after the break of structure (asked 1 Jan 2027; backend/backtest/sweep_bos.py, Rule Backtest segment
+# "sweep_bos"). BACKTEST ONLY. Found as the comparison of the 2016-2021 test, so it is judged once on other prices, with
+# that test's rules unchanged (bos_bars above). Fixed before the first run: don't change these numbers on its result.
+sweep_bos:
+  start: "2022-01-01"              # sweep_older's prices, dates and event days
+  split: "2024-01-01"
+  end: "2025-11-30"
+  pass_bar: {min_trades: 50, best_trades: 5, luck_z: 2.0}   # and: profit after costs in both halves and without the best_trades best; luck_z is only shown
+
 # Do alerted trades scoring 80 or more beat the rest? (asked 1 Jan 2027; backend/journal/score_check.py, sheet "Score 80+
 # check" of the journal Excel). READ-ONLY. Seen in the journal up to 31 Dec 2026, so only later signals count.
 score_check: {from: "2027-01-04", high: 80, trades: 30, min_side: 10}   # judged once, on the first 30+ closed with 10+ on each side
