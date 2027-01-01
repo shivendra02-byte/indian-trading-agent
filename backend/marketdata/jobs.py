@@ -422,6 +422,12 @@ def older_daily_history(client=None) -> dict:
     return _run("older_daily_history", body, client)
 
 
+def index_hourly_history(client=None) -> dict:
+    """1H and daily prices of NIFTY and BANKNIFTY from 2015, in their own store (the index breakout test, 1 Jan 2027)."""
+    from backend.backtest.data import download_index_hourly
+    return _run("index_hourly_history", download_index_hourly, client)
+
+
 def older_hourly_history(client=None, test: str = "sweep_older") -> dict:
     """1H prices from before December 2025 for the F&O stocks, in their own store (the sweep on older prices)."""
     from backend.backtest.data import download_older_hourly

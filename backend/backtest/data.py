@@ -306,3 +306,36 @@ def download_older_hourly(client, now: datetime | None = None, sleep: Callable[[
         raise
     finished(status="done", current=None)
     return {"series": len(tokens), "already_there": skipped, "candles_saved": saved, "errors": errors[:20]}
+
+
+def download_index_hourly(client, now: datetime | None = None, sleep: Callable[[float], None] = _time.sleep) -> dict:
+    """NIFTY's and BANKNIFTY's 1H prices for the index breakout test (1 Jan 2027), stored as ``60minute_index``: nothing
+    live reads them. Missing older daily prices (``day_long``) come too. Series already there are skipped."""
+    from backend.backtest.bottoms_round2 import settings as daily_settings
+    from backend.backtest.index_breakout import DAILY, HOURLY, INDICES, settings
+    from backend.marketdata.candles import last_stored
+    now, x = _naive_ist(now or datetime.now(IST)), settings()
+    enough, begin, end = (datetime.fromisoformat(x[k]) for k in ("end", "history_from", "history_to"))
+    _set_progress(status="running", started_at=now.isoformat(timespec="seconds"), finished_at=None, done=0,
+                  total=len(INDICES), current=None, candles_saved=0, errors=[], message=None)
+    saved = skipped = 0
+    try:
+        for i, name in enumerate(INDICES, 1):
+            _set_progress(current=name)
+            inst = spot_instrument(name)
+            if inst is None:
+                raise RuntimeError(f"{name} is missing from the instrument list; refresh the instruments first")
+            token = inst["instrument_token"]
+            need_daily, last = last_stored(token, DAILY) is None, last_stored(token, HOURLY)
+            need_hourly = last is None or last < enough
+            if need_daily:
+                saved += _whole_series(client, token, "day", DAILY, datetime.fromisoformat(daily_settings()["history_from"]), now, now, sleep)
+            if need_hourly:
+                saved += _whole_series(client, token, "60minute", HOURLY, begin, end, now, sleep)
+            skipped += not (need_daily or need_hourly)
+            _set_progress(done=i, candles_saved=saved)
+    except Exception as exc:
+        _set_progress(status="error", message=str(exc)[:200], finished_at=datetime.now(IST).replace(tzinfo=None).isoformat(timespec="seconds"))
+        raise
+    _set_progress(status="done", current=None, finished_at=datetime.now(IST).replace(tzinfo=None).isoformat(timespec="seconds"))
+    return {"series": len(INDICES), "already_there": skipped, "candles_saved": saved, "errors": []}

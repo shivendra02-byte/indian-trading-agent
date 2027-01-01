@@ -209,6 +209,19 @@ sweep_bos:
   end: "2025-11-30"
   pass_bar: {min_trades: 50, best_trades: 5, luck_z: 2.0}   # and: profit after costs in both halves and without the best_trades best; luck_z is only shown
 
+# The 1H index breakout with a closer stop (asked 1 Jan 2027; backend/backtest/index_breakout.py, Rule Backtest segment
+# "index_breakout"). BACKTEST ONLY. Three stops, each with and without the trailing stop, on NIFTY and BANKNIFTY. Fixed
+# before the first run: don't change these numbers on its result.
+index_breakout:
+  history_from: "2015-09-01"       # 1H warm-up
+  history_to: "2025-12-31"         # the last trades run out here
+  start: "2016-01-01"
+  split: "2021-01-01"              # two halves, judged separately
+  end: "2025-11-30"
+  cost_bps: 3.5                    # a side: the journal's own charges (about 3) plus slippage; the normal backtest uses 2
+  control_bar: "11:15"             # ordinary entries: this hour's close on every day the rules allow the side
+  pass_bar: {min_trades: 100, best_trades: 5, min_fits: 30, luck_z: 2.5}   # and: profit after costs in both halves and without the best_trades best; better than ordinary entries and today's rules in both halves; the min_fits trades where one lot fits must make money too; luck_z is only shown
+
 # Do alerted trades scoring 80 or more beat the rest? (asked 1 Jan 2027; backend/journal/score_check.py, sheet "Score 80+
 # check" of the journal Excel). READ-ONLY. Seen in the journal up to 31 Dec 2026, so only later signals count.
 score_check: {from: "2027-01-04", high: 80, trades: 30, min_side: 10}   # judged once, on the first 30+ closed with 10+ on each side
