@@ -48,6 +48,7 @@ SEGMENTS = ("stock_futures_proxy", "index_futures_proxy",
             "sweep_2016",          # one last try on 2016-2021, 31 Dec 2026 (backtest only)
             "sweep_score",         # which score parts pick better sweeps, 1 Jan 2027 (backtest only)
             "sweep_bos",           # the sweep entered after the break of structure, 1 Jan 2027 (backtest only)
+            "index_breakout",      # the 1H index breakout with a closer stop, 2016-2025, 1 Jan 2027 (backtest only)
             "nifty_options_proxy")   # NIFTY option buying back as shadow, 21 Dec 2026
 # 22 Dec 2026: cash swing, low-vol momentum, first-half-hour momentum and the stock-futures RSI fade retired
 RETIRED_SEGMENTS = ("orb_proxy", "high52", "cup_handle", "wolfe", "cash_reversal", "vcp", "nr7_proxy",
@@ -257,6 +258,15 @@ LIMITATIONS = {
         "If one 1H bar touches both the stop and the target, the stop is assumed.",
         "R is after costs in every table of this run, at today's cost rates.",
         *_COMMON],
+    "index_breakout": [
+        "Backtest only: nothing live reads this. Dates, versions and pass bar: index_breakout in config/research.yaml.",
+        "The index stands in for its future, because expired contracts cannot be downloaded; no bid-ask spreads.",
+        "The index has no volume: the live volume check is not tested, so live takes fewer trades.",
+        "RBI and Budget days are traded, as live. A trade is followed for at most 20 sessions; live closes before the contract expires.",
+        "The one-lot check uses today's lot sizes and prices: an estimate.",
+        "Each version is its own book: one open trade per index.",
+        "If one 1H bar touches both the stop and the target, the stop is assumed.",
+        "R is after costs in every table of this run, at 3.5 bps a side (charges and about a tick of slippage)."],
     "sweep_bos": [
         _SURVIVORSHIP,
         "Backtest only: nothing live reads this. Dates and pass bar: sweep_bos in config/research.yaml.",
@@ -594,7 +604,7 @@ SEGMENT_INSTRUMENT = {"stock_futures_proxy": "stock_futures", "index_futures_pro
                       "orb_proxy": "stock_futures", "nifty_options_proxy": "nifty_options",
                       "nr7_proxy": "stock_futures", "rsi_fade_proxy": "stock_futures", "fhm_proxy": "index_futures",
                       "sweep_proxy": "stock_futures", "sweep_older": "stock_futures", "sweep_2016": "stock_futures",
-                      "sweep_score": "stock_futures", "sweep_bos": "stock_futures", "trend_day_proxy": "stock_futures",
+                      "sweep_score": "stock_futures", "sweep_bos": "stock_futures", "index_breakout": "index_futures", "trend_day_proxy": "stock_futures",
                       "orb15_proxy": "stock_futures", "triangles": "triangle"}
 
 
@@ -1724,6 +1734,7 @@ _SHORTLIST = {
     "sweep_2016": ("stock_futures", "ts"),
     "sweep_score": ("stock_futures", "ts"),
     "sweep_bos": ("stock_futures", "ts"),
+    "index_breakout": ("index_futures", "ts"),
     "high52": ("high52", "ts"),
     "winner_dip": ("winner_dip", "ts"), "lowvol_mom": ("lowvol_mom", "ts"),
     "sector_leaders": ("sector_leaders", "ts"),
@@ -2215,6 +2226,7 @@ def summarize(trades: list[dict], segment: str = "cash_swing", split_date: str |
         **({"sweep_2016": sweep_2016_summary(trades)} if segment == "sweep_2016" else {}),
         **({"sweep_score": sweep_score_summary(trades)} if segment == "sweep_score" else {}),
         **({"sweep_bos": sweep_bos_summary(trades)} if segment == "sweep_bos" else {}),
+        **({"index_breakout": index_breakout_summary(trades)} if segment == "index_breakout" else {}),
         **({"premium": premium_summary([t for t in closed if not t.get("premium_book")]),
             "option_buying_v2": _v2_summary(closed_all, split_date)} if segment == "nifty_options_proxy" else {}),
         **({"after_costs": after_costs(closed, segment, split_date),
@@ -2437,6 +2449,17 @@ def run_sweep_2016(*args, **kw) -> list[dict]:
     return run(*args, **kw)
 
 
+def index_breakout_summary(trades: list[dict]) -> dict:
+    from backend.backtest.index_breakout import summary
+    return summary(trades)
+
+
+def run_index_breakout(*args, **kw) -> list[dict]:
+    """The 1H index breakout with a closer stop (1 Jan 2027): ``backend/backtest/index_breakout.py``."""
+    from backend.backtest.index_breakout import run
+    return run(*args, **kw)
+
+
 def sweep_bos_summary(trades: list[dict]) -> dict:
     from backend.backtest.sweep_bos import summary
     return summary(trades)
@@ -2545,6 +2568,13 @@ def start_backtest(segment: str, rule_set: str, start: date, end: date, max_symb
         if rule_set != "current" or max_symbols:
             raise ValueError("this test runs the current rules on every stock only")
         split_date = date.fromisoformat(score_settings()["split"])
+    if segment == "index_breakout":
+        from backend.backtest.index_breakout import settings as breakout_settings
+        from backend.backtest.sweep_older import check_dates as check_breakout
+        check_breakout(start, end, breakout_settings())
+        if rule_set != "current" or max_symbols:
+            raise ValueError("this test runs the current rules on both indices only")
+        split_date = date.fromisoformat(breakout_settings()["split"])
     if segment == "sweep_bos":
         from backend.backtest.sweep_bos import settings as bos_settings
         from backend.backtest.sweep_older import check_dates as check_bos
@@ -2598,7 +2628,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
             if segment == "nifty_options_proxy":
                 symbols = [{"symbol": "NIFTY", "spot_token": inst["instrument_token"]}
                            for inst in [spot_instrument("NIFTY")] if inst]
-            elif segment == "index_futures_proxy":
+            elif segment in ("index_futures_proxy", "index_breakout"):
                 symbols = [{"symbol": name, "spot_token": inst["instrument_token"]}
                            for name in ("NIFTY", "BANKNIFTY") if (inst := spot_instrument(name))]
             elif segment in CASH_BACKTESTS:     # F&O + the NIFTY 500 (26 Nov 2026), like the live cash scans
@@ -2617,6 +2647,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                       "sweep_proxy": run_sweep, "sweep_older": run_sweep_older, "sweep_2016": run_sweep_2016,
                       "sweep_score": run_sweep_score,
                       "sweep_bos": run_sweep_bos,
+                      "index_breakout": run_index_breakout,
                       "trend_day_proxy": run_trend_day, "orb15_proxy": run_orb15,
                       "volume_reclaim": run_volume_reclaim, "turning_points": run_turning_points,
                       "bottoms_round2": run_bottoms_round2, "triangles": run_triangles,
@@ -2632,7 +2663,7 @@ def run_backtest(run_id: int, segment: str, config_file, start: date, end: date,
                 per_scan = (cup_handle_settings()["shortlist"] if segment == "cup_handle"
                             else _nr7_settings()["shortlist_size"] if segment == "nr7_proxy"
                             # shadow RSI fade: every trigger counts (one open trade per stock per variant)
-                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "sweep_older", "sweep_2016", "sweep_score", "sweep_bos", "trend_day_proxy",
+                            else RSI_FADE_PER_SCAN if segment in ("rsi_fade_proxy", "fhm_proxy", "sweep_proxy", "sweep_older", "sweep_2016", "sweep_score", "sweep_bos", "index_breakout", "trend_day_proxy",
                                                                   "orb15_proxy", "volume_reclaim", "turning_points",
                                                                   "bottoms_round2", "triangles")
                             # every NIFTY option signal is a trade (one book per setup); the option

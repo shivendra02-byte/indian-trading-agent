@@ -854,7 +854,8 @@ def evaluate(bars: Sequence[dict], htf_bars: Sequence[dict], regime: str, *,
             stages.append(stage("setup", "pass", vol_ratio=round(ctx["vol_ratio"], 2)))
             # Stage 5 (trade construction) runs before scoring: the score uses R:R and stop quality.
             geo = geometry(bars, ctx, s, max_stop_pct,
-                           cap_stop_atr=breakdown_shorts.get("cap_stop_atr") if breakdown else None,
+                           cap_stop_atr=(breakdown_shorts.get("cap_stop_atr") if breakdown
+                                         else _extra(st, "cap_stop_atr", None)),   # 1 Jan 2027: index breakout test, off live
                            max_target_atr=max_target_atr, min_stop_points=stop_floor)
             cand.update({k: v for k, v in geo.items() if k not in ("ok", "reason")})
             if not geo["ok"]:
