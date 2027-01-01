@@ -4,7 +4,7 @@
 research journal, from the first record to now, into one plain .xlsx in the export folder and
 returns its path. Read-only: nothing stored is changed.
 
-Sheets: Summary, Trade journal, Option spreads, Shadow spreads, Research journal, Strategy from Books, Notes.
+Sheets: Summary, Trade journal, Option spreads, Shadow spreads, Research journal, Strategy from Books, Score 80+ check, Notes.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import re
 from datetime import datetime
 from typing import Any, Callable, Iterable
 
-from backend.backtest.batch import export_dir, write_workbook
+from backend.backtest.batch import export_dir, score_parts, write_workbook
 
 ALL = 1_000_000
 CELL_MAX = 32_000                                        # Excel refuses text over 32,767 characters
@@ -32,6 +32,8 @@ NOTES = [
     ["Told to you", "yes = approved, or a Telegram alert was sent. no = only tracked."],
     ["Trade journal", "One row per signal, also rejected ones, each followed to its outcome. ₹ are after charges. "
                       "Two setups with the same order on the same bar are two rows here; the Summary counts them once."],
+    ["Score parts", "The points behind a trade's score. Each strategy has its own parts, so scores can't be compared across strategies."],
+    ["Score 80+ check", "Whether alerted trades scoring 80 or more beat the rest, judged once on new trades only. No rule reads it."],
     ["Option spreads", "The live option strategy. R and ₹ are before costs."],
     ["Shadow spreads", "Option spreads in research, never alerted. R and ₹ are after estimated costs."],
     ["Research journal", "Rule-based books. R is after costs, the one-lot ₹ are what a single lot made. "
@@ -116,6 +118,7 @@ TRADE_COLUMNS = [
     ("AI confidence", _ai("confidence")), ("AI reasons", _ai("reasons")), ("AI risks", _ai("risks")),
     ("Why not reviewed", _ai("skipped")), ("You", _col("user_action")), ("Your fill", _col("user_fill_price")),
     ("Your exit", _col("user_exit_price")), ("Your quantity", _col("user_qty")), ("Your note", _col("user_note")), ("Rule version", _col("rule_version")),
+    ("Score parts", lambda r: score_parts(r.get("factors"))),
 ]
 
 
@@ -226,6 +229,7 @@ def _summary(name: str, rows: Iterable[dict], key: Callable[[dict], tuple], stat
 
 
 def journal_sheets() -> list[tuple[str, list[list]]]:
+    from backend.journal import score_check
     from backend.journal.dedupe import dedupe_same_trade
     trades, live, shadow, research, books = _trade_rows(), _spread_rows(), _shadow_rows(), _research_rows(), _book_rows()
     summary = [
@@ -241,7 +245,8 @@ def journal_sheets() -> list[tuple[str, list[list]]]:
             ("Option spreads", _sheet(_spread_columns(False), live)),
             ("Shadow spreads", _sheet(_spread_columns(True), shadow)),
             ("Research journal", _sheet(RESEARCH_COLUMNS, research)),
-            ("Strategy from Books", _sheet(BOOK_COLUMNS, books)), ("Notes", NOTES)]
+            ("Strategy from Books", _sheet(BOOK_COLUMNS, books)),
+            ("Score 80+ check", score_check.sheet(trades)), ("Notes", NOTES)]
 
 
 def write_journals(now: datetime | None = None) -> str:
