@@ -1,0 +1,23 @@
+# What the weekly AI reviews must know about the rules, because the numbers alone mislead (asked 2 Jan 2027). Read by
+# backend/review_memory.py only: no scan, alert, size or limit uses it. Update it when a live rule changes.
+
+# First signal day under today's rules. The reviews show the trades since then apart from the older ones.
+rules_from:
+  "stock_futures · sweep_range": "2026-12-29"
+
+live:
+  - "The regime of an NSE record is NIFTY's own daily regime; for MCX it is the commodity's 4H regime."
+  - "sweep_range does not use NIFTY's regime, permissions, hard_permission_regimes, blocked_setups or htf_mode: it needs the STOCK's own daily regime to be SIDEWAYS. Sweeps labelled UNSTABLE or against the bigger trend are as designed, not a bug. Don't propose 'enforcing' those settings on it."
+  - "Stock sweeps signalled from 2026-12-29 on need a stop of 1% or more, at most 2.5x volume and a close back in the same hour, and have no 4-bar early exit. Closer stops before that day, and on soft_rejected records, are not a bug."
+  - "The daily and weekly limits count approved trades only. Many signals on one day is one bet on the market, not a limit that failed."
+  - "For the stock sweep, sweep_proxy backtests cover the year its rules were chosen on. sweep_older, sweep_2016 and sweep_score use older prices and weigh more."
+  - "nifty_options records keep the entry and stop of the index, so a stop near 0.1% is normal; the trade itself is priced on the option."
+  - "Near misses are recorded but not alerted."
+
+research:
+  - "donchian_1h trades buys only since 2026-12-28: backtests made before that day include sells."
+  - "trend_ewma trades buys only, without NIFTY and BANKNIFTY, since 2026-12-28: earlier runs include both."
+  - "A strategy with compare_to is a copy of another one with a setting changed. It holds the same trades on purpose; that is not extra risk."
+  - "A backtest with preset 'improvements' has the unchanged rules as its main result; the changes are under 'improvements'."
+  - "cash_momentum has no stop, volume check or score by design, and its best move is not recorded."
+  - "REASONS counts trades that closed near break-even apart, so its win rates are lower than in SUMMARY."

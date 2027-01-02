@@ -723,7 +723,9 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
     summary = {k: v for k, v in summary.items() if k != "reasons"}       # has its own block in the prompt
     summary = {**summary, "other_books": {k: v for k, v in (summary.get("other_books") or {}).items()
                                           if k not in ("trades", "labels")}}
-    first = ("other_books", "rolling", "live_vs_backtest", "by_stage", "books", "your_trades_vs_system", "closed")   # never cut off by the size cap
+    # the parts that matter most come first; what doesn't fit is named in "left_out" (2 Jan 2027)
+    first = ("week_start", "week_end", "closed", "books", "your_trades_vs_system", "your_execution", "by_stage", "live_vs_backtest", "adherence",
+             "by_setup", "other_books", "rolling")
     drop = ("tag_labels", "stage_labels")
     ordered = {**{k: summary[k] for k in first if k in summary},
                **{k: v for k, v in summary.items() if k not in first and k not in drop}}
@@ -784,15 +786,16 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "and the backtest to run (segment + compare against the current rule set).\n"
         "- Never recommend skipping the stop, averaging down, or live order execution.\n"
         "- Plain words, numbers with units, under 900 words. Put the reasons before the numbers when space is short.\n\n"
+        f"{review_memory.notes_block('live')}"
         f"{review_memory.INSTRUCTIONS}\n"
         f"{review_memory.block(_memory_for(summary, 'live'))}\n"
         f"{reasons.prompt_block(why)}"
-        f"WEEK SUMMARY (JSON):\n{json.dumps(ordered, default=str)[:30000]}\n\n"
-        f"BEST AND WORST TRADES (JSON):\n{json.dumps(sample, default=str)[:8000]}\n\n"
+        f"WEEK SUMMARY (JSON):\n{review_memory.fit(ordered, 90000)}\n\n"
+        f"BEST AND WORST TRADES (JSON):\n{review_memory.fit(sample, 16000)}\n\n"
         "Exits: CONFIG EXCERPT.exit_by_book is the exit each book really uses (breakeven, trailing stop, "
         "time stop, spread take profit / stop). global.exit_management is only the fallback for a book "
         "without its own exit; never say a book has a fixed exit unless exit_by_book says so.\n"
-        f"CONFIG EXCERPT (JSON):\n{json.dumps(_config_excerpt(), default=str)[:8000]}\n"
+        f"CONFIG EXCERPT (JSON):\n{review_memory.fit(_config_excerpt(), 30000)}\n"
     )
 
 

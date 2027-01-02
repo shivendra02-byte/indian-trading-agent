@@ -396,6 +396,8 @@ def list_runs(limit: int = 30, date_from: str | None = None, date_to: str | None
         summary = json.loads(item.pop("summary") or "null") or {}
         item["headline"] = (summary.get("groups") or {}).get("shortlisted")
         item["trades"] = summary.get("trades")
+        own = summary.get(r["segment"])
+        item["verdicts"] = own.get("verdicts") if isinstance(own, dict) else None     # the fixed tests' pass marks
         item["options"] = json.loads(item["options"]) if item.get("options") else {}
         out.append(item)
     return out
