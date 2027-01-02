@@ -6,7 +6,7 @@ closed journal records are reviewed:
 * each trade gets cause tags computed from stored data (no AI, no cost);
 * the week is summarised by setup, direction, regime and segment, next to the
   previous four weeks and the latest backtest of the same segment;
-* the paper book (shortlisted/approved) is compared with shadow records and with
+* the paper book (live trades you were alerted to) is compared with shadow records and with
   the trades you marked as taken;
 * rule adherence: trade limits, open positions and the daily loss stop;
 * one AI review (Claude) turns that into what went right/wrong and at most three
@@ -30,6 +30,7 @@ from backend.db import get_db
 from backend.decision.config import get_config
 from backend.journal import other_books, reasons
 from backend.journal.learning import MIN_SAMPLE, stats
+from backend.journal.panel import was_alerted
 from backend.journal.store import list_records
 from backend.journal.dedupe import dedupe_same_trade
 
@@ -263,7 +264,10 @@ def _book(rec: dict) -> str:
         return "shadow_strategy"
     if rec.get("decision") == "near_miss":   # 7 Dec 2026: relaxed context checks, its own book
         return "near_miss"
-    return "paper" if rec["decision"] in PAPER_DECISIONS else "shadow"
+    if rec["decision"] not in PAPER_DECISIONS:
+        return "shadow"
+    # 2 Jan 2027: shortlisted but never sent (3-a-day limit, AI budget, portfolio limit) had counted as live
+    return "paper" if was_alerted(rec) else "not_alerted"
 
 
 def _stats(rows: list[dict]) -> dict:
@@ -309,6 +313,8 @@ def _regime(rec: dict) -> str:
 # panel add value?": AI-approved vs AI-rejected vs never sent (limit, budget, lower score).
 STAGES = {
     "ai_approved": "AI approved",
+    "rules_approved": "Approved by rules, no AI review (sweeps since 23 Dec 2026)",
+    "rules_not_sent": "Rules-only setup, over a limit: no alert, no AI review",
     "ai_rejected": "AI rejected",
     "not_sent": "Shortlisted, not sent to the AI (limit, budget or a higher score in the same scan)",
     "ai_error": "Shortlisted, AI review failed",
@@ -320,8 +326,16 @@ STAGES = {
 }
 
 
+def _rules_only(rec: dict) -> bool:
+    """Decided by a rules-only setup (``panel._approve_by_rules``): no AI ever saw it."""
+    return rec.get("panel_decision") == "rules" or any(
+        s.get("stage") == "ai_panel" and s.get("decision") == "not_applicable" for s in rec.get("stages") or [])
+
+
 def _stage(rec: dict) -> str:
     d = rec.get("decision")
+    if d in PAPER_DECISIONS and _rules_only(rec):
+        return "rules_approved" if d == "approved" else "rules_not_sent"
     if d == "approved":
         return "ai_approved"
     if d == "rejected_panel":
@@ -344,7 +358,7 @@ def _commodity(r: dict) -> str:
 
 def mcx_by_commodity_setup(rows: list[dict]) -> dict:
     """MCX closed records by commodity × setup × direction (asked 14 Dec 2026: MCX lost ₹1.32L over 8 weeks
-    and the review could not say which commodity and setup did it). ``paper`` = the shortlisted/approved
+    and the review could not say which commodity and setup did it). ``paper`` = the live, alerted
     book, ``all`` = every tracked MCX record (shadow and near misses included)."""
     mcx = [r for r in rows if r.get("segment") == "mcx"]
     key = lambda r: f"{_commodity(r)} · {r['setup']} {r['direction']}"
@@ -405,7 +419,7 @@ def _backtest_expectation(rows: list[dict]) -> dict:
 
 
 def live_vs_backtest(rows: list[dict], expectation: dict) -> dict:
-    """Per comparison line (``_comparison``): is the live paper book (shortlisted/approved, live setups) inside the range the
+    """Per comparison line (``_comparison``): is the live paper book (alerted trades of live setups) inside the range the
     latest backtest of the same segment predicts for a sample this size? With few live trades this
     is the question that can be answered ("is this rule good?" needs hundreds). Range = backtest
     value ± 2 standard errors for ``n`` live trades: win rate from the binomial spread, average R
@@ -550,6 +564,7 @@ def _rolling(start: date, end: date) -> tuple[dict, list[dict]]:
     return {
         "weeks": ROLLING_WEEKS, "from": first.isoformat(), "to": end.isoformat(), "closed": len(rows),
         "books": {"paper": _stats([r for r in rows if _book(r) == "paper"]),
+                  "not_alerted": _stats([r for r in rows if _book(r) == "not_alerted"]),
                   "shadow": _stats([r for r in rows if _book(r) == "shadow"]),
                   "shadow_strategies": _stats(shadow_strats),
                   "near_miss": _stats([r for r in rows if _book(r) == "near_miss"]),
@@ -578,7 +593,7 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
     retired_closes = _closed_between(start, end, retired=True)
     prev_paper = [r for r in prev if _book(r) == "paper"]
     open_now = [r for r in list_records("track_status = 'open' AND decision IN ('shortlisted', 'approved')", (), limit=1000)
-                if not _is_shadow_strategy(r)]
+                if _book(r) == "paper"]
     tag_counts = Counter(t for row in trades for t in row["tags"])
     paper_tags = Counter(t for row in trades if row["book"] == "paper" for t in row["tags"])
     expectation = _backtest_expectation(rolling_rows)
@@ -593,7 +608,7 @@ def build_summary(start: date, end: date, tagger: Callable[[dict], list[str]] = 
                            "pnl_r": round(sum(r.get("pnl_r") or 0 for r in retired_closes), 2),
                            "pnl_rupees": round(sum(r.get("pnl_rupees") or 0 for r in retired_closes)),
                            "by_setup": dict(Counter(_setup_key(r) for r in retired_closes))},
-        "books": {"paper": _stats(paper), "shadow": _stats(shadow), "shadow_strategies": _stats(shadow_strats),
+        "books": {"paper": _stats(paper), "not_alerted": _stats([r for r in closed if _book(r) == "not_alerted"]), "shadow": _stats(shadow), "shadow_strategies": _stats(shadow_strats),
                   "taken": _stats(taken), "near_miss": _stats(near), "all": _stats(closed)},
         # 15 Dec 2026: option spreads and the momentum book live in their own tables
         "other_books": other_books.summary(
@@ -731,10 +746,11 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
                **{k: v for k, v in summary.items() if k not in first and k not in drop}}
     return (
         "You are reviewing one week of an Indian F&O/cash swing paper-trading journal for its owner, who executes "
-        "trades manually. Results are in R (1R = the planned risk). 'paper' = trades the system shortlisted; "
+        "trades manually. Results are in R (1R = the planned risk). 'paper' = live trades: the owner was alerted to them; "
+        "'not_alerted' = shortlisted but never sent (daily limit, AI budget, portfolio limit), so NOT live; "
         "'shadow' = candidates it tracked but did not pick; 'shadow_strategies' = setups still on trial "
         "(never AI-reviewed or alerted, outside every limit; judge them only as candidates to promote); "
-        "'adherence' counts AI-approved trades only, the same as the live limits; 'taken' = trades the owner marked as actually taken. "
+        "'adherence' counts approved trades only (by the AI or by rules), the same as the live limits; 'taken' = trades the owner marked as actually taken. "
         "'your_execution' compares the owner's own fills and exits with the rules' version of the same trades "
         "(deviation_r > 0 = the owner did better than the rules); skip_notes are the owner's reasons for skipping. "
         f"'rolling' = the last {ROLLING_WEEKS} weeks: base every verdict on it, and use the week only to say what "
@@ -752,6 +768,7 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "more per R than wins earn (MCX lots may risk up to 3.5% of capital), say so, since R then hides the ₹ result. "
         "'by_stage' / 'rolling.ai_value' compare AI-approved trades with ones the AI rejected or never saw "
         "(not_sent = limit, budget or lower score): that is how to judge whether the AI panel adds value. "
+        "'rules_approved' / 'rules_not_sent' trades never went to the AI: never call them AI-approved or judge the AI on them. "
         "'live_vs_backtest' says per segment, and per setup where a setup has its own backtest (e.g. 'stock_futures · sweep_range'), whether the live paper book is inside the range the latest backtest "
         "predicts for that many trades (inside / below / above / too_few). "
         f"{review_memory.COSTS_NOTE}"
@@ -765,7 +782,7 @@ def _prompt(summary: dict, trades: list[dict]) -> str:
         "as paper trades over enough trades and days, that check is costing trades — propose relaxing that "
         "check (name the YAML key). "
         "'mcx_by_commodity_setup' (this week and in 'rolling') splits MCX results by commodity × setup × "
-        "direction ('paper' = shortlisted/approved, 'all' = every tracked record): when MCX loses, name the "
+        "direction ('paper' = live, alerted; 'all' = every tracked record): when MCX loses, name the "
         "commodity and setup responsible, using the rolling table and the evidence rule. "
         "'your_trades_vs_system' lists the owner's own futures trades and, for each, whether the system "
         "signalled it (journal decision), rejected it (reasons from the scans in the 4 hours before) or never "

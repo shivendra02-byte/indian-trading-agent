@@ -216,7 +216,7 @@ class WeeklyPostmortemTests(BeforeDec8, IsolatedStateTestCase, unittest.TestCase
             exit_ts, reason, pnl, mfe = outcomes[r["symbol"]]
             update_record(r["id"], {"track_status": "closed", "fill_ts": r["signal_ts"], "exit_ts": exit_ts,
                                     "exit_reason": reason, "pnl_r": pnl, "mfe_r": mfe, "mae_r": 0.5,
-                                    "pnl_rupees": pnl * 10_000})
+                                    "pnl_rupees": pnl * 10_000, "panel": {"alert": "sent"}})
         self.ids = {r["symbol"]: r["id"] for r in list_records()}
 
     def run_pm(self, **kw):
