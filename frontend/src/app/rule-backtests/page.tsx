@@ -110,6 +110,8 @@ type Summary = {
   sweep_filters?: VersionsSide | null;
   sweep_entry_facts?: VersionsSide | null;
   daily_sweep?: VersionsSide | null;
+  dip_buying?: VersionsSide | null;
+  credit_spreads?: VersionsSide | null;
   sweep_older?: VersionsSide | null;
   sweep_2016?: VersionsSide | null;
   sweep_score?: VersionsSide | null;
@@ -141,6 +143,8 @@ type HistoryProgress = {
 
 const SEGMENT_LABEL: Record<string, string> = {
   sweep_proxy: "Liquidity sweep 1H (stock futures)",
+  dip_buying: "Dip buying and rally selling, RSI(2) (2022–2026)",
+  credit_spreads: "Bull put and bear call spreads, stocks and index (2024–2026)",
   daily_sweep: "Daily sweep: a stock that breaks alone (2016–2025)",
   sweep_older: "Liquidity sweep on older prices (2022–2025)",
   sweep_2016: "Liquidity sweep: last test (2016–2021)",
@@ -484,13 +488,15 @@ function SweepEntryFacts({ v }: { v: VersionsSide }) {
 // The older-prices tests have fixed dates (config/research.yaml, sweep_older, sweep_2016, sweep_bos, index_breakout and sweep_score).
 // sweep_score has no download of its own: it reads the prices of the other two.
 type HistoryKind = "standard" | "older_hourly" | "hourly_2016" | "index_hourly";
-const FIXED_TESTS: { segment: string; start: string; end: string; split: string; download?: HistoryKind | "older_daily"; button?: string }[] = [
+const FIXED_TESTS: { segment: string; start: string; end: string; split: string; download?: HistoryKind | "older_daily"; button?: string; options?: boolean }[] = [
   { segment: "sweep_older", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01", download: "older_hourly", button: "Download older 1H prices" },
   { segment: "sweep_2016", start: "2016-01-01", end: "2021-12-31", split: "2019-01-01", download: "hourly_2016", button: "Download 2016–2021 1H prices" },
   { segment: "index_breakout", start: "2016-01-01", end: "2025-11-30", split: "2021-01-01", download: "index_hourly", button: "Download index 1H prices" },
   { segment: "sweep_bos", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01", download: "older_hourly", button: "Download older 1H prices" },
   { segment: "sweep_score", start: "2016-01-01", end: "2025-11-30", split: "2022-01-01" },
   { segment: "daily_sweep", start: "2016-01-01", end: "2025-12-31", split: "2021-01-01", download: "older_daily", button: "Download older daily prices" },
+  { segment: "dip_buying", start: "2022-10-10", end: "2026-12-31", split: "2024-11-01", download: "older_daily", button: "Download older daily prices" },
+  { segment: "credit_spreads", start: "2024-06-03", end: "2026-12-31", split: "2025-09-15", download: "older_daily", button: "Download older daily prices", options: true },
 ];
 const fixedTest = (segment: string) => FIXED_TESTS.find((t) => t.segment === segment);
 
@@ -544,6 +550,28 @@ function DailySweep({ v }: { v: VersionsSide }) {
       <VersionsTable title="Does a sweep the stock makes alone turn around? After costs" side={v} />
       <p className="text-xs text-muted-foreground">
         The day trades through the 20-day low (high) and closes back inside while the stock&apos;s sector holds. Entry the next morning, stop beyond the sweep, out after 10 days. The two comparisons have the same exit: sweeps on days the sector broke too, and ordinary days.
+      </p>
+    </div>
+  );
+}
+
+function DipBuying({ v }: { v: VersionsSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="Do sharp dips in rising stocks bounce, and sharp rallies in falling ones fade? After costs, 1R = 1%" side={v} />
+      <p className="text-xs text-muted-foreground">
+        Buy the next morning when a stock above its 200-day average has a 2-day RSI below 10; out the morning after a close above the 5-day average, or after 10 days. Sells are the mirror. Ordinary days: the same stocks in the same trend, held as long as the usual trade.
+      </p>
+    </div>
+  );
+}
+
+function CreditSpreads({ v }: { v: VersionsSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="Do bull put and bear call spreads make money on real option prices? After costs, 1R = the most a spread can lose" side={v} />
+      <p className="text-xs text-muted-foreground">
+        Stocks: the 40 with the most option turnover; a bull put when a stock above its 200-day average has a 2-day RSI below 10, a bear call when one below it has a 2-day RSI above 90. NIFTY and BANKNIFTY: a bull put while above the 200-day average, a bear call while below. Sold at the next day&apos;s close in the monthly expiry about 20 trading days away (about 0.25 delta, protection at about 0.08). Out at half the credit, after 15 trading days, or 5 trading days before expiry.
       </p>
     </div>
   );
@@ -622,6 +650,8 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         )}
         {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
         {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
+        {s.dip_buying && <DipBuying v={s.dip_buying} />}
+        {s.credit_spreads && <CreditSpreads v={s.credit_spreads} />}
         {s.daily_sweep && <DailySweep v={s.daily_sweep} />}
         {s.sweep_older && <SweepOlder v={s.sweep_older} />}
         {s.sweep_2016 && <Sweep2016 v={s.sweep_2016} />}
@@ -832,7 +862,7 @@ export default function RuleBacktestsPage() {
     }
   };
 
-  const download = async (kind: HistoryKind | "older_daily" = "standard") => {
+  const download = async (kind: HistoryKind | "older_daily" | "option_prices" = "standard") => {
     try {
       const r = (await downloadBacktestHistory(kind)) as { status: string };
       if (r.status === "busy") {
@@ -956,8 +986,15 @@ export default function RuleBacktestsPage() {
                   <Download className="mr-1 h-4 w-4" /> {picked.button}
                 </Button>
               )}
+              {picked.options && (
+                <Button variant="outline" size="sm" onClick={() => download("option_prices")} disabled={downloading}>
+                  <Download className="mr-1 h-4 w-4" /> Download option prices
+                </Button>
+              )}
               <span className="text-muted-foreground">
-                {picked.download
+                {picked.options
+                  ? "Press both once, one after the other. The daily prices need today's Kite login; the option prices come from NSE and can take an hour or more."
+                  : picked.download
                   ? "Needed once, with today's Kite login."
                   : "Uses the prices already downloaded for the two older sweep tests."}{" "}
                 The dates of this test are fixed. Backtest only: nothing live changes.
