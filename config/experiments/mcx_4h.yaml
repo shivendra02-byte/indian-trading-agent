@@ -175,9 +175,10 @@ global:
       winner_dip: []
       stock_futures: [sweep_range]    # 23 Dec 2026: alerts without an AI review (ai_panel.rules_only_setups)
       mcx: [sweep_range, breakout]    # 29 Dec 2026: 20-bar breakouts and breakdowns live (AI-reviewed)
-      index_futures: [breakout]
+      index_futures: [breakout]       # back to research from 2 Jan 2027, see "ended"
                                    # live research books (config/research.yaml): trend_ewma, tsmom_metals
-    ended: {winner_dip: "2026-12-29"}   # 28 Dec 2026 (asked): dip in a winner tracked only again, no alerts, until a
+    ended: {winner_dip: "2026-12-29", index_futures: "2027-01-02"}   # index breakout: no stop or exit made money on 2016-2025.
+                                   # 28 Dec 2026 (asked): dip in a winner tracked only again, no alerts, until a
                                    # version passes Auto-Tune (391 past trades -53.5R; live 18 closed, 1 winner, -9.5R)
     started: {mcx: {breakout: "2026-12-29"}, index_futures: {breakout: "2026-12-29"}}   # added later: earlier records stay research
   my_trades:                       # your own futures trades: trailing stop worked out by the system (asked 23 Nov 2026)

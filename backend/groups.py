@@ -20,7 +20,7 @@ STRATEGIES: tuple[tuple, ...] = (
     ("sweep", "Liquidity sweep", _J, ("sweep_range",), "/hourly-scan", "here: Liquidity sweep 1H"),
     ("donchian_1h", "Donchian 20/10-day, buys", _R, "donchian_1h", "/research/trend", "Trend Book"),
     ("iron_butterfly", "Iron butterfly", _B, "iron_butterfly", "/books", "Strategy from Books"),
-    ("breakout", "Breakout and breakdown, 20 bars", _J, ("breakout",), "/hourly-scan", "here: index futures 1H; MCX in Backtest every setup"),
+    ("breakout", "Breakout and breakdown, 20 bars (MCX)", _J, ("mcx:breakout",), "/hourly-scan", "MCX in Backtest every setup"),
     ("donchian_squeeze", "Donchian squeeze breakout", _R, "donchian_squeeze", "/research/trend", "Trend Book"),
     ("breakout_tight", "Tight breakout, then a dip", _B, "breakout_tight", "/books", "Strategy from Books"),
     # Copies of a live strategy with one setting changed, to compare with it (moved out of live on 29 Dec 2026)
@@ -31,6 +31,8 @@ STRATEGIES: tuple[tuple, ...] = (
     ("ewma_both", "EWMA, buys and sells", _R, "ewma_both", "/research/trend", "Trend Book"),
     ("panic_retest", "Panic low, then a quiet retest", _B, "panic_retest", "/books", "Strategy from Books"),
     ("spreads_2h", "Option spreads, 2H with daily check", _V, "v2_2h_daily", "/option-spreads", "Option Spreads page"),
+    ("breakout_index", "Breakout and breakdown, 20 bars (NIFTY, BANKNIFTY)", _J, ("index_futures:breakout",), "/hourly-scan",
+     "here: index futures 1H"),       # live 29 Dec 2026 to 2 Jan 2027
     ("breakout_10", "10-bar breakout", _J, ("breakout_10",), "/hourly-scan", "here: stock and index futures 1H; MCX in Backtest every setup"),
     ("momentum", "Momentum book", "momentum", None, "/momentum", "Momentum Book"),
     ("cash_momentum", "Cash momentum", _R, "cash_momentum", "/research/cash-momentum", "Cash Momentum"),
@@ -56,6 +58,12 @@ _TUNE_KEY = {"sweep": "sweep_range", "breakout": "mcx_breakout"}
 _FUTURES = ("stock_futures", "index_futures", "mcx", "nifty_options")
 
 
+def _split(ref: str) -> tuple[str | None, str]:
+    """A journal setup, or "segment:setup" where a setup counts in one futures book only."""
+    seg, _, setup = ref.rpartition(":")
+    return seg or None, setup
+
+
 def is_live(source: str, ref) -> bool:
     if source == _R:
         from backend.research.live_book import live_from
@@ -68,7 +76,7 @@ def is_live(source: str, ref) -> bool:
     from backend.decision.config import get_config
     g = get_config().global_
     if source == _J:
-        return any(not g.is_shadow(seg, setup) for seg in _FUTURES for setup in ref)
+        return any(not g.is_shadow(seg, setup) for only, setup in map(_split, ref) for seg in ((only,) if only else _FUTURES))
     return not g.is_shadow("option_spreads" if source == _S else source)
 
 
@@ -84,9 +92,11 @@ def _journal_trades(setups: tuple) -> list[dict]:
     from backend.journal.dedupe import dedupe_same_trade
     from backend.journal.net import net_r
     from backend.journal.store import list_records
+    wanted = [_split(s) for s in setups]
     recs = list_records(f"setup IN ({', '.join('?' * len(setups))}) "
                         "AND decision IN ('approved', 'shortlisted', 'rejected_panel', 'not_selected') "
-                        "AND track_status IN ('pending', 'open', 'closed')", setups, limit=100_000)
+                        "AND track_status IN ('pending', 'open', 'closed')", tuple(s for _, s in wanted), limit=100_000)
+    recs = [r for r in recs if any(s == r["setup"] and seg in (None, r["segment"]) for seg, s in wanted)]
     out = []
     for r in dedupe_same_trade(recs):
         state = (r.get("extra") or {}).get("stop_now") or {}

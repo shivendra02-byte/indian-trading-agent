@@ -147,7 +147,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   index_breakout: "Index futures 1H: breakout with a closer stop (2016–2025)",
   sweep_bos: "Liquidity sweep: enter after the break of structure (2022–2025)",
   sweep_score: "Liquidity sweep: which score parts work (2016–2025)",
-  index_futures_proxy: "Index futures 1H: breakout live, the rest research",
+  index_futures_proxy: "Index futures 1H (research)",
   stock_futures_proxy: "Stock futures 1H: 10-bar breakout, and the setups switched off",
   nifty_options_proxy: "NIFTY option buying (5-minute, recorded premiums)",
 };

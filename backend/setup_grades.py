@@ -230,7 +230,7 @@ def overview() -> dict:
         live_here = groups.is_live(source, ref)
         if live_here and source == "journal" and s.get("segment"):
             from backend.decision.config import get_config
-            live_here = any(not get_config().global_.is_shadow(s["segment"], x) for x in ref)
+            live_here = any(not get_config().global_.is_shadow(s["segment"], x.rpartition(":")[2]) for x in ref)
         out["live" if live_here else "research"].append(row)
     for k in ("live", "research"):
         out[k].sort(key=lambda r: (ORDER.find(r["grade"]) if r["grade"] else 9, -(r["expected_r"] if r["expected_r"] is not None else -9)))

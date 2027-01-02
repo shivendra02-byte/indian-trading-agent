@@ -48,10 +48,10 @@ def book_trade(key, symbol="NIFTY", day="2026-12-30", **out):
 
 
 class GroupTests(IsolatedStateTestCase, unittest.TestCase):
-    def test_ten_live_twenty_four_research(self):
+    def test_ten_live_twenty_five_research(self):
         o = groups.overview()
         self.assertEqual({s["key"] for s in o["live"]}, LIVE)
-        self.assertEqual((len(o["live"]), len(o["research"])), (10, 24))
+        self.assertEqual((len(o["live"]), len(o["research"])), (10, 25))
         self.assertTrue(all(s["tune"] for s in o["live"]))                  # every live strategy can be tuned
         self.assertEqual({s["key"] for s in o["research"] if s["tune"]}, set(groups.TUNED_WITH))   # copies: as versions of the original
         for s in o["live"] + o["research"]:
