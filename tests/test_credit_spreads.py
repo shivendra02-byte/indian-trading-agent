@@ -172,6 +172,9 @@ class FileTests(IsolatedStateTestCase, unittest.TestCase):
             spread_files.parse("A,B\n1,2")
 
     def test_download_resumes_and_survives_a_bad_day(self):
+        from backend.backtest import data
+        before = dict(data.PROGRESS)
+        self.addCleanup(lambda: (data.PROGRESS.clear(), data.PROGRESS.update(before)))
         asked = []
 
         def fetch(url):
