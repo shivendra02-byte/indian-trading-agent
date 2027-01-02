@@ -48,7 +48,7 @@ type Rolling = {
   from: string;
   to: string;
   closed: number;
-  books: Record<"paper" | "shadow" | "shadow_strategies" | "taken" | "all", Stats> & { near_miss?: Stats };
+  books: Record<"paper" | "shadow" | "shadow_strategies" | "taken" | "all", Stats> & { near_miss?: Stats; not_alerted?: Stats };
   near_miss_by_reason?: Record<string, Stats>;
   by_setup_all: Record<string, Stats>;
   by_segment: Record<string, Stats>;
@@ -75,7 +75,7 @@ type Summary = {
   min_sample: number;
   min_days?: number;
   closed: number;
-  books: Record<"paper" | "shadow" | "taken" | "all", Stats> & { shadow_strategies?: Stats; near_miss?: Stats };
+  books: Record<"paper" | "shadow" | "taken" | "all", Stats> & { shadow_strategies?: Stats; near_miss?: Stats; not_alerted?: Stats };
   near_miss_by_reason?: Record<string, Stats>;
   other_books?: OtherBooks; // 15 Dec 2026: option spreads and momentum; older reports lack it
   your_trades_vs_system?: YourTradesVsSystem;
@@ -168,7 +168,8 @@ type Postmortem = {
 };
 
 const BOOK_LABEL: Record<string, string> = {
-  paper: "Shortlisted (paper book)",
+  paper: "Live (you were alerted)",
+  not_alerted: "Shortlisted, not sent to you",
   shadow: "Tracked, not picked",
   shadow_strategies: "Research strategies (never alerted)",
   near_miss: "Near misses (failed one context check, watch ideas)",
@@ -427,7 +428,7 @@ export default function PostmortemPage() {
                 ...(Object.keys(BOOK_LABEL) as (keyof typeof BOOK_LABEL)[]).map(
                   (k) => [BOOK_LABEL[k], s.books[k as keyof Summary["books"]]] as [string, Stats],
                 ),
-                ["Previous 4 weeks: shortlisted", s.previous_4_weeks.paper],
+                ["Previous 4 weeks: live", s.previous_4_weeks.paper],
                 ...Object.entries(s.backtest_expectation).map(([seg, e]) => [
                   `Backtest #${e.run_id} ${seg} (${e.rule_set}${e.same_rules_as_live ? "" : ", older rules"}): shortlisted, ${COSTS[e.basis ?? "before_costs"]}`,
                   e.shortlisted,
@@ -441,7 +442,7 @@ export default function PostmortemPage() {
               )}
               <p className="text-xs text-muted-foreground">
                 You marked {s.user_marked.taken} taken and {s.user_marked.skipped} skipped;{" "}
-                {s.user_marked.unmarked_paper} shortlisted trades are unmarked (mark them on the Trade Journal page).
+                {s.user_marked.unmarked_paper} live trades are unmarked (mark them on the Trade Journal page).
               </p>
             </CardContent>
           </Card>
@@ -536,7 +537,7 @@ export default function PostmortemPage() {
               <CardContent className="space-y-2">
                 <StatsRows rows={Object.entries(s.near_miss_by_reason).map(([k, v]) => [k, v] as [string, Stats])} />
                 <p className="text-xs text-muted-foreground">
-                  If a check&apos;s near misses do as well as the shortlisted book over enough trades and days, that
+                  If a check&apos;s near misses do as well as the live book over enough trades and days, that
                   check is costing you trades.
                 </p>
               </CardContent>
@@ -606,7 +607,7 @@ export default function PostmortemPage() {
             <CardHeader className="pb-2"><CardTitle className="text-sm">Breakdown</CardTitle></CardHeader>
             <CardContent className="space-y-3">
               <p className="text-xs font-medium">
-                By setup ({s.by_setup_basis === "all" ? "all closed: nothing shortlisted closed this week" : "shortlisted"})
+                By setup ({s.by_setup_basis === "all" ? "all closed: no live trade closed this week" : "live"})
               </p>
               <StatsRows rows={Object.entries(s.by_setup)} />
               <p className="text-xs font-medium">By regime (all)</p>
@@ -626,7 +627,7 @@ export default function PostmortemPage() {
               <CardContent className="space-y-3">
                 {s.rolling?.mcx_by_commodity_setup && (
                   <>
-                    <p className="text-xs font-medium">Last {s.rolling.weeks} weeks, shortlisted / approved</p>
+                    <p className="text-xs font-medium">Last {s.rolling.weeks} weeks, live</p>
                     <StatsRows rows={Object.entries(s.rolling.mcx_by_commodity_setup.paper)} />
                     <p className="text-xs font-medium">Last {s.rolling.weeks} weeks, every tracked MCX record</p>
                     <StatsRows rows={Object.entries(s.rolling.mcx_by_commodity_setup.all)} />

@@ -11,7 +11,8 @@ from tests._support import BeforeDec8, IsolatedStateTestCase
 
 def _row(pnl, day, **kw):
     return {"pnl_r": pnl, "mfe_r": max(pnl, 0.2), "mae_r": 0.3, "signal_date": day, "exit_ts": f"{day}T15:05:00",
-            "segment": "stock_futures", "setup": "pullback", "direction": "long", "decision": "shortlisted", **kw}
+            "segment": "stock_futures", "setup": "pullback", "direction": "long", "decision": "shortlisted",
+            "panel": {"alert": "sent"}, **kw}
 
 
 def _days(n, start=date(2026, 9, 1)):
@@ -56,6 +57,14 @@ class StageAndTagTests(unittest.TestCase):
         self.assertEqual(_stage({"decision": "shortlisted", "panel_decision": "not_sent"}), "not_sent")
         self.assertEqual(_stage({"decision": "shortlisted", "panel_decision": "error"}), "ai_error")
         self.assertEqual(_stage({"decision": "shortlisted"}), "shortlisted")
+        # 2 Jan 2027: rules-only sweeps were called AI-approved
+        rules = [{"stage": "ai_panel", "decision": "not_applicable", "reason": "rules-only book"}]
+        self.assertEqual(_stage({"decision": "approved", "panel_decision": "rules"}), "rules_approved")
+        self.assertEqual(_stage({"decision": "shortlisted", "panel_decision": "not_sent", "stages": rules}), "rules_not_sent")
+        self.assertEqual(_stage({"decision": "approved", "panel_decision": "approve"}), "ai_approved")
+        from backend.journal.postmortem import _book
+        self.assertEqual(_book({"segment": "stock_futures", "setup": "sweep_range", "signal_date": "2026-12-28",
+                                "decision": "shortlisted", "panel": {"alert": "sent"}}), "paper")
         self.assertEqual(_stage({"decision": "below_score"}), "below_score")
         self.assertEqual(_stage({"decision": "not_selected"}), "not_selected")
 
@@ -143,6 +152,13 @@ class RollingSummaryTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertEqual(s["by_regime"]["n/a"]["n"], 1)
         stages = {t["symbol"]: t["stage"] for t in pm["trades"]}
         self.assertEqual(stages["CCC"], "not_sent")
+        # 2 Jan 2027: shortlisted but never sent to the owner is not a live trade
+        books = {t["symbol"]: t["book"] for t in pm["trades"]}
+        self.assertEqual((books["AAA"], books["CCC"]), ("paper", "not_alerted"))
+        for part in (s["books"], s["rolling"]["books"]):
+            self.assertEqual(part["not_alerted"]["n"], 1)
+        self.assertEqual((s["books"]["paper"]["n"], s["rolling"]["books"]["paper"]["n"]), (1, 2))
+        self.assertEqual(s["other_books"]["week"]["live_total"]["n"], 1)
 
 
 class MarketContextTests(IsolatedStateTestCase, unittest.TestCase):
