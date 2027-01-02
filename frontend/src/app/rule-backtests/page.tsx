@@ -110,6 +110,7 @@ type Summary = {
   sweep_filters?: VersionsSide | null;
   sweep_entry_facts?: VersionsSide | null;
   daily_sweep?: VersionsSide | null;
+  dip_buying?: VersionsSide | null;
   sweep_older?: VersionsSide | null;
   sweep_2016?: VersionsSide | null;
   sweep_score?: VersionsSide | null;
@@ -141,6 +142,7 @@ type HistoryProgress = {
 
 const SEGMENT_LABEL: Record<string, string> = {
   sweep_proxy: "Liquidity sweep 1H (stock futures)",
+  dip_buying: "Dip buying and rally selling, RSI(2) (2022–2026)",
   daily_sweep: "Daily sweep: a stock that breaks alone (2016–2025)",
   sweep_older: "Liquidity sweep on older prices (2022–2025)",
   sweep_2016: "Liquidity sweep: last test (2016–2021)",
@@ -491,6 +493,7 @@ const FIXED_TESTS: { segment: string; start: string; end: string; split: string;
   { segment: "sweep_bos", start: "2022-01-01", end: "2025-11-30", split: "2024-01-01", download: "older_hourly", button: "Download older 1H prices" },
   { segment: "sweep_score", start: "2016-01-01", end: "2025-11-30", split: "2022-01-01" },
   { segment: "daily_sweep", start: "2016-01-01", end: "2025-12-31", split: "2021-01-01", download: "older_daily", button: "Download older daily prices" },
+  { segment: "dip_buying", start: "2022-10-10", end: "2026-12-31", split: "2024-11-01", download: "older_daily", button: "Download older daily prices" },
 ];
 const fixedTest = (segment: string) => FIXED_TESTS.find((t) => t.segment === segment);
 
@@ -544,6 +547,17 @@ function DailySweep({ v }: { v: VersionsSide }) {
       <VersionsTable title="Does a sweep the stock makes alone turn around? After costs" side={v} />
       <p className="text-xs text-muted-foreground">
         The day trades through the 20-day low (high) and closes back inside while the stock&apos;s sector holds. Entry the next morning, stop beyond the sweep, out after 10 days. The two comparisons have the same exit: sweeps on days the sector broke too, and ordinary days.
+      </p>
+    </div>
+  );
+}
+
+function DipBuying({ v }: { v: VersionsSide }) {
+  return (
+    <div className="space-y-2">
+      <VersionsTable title="Do sharp dips in rising stocks bounce, and sharp rallies in falling ones fade? After costs, 1R = 1%" side={v} />
+      <p className="text-xs text-muted-foreground">
+        Buy the next morning when a stock above its 200-day average has a 2-day RSI below 10; out the morning after a close above the 5-day average, or after 10 days. Sells are the mirror. Ordinary days: the same stocks in the same trend, held as long as the usual trade.
       </p>
     </div>
   );
@@ -622,6 +636,7 @@ function RunDetailCard({ run }: { run: RunDetail }) {
         )}
         {s.sweep_momentum && <SweepMomentum v={s.sweep_momentum} />}
         {s.sweep_filters && <SweepFilters v={s.sweep_filters} />}
+        {s.dip_buying && <DipBuying v={s.dip_buying} />}
         {s.daily_sweep && <DailySweep v={s.daily_sweep} />}
         {s.sweep_older && <SweepOlder v={s.sweep_older} />}
         {s.sweep_2016 && <Sweep2016 v={s.sweep_2016} />}

@@ -265,6 +265,27 @@ daily_sweep:
   ordinary_every: 40               # comparison: each stock every 40 days, both sides, with the sweeps' usual stop
   pass_bar: {min_trades: 150, luck_z: 2.24}   # a side: trades in each half; profit in both halves; better than both comparisons in both; average above 2.24 standard errors (two sides share one 5% chance; a month of signals = one bet)
 
+# Sharp dips in rising stocks bought, sharp rallies in falling stocks sold (asked 2 Jan 2027; Rule Backtest segment
+# "dip_buying"). BACKTEST ONLY. Larry Connors' published RSI(2) rules, not tuned. Fixed before the first run: don't change
+# these numbers on its result. The period starts where a quick check ended (NIFTY 50 stocks, 2013 to Oct 2022, after costs,
+# ten trades at most: buys 63% winners +0.14%, only +0.02% since 2018; sells 60%, -0.16%).
+dip_buying:
+  start: "2022-10-10"
+  split: "2024-11-01"              # two halves, judged separately
+  end: "2026-12-31"
+  history_by: "2021-10-01"         # prices must start before this (the 200-day average) ...
+  history_until: "2026-12-28"      # ... and reach at least this day
+  trend_days: 200
+  rsi_days: 2
+  rsi_level: 10                    # buys below 10, sells above 90
+  exit_days: 5                     # out at the open after a close back past the 5-day average ...
+  hold_days: 10                    # ... or after this many closes
+  max_open: 10                     # an account per side; the most extreme RSI first
+  max_entry_gap_days: 7
+  min_turnover_cr: 50
+  ordinary_every: 10               # comparison: each stock every 10 days in the same trend, held as long as the usual trade
+  pass_bar: {min_trades: 150, min_win_rate: 60, luck_z: 2.24}   # a side, on the ten-trade account: trades in each half; winners; profit in both halves; above 2.24 standard errors (two sides share one 5% chance; a month of signals = one bet); better than ordinary days in both; total above the largest drop
+
 strategies:
   # Sepp & Lucic (2026) "American" trend system: EWMA crossover with an ATR buffer to enter,
   # an ATR trailing stop, and an exit only when the stop is hit AND the signal is off.
