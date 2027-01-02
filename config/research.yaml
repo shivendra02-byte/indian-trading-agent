@@ -286,6 +286,38 @@ dip_buying:
   ordinary_every: 10               # comparison: each stock every 10 days in the same trend, held as long as the usual trade
   pass_bar: {min_trades: 150, min_win_rate: 60, luck_z: 2.24}   # a side, on the ten-trade account: trades in each half; winners; profit in both halves; above 2.24 standard errors (two sides share one 5% chance; a month of signals = one bet); better than ordinary days in both; total above the largest drop
 
+# Bull put and bear call credit spreads on real closing option prices, stocks and indices (asked 3 Jan 2027; Rule Backtest
+# segment "credit_spreads"). BACKTEST ONLY. Fixed before the first run: don't change these numbers on its result. The idea
+# came from an estimate on share prices (options priced 15% above recent volatility): bull puts about 85% winners and a thin
+# profit, bear calls about 81% winners and a loss.
+credit_spreads:
+  start: "2024-06-03"
+  split: "2025-09-15"              # two halves, judged separately
+  end: "2026-12-31"
+  files_from: "2024-05-02"         # option files from here, so the most traded stocks are known on the first day
+  min_coverage: 0.97               # share of trading days whose option file must be stored
+  history_by: "2023-06-01"         # daily share prices must start before this (the 200-day average) ...
+  history_until: "2026-12-28"      # ... and reach at least this day
+  indices: [NIFTY, BANKNIFTY]
+  trend_days: 200                  # bull puts above this average, bear calls below it
+  rsi_days: 2                      # stocks only: bull put when RSI(2) is under rsi_level, bear call when it is over 100 - rsi_level
+  rsi_level: 10
+  top_stocks: 40                   # by option turnover over the last turnover_days stored days
+  turnover_days: 20
+  days_to_expiry: 20               # monthly expiry with trading days left closest to this ...
+  min_days_to_expiry: 12           # ... and never fewer
+  short_delta: [0.18, 0.25, 0.32]  # lowest, wanted, highest
+  long_delta: [0.03, 0.08, 0.14]
+  take_profit: 0.5                 # share of the credit
+  hold_days: 15                    # trading days
+  exit_days_left: 5                # trading days before expiry: also avoids physical delivery of the shares
+  max_open: 10                     # stocks, a side; the most extreme RSI first
+  ordinary_every: 10               # comparison: the same stocks in the same trend, every 10 days without a signal
+  slippage: {stock_pct: 4.0, stock_min_pct_of_price: 0.03, index_pct: 1.0}   # each leg, each way; % of the option price
+  max_lot_loss: 30000              # 3% of Rs 10 lakh, the live spreads' limit: does one lot fit?
+  risk_free_rate: 0.065
+  pass_bar: {min_trades: 100, min_trades_index: 25, min_win_rate: 60, luck_z: 2.5, min_fit_trades: 30}   # each of the four books: trades in each half; winners; profit in both halves; above 2.5 standard errors (four books share one 5% chance; a month = one bet); stocks better than ordinary days in both; total above the largest drop; trades where one lot fits also make money
+
 strategies:
   # Sepp & Lucic (2026) "American" trend system: EWMA crossover with an ATR buffer to enter,
   # an ATR trailing stop, and an exit only when the stop is hit AND the signal is off.

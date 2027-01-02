@@ -193,6 +193,8 @@ def download_older_daily(client, now: datetime | None = None, sleep: Callable[[f
     begin = datetime.fromisoformat(settings()["history_from"])
     nifty = spot_instrument("NIFTY")
     tokens = [("NIFTY", nifty["instrument_token"])] if nifty else []
+    bank = spot_instrument("BANKNIFTY")                # 3 Jan 2027: for the credit spread test
+    tokens += [("BANKNIFTY", bank["instrument_token"])] if bank else []
     tokens += [(s["symbol"], s["spot_token"]) for s in fno_universe() if s["spot_token"]]
     from backend.books.universe import members         # 28 Dec 2026: also the NIFTY 200 stocks outside F&O
     known = {t for _, t in tokens}

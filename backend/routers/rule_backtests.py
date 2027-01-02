@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/rule-backtests", tags=["rule-backtests"])
 
 class RunRequest(BaseModel):
     # 14 Dec 2026: only the live and shadow books (engine.SEGMENTS); retired ones are refused
-    segment: Literal["stock_futures_proxy", "daily_sweep", "dip_buying", "index_futures_proxy",
+    segment: Literal["stock_futures_proxy", "daily_sweep", "dip_buying", "credit_spreads", "index_futures_proxy",
                      "sweep_proxy", "sweep_older", "sweep_2016", "sweep_score", "sweep_bos", "index_breakout", "nifty_options_proxy"]   # = engine.SEGMENTS (22 Dec 2026: four more retired)
     rule_set: str = Field(max_length=60, pattern=r"^[A-Za-z0-9_\-]+$")
     start_date: date
@@ -52,19 +52,21 @@ def history_progress():
 
 
 @router.post("/history")
-def download_history(kind: Literal["standard", "older_daily", "older_hourly", "hourly_2016", "index_hourly"] = "standard"):
+def download_history(kind: Literal["standard", "older_daily", "older_hourly", "hourly_2016", "index_hourly", "option_prices"] = "standard"):
     """Start a history download in the background; poll GET /history for progress. ``older_daily``: daily prices
     from 2015, kept apart from the live ones (daily bottoms, round 2). ``older_hourly``: 1H prices for the sweep test on older prices;
-    ``hourly_2016``: the same for its 2016-2021 test. ``index_hourly``: NIFTY and BANKNIFTY from 2015."""
+    ``hourly_2016``: the same for its 2016-2021 test. ``index_hourly``: NIFTY and BANKNIFTY from 2015.
+    ``option_prices``: stock and index option closes for the credit spread test (from NSE, no Kite login)."""
     from backend.backtest.data import PROGRESS
-    if jobs._job_lock.locked():
+    from backend.options import spread_files
+    if spread_files.LOCK.locked() or (jobs._job_lock.locked() and kind != "option_prices") or PROGRESS.get("status") in ("starting", "running"):
         return {"status": "busy"}
 
     def run():
         result = {"standard": jobs.history_backfill, "older_daily": jobs.older_daily_history,
                   "older_hourly": jobs.older_hourly_history,
                   "hourly_2016": lambda: jobs.older_hourly_history(test="sweep_2016"),
-                  "index_hourly": jobs.index_hourly_history}[kind]()
+                  "index_hourly": jobs.index_hourly_history, "option_prices": spread_files.download}[kind]()
         if result.get("status") in ("error", "skipped", "busy") and PROGRESS.get("status") not in ("done", "error"):
             PROGRESS.update(status="error", message=result.get("reason") or "history download failed")
 
