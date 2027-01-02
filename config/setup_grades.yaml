@@ -34,8 +34,6 @@ setups:
   - {key: sweep_mcx, name: "Liquidity sweep, MCX", strategy: sweep, segment: mcx, test: {none: "only 17 past trades, and no stored test of its own"}}
   - {key: breakout_mcx_buys, name: "20-bar breakout, MCX", strategy: breakout, side: long, segment: mcx, test: {autotune: mcx_breakout}}
   - {key: breakout_mcx_sells, name: "20-bar breakdown, MCX", strategy: breakout, side: short, segment: mcx, test: {autotune: mcx_breakout}}
-  - {key: breakout_index_buys, name: "20-bar breakout, NIFTY and BANKNIFTY", strategy: breakout, side: long, segment: index_futures, test: {rule: index_futures_proxy, setup: breakout}}
-  - {key: breakout_index_sells, name: "20-bar breakdown, NIFTY and BANKNIFTY", strategy: breakout, side: short, segment: index_futures, test: {rule: index_futures_proxy, setup: breakout}}
   - {key: donchian_1h, name: "Donchian 20/10-day, buys", strategy: donchian_1h, rules_from: "2026-12-28", test: {autotune: donchian_1h}}
   - {key: squeeze_buys, name: "Donchian squeeze breakout, buys", strategy: donchian_squeeze, side: long, test: {autotune: donchian_squeeze}}
   - {key: squeeze_sells, name: "Donchian squeeze breakout, sells", strategy: donchian_squeeze, side: short, test: {autotune: donchian_squeeze}}
@@ -50,6 +48,8 @@ setups:
   - {key: cash_momentum, name: "Cash momentum", strategy: cash_momentum, test: {research: cash_momentum}}
   - {key: trend_portfolio, name: "Combined trend portfolio", strategy: trend_portfolio, test: {research: trend_portfolio}}
   - {key: trend_4h, name: "4H trend crossover", strategy: trend_4h, rules_from: "2026-12-31", test: {research: trend_4h}}
+  - {key: breakout_index_buys, name: "20-bar breakout, NIFTY and BANKNIFTY", strategy: breakout_index, side: long, segment: index_futures, test: {rule: index_breakout, setup: ixb_now_trail}}
+  - {key: breakout_index_sells, name: "20-bar breakdown, NIFTY and BANKNIFTY", strategy: breakout_index, side: short, segment: index_futures, test: {rule: index_breakout, setup: ixb_now_trail}}
   - {key: breakout_10_index, name: "10-bar breakout, NIFTY and BANKNIFTY", strategy: breakout_10, segment: index_futures, test: {rule: index_futures_proxy, setup: breakout_10}}
   - {key: breakout_10_stocks, name: "10-bar breakout, stocks", strategy: breakout_10, segment: stock_futures, test: {rule: stock_futures_proxy, setup: breakout_10}}
   - {key: breakout_10_mcx, name: "10-bar breakout, MCX", strategy: breakout_10, segment: mcx, test: {none: "tested only inside Backtest every setup, which keeps no split result per setup"}}

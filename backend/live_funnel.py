@@ -246,7 +246,6 @@ SECTIONS = (
     ("Liquidity sweep, stock futures", lambda s: scan_setup("sweep_range", "stock_futures", s)),
     ("Liquidity sweep, MCX", lambda s: scan_setup("sweep_range", "mcx", s)),
     ("20-bar breakout, MCX", lambda s: scan_setup("breakout", "mcx", s)),
-    ("20-bar breakout, index futures", lambda s: scan_setup("breakout", "index_futures", s)),
     ("Option spreads", spreads),
     ("Iron butterfly", butterfly),
     ("EWMA trend, buys only", lambda s: trend_book("trend_ewma", s)),

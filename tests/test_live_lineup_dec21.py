@@ -12,8 +12,8 @@ class ShadowRuleTests(unittest.TestCase):
     def test_only_the_listed_books_and_setups_are_live(self):
         g = get_config().global_
         live = [("option_spreads", None), ("stock_futures", "sweep_range"),
-                ("mcx", "sweep_range"), ("mcx", "breakout"), ("index_futures", "breakout")]     # breakouts: 29 Dec 2026
-        shadow = [("winner_dip", "winner_dip"), ("stock_futures", "pullback"), ("stock_futures", "breakout"), ("index_futures", "pullback"),
+                ("mcx", "sweep_range"), ("mcx", "breakout")]     # breakout: 29 Dec 2026
+        shadow = [("winner_dip", "winner_dip"), ("stock_futures", "pullback"), ("stock_futures", "breakout"), ("index_futures", "pullback"), ("index_futures", "breakout"),
                   ("mcx", "breakout_10"), ("mcx", "mcx_trend"), ("mcx", "expansion_breakout"), ("mcx", "rsi14_fade"),
                   ("momentum", None), ("cash_swing", "pullback"), ("sector_leaders", "sector_leaders"),
                   ("lowvol_mom", "lowvol_mom"), ("mcx", "fhm"),
@@ -33,6 +33,8 @@ class ShadowRuleTests(unittest.TestCase):
         self.assertTrue(g.is_shadow("mcx", "breakout", on="2026-12-21"))
         self.assertTrue(g.is_shadow("mcx", "breakout", on="2026-12-28"))
         self.assertFalse(g.is_shadow("mcx", "breakout", on="2026-12-29"))          # live again
+        for day, shadow in (("2026-12-28", True), ("2026-12-30", False), ("2027-01-02", True)):    # index futures: live 29 Dec - 1 Jan
+            self.assertEqual(g.is_shadow("index_futures", "breakout", on=day), shadow, day)
 
     def test_replays_of_the_rules_ignore_the_line_up(self):
         g = get_config().global_
@@ -62,7 +64,7 @@ class ShadowRuleTests(unittest.TestCase):
                 ("winner_dip", "winner_dip", "2026-12-18"), ("winner_dip", "winner_dip", "2026-12-22"),
                 ("winner_dip", "winner_dip", "2026-12-29"), ("stock_futures", "sweep_range", "2026-12-29"),
                 ("cash_swing", "pullback", "2026-12-10"), ("mcx", "breakout", "2026-12-30"), ("index_futures", "breakout", "2026-12-28"),
-                ("index_futures", "pullback", "2026-12-22")]
+                ("index_futures", "pullback", "2026-12-22"), ("index_futures", "breakout", "2026-12-31"), ("index_futures", "breakout", "2027-01-04")]
         db = sqlite3.connect(":memory:")
         db.execute("CREATE TABLE t (segment, setup, signal_date)")
         db.executemany("INSERT INTO t VALUES (?, ?, ?)", rows)

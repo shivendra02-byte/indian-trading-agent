@@ -113,12 +113,11 @@ class EvidenceTests(IsolatedStateTestCase, unittest.TestCase):
 
     def test_index_breakout_counts_costs_and_only_picked_trades(self):
         def t(i, r, **kw):
-            return {**self.trade(i, "long", r, **kw), "setup": kw.get("setup", "breakout"), "pnl_r_gross": None}
-        rows = [t(i, .1) for i in range(60)] + [t(i, 9, shortlisted=False) for i in range(60)] + [t(i, 9, setup="pullback") for i in range(5)]
-        self.rule_run("index_futures_proxy", rows, {"split_date": "2022-01-01"})
+            return {**self.trade(i, "long", r, **kw), "setup": kw.get("setup", "ixb_now_trail"), "pnl_r_gross": r + .08}
+        rows = [t(i, .1) for i in range(60)] + [t(i, 9, shortlisted=False) for i in range(60)] + [t(i, 9, setup="ixb_cap_trail") for i in range(5)]
+        self.rule_run("index_breakout", rows, {"split_date": "2022-01-01"})
         got = self.row("breakout_index_buys")
-        self.assertEqual(got["trades"], 60)
-        self.assertLess(got["avg_r"], .1)
+        self.assertEqual((got["trades"], got["avg_r"]), (60, .1))          # the run took its costs off itself
 
     def test_research_run_with_other_settings_is_skipped(self):
         rows = [{"status": "closed", "entry_date": f"{2019 + i % 7}-05-0{i % 9 + 1}", "pnl_r": .2, "direction": "long"} for i in range(140)]

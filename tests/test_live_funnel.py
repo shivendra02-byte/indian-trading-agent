@@ -102,7 +102,6 @@ class ReportTests(IsolatedStateTestCase, unittest.TestCase):
         self.assertIn("₹18,500", part["Liquidity sweep, stock futures"])
         self.assertIn("US inventory report window", part["Liquidity sweep, MCX"])
         self.assertIn("market regime 1 (100%)", part["20-bar breakout, MCX"])
-        self.assertIn("volume 1 (100%)", part["20-bar breakout, index futures"])
         self.assertIn("chart signal in 1", part["Option spreads"])
         for name in ("EWMA trend, buys only", "Donchian 20/10-day, buys"):   # a steady rise: held, or a buy signal
             self.assertRegex(part[name], r"already in a trade|long signal")
