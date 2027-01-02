@@ -419,6 +419,13 @@ def live(start: date, end: date, tagger: Callable[[dict], list[str]] | None = No
             s = _settings(*g[1])
             if s:
                 out["setups"][g[0]]["settings"] = s
+    from backend.review_memory import notes
+    for name, day in (notes().get("rules_from") or {}).items():         # 2 Jan 2027: older rules' trades apart
+        if name in out["setups"]:
+            new = [t["r"] for t in rows if t["group"] == name and not t["refused"] and t["r"] is not None and str(day) <= t["signal"][:10]
+                   and t["exit"][:10] <= end.isoformat()]
+            out["setups"][name]["todays_rules"] = {"signals_from": str(day), "n": len(new), "avg_r": round(_avg(new), 3) if new else None,
+                                                   "total_r": round(sum(new), 2)}
     return out
 
 
@@ -485,7 +492,8 @@ PROMPT = (
     "suggestion, naming how many trades and weeks are behind it. 'enough' false = say how many trades it has and draw no "
     "conclusion; use 'combined' for what small setups show together. 'bunched' true = the trades fell on fewer than 15 "
     "days, so say the evidence is weaker. 'rule_versions' = the rules changed inside the window, so part of the trades were "
-    "made under older rules. 'won' / 'lost' = how the trades ended, one reason each. 'findings' = trades with a "
+    "made under older rules. 'todays_rules' = only the trades signalled under the rules in force now: say how they did and how few they are, and "
+    "judge the current rules by them, not by the older trades. 'won' / 'lost' = how the trades ended, one reason each. 'findings' = trades with a "
     "fact known at entry against the rest: 'clear' true is beyond luck for one comparison (many are made, so it is a "
     "reason to test, not proof), 'same_in_both_halves' false = it did not hold over time. 'refused' = what the rules "
     "kept out: if those did better than the trades taken, say which check to test. 'target_hit_soon_after_stop' = "
@@ -503,7 +511,7 @@ RULES = (
 )
 
 
-def prompt_block(reasons: dict | None, cap: int = 22000) -> str:
+def prompt_block(reasons: dict | None, cap: int = 40000) -> str:
     """REASONS as JSON; the least useful parts go first when it is too long."""
     import json
     data = json.loads(json.dumps(reasons or {}, default=str))
@@ -520,6 +528,7 @@ def prompt_block(reasons: dict | None, cap: int = 22000) -> str:
                 for h in (g, g.get("backtest") or {}):
                     h["findings"] = (h.get("findings") or [])[:keep]
         text = json.dumps(data, ensure_ascii=False)
-    return (f"{PROMPT}REASONS (JSON):\n{text[:cap]}\n\n"
+    from backend.review_memory import fit
+    return (f"{PROMPT}REASONS (JSON):\n{fit(data, cap)}\n\n"
             "TRADES CLOSED THIS WEEK (setup | symbol | side | signal | R after costs | how it ended | best move | facts at entry):\n"
             + ("\n".join(lines) or "none") + "\n\n")

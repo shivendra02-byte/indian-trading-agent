@@ -84,7 +84,7 @@ class OtherBooksTests(IsolatedStateTestCase, unittest.TestCase):
         out = ai_review(summary, trades, lambda prompt: (seen.append(prompt) or "ok", "m"))
         self.assertEqual(out["status"], "ok")
         data = seen[0].split("WEEK SUMMARY (JSON):\n")[1]
-        self.assertTrue(data.startswith('{"other_books"'))
+        self.assertIn('"other_books":{', data)
         self.assertIn('"momentum"', data)
         self.assertNotIn("ema_reversal", data)          # the trade list stays out of the prompt
         self.assertIn("trades", summary["other_books"])   # ... and in the stored report

@@ -111,7 +111,7 @@ class ReviewTests(IsolatedStateTestCase, unittest.TestCase):
         text = _prompt({"week_start": date.today().isoformat()}, [])
         self.assertIn("Judge a backtest only on its after_costs result", text)
         self.assertIn("Backtest results quoted in reviews built before 2026-12-28 were before costs", text)
-        self.assertIn('"avg_r": -0.11', text)
+        self.assertIn('"avg_r":-0.11', text)
 
 
 if __name__ == "__main__":

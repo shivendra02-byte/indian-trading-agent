@@ -123,10 +123,13 @@ def _prompt(summary: dict) -> str:
     from backend.journal.postmortem import _memory_for
     why = summary.get("reasons")
     summary = {k: v for k, v in summary.items() if k != "reasons"}
+    books = summary.get("strategies") or {}
+    summary["strategies"] = {k: v for k, v in books.items() if v.get("enabled", True)}      # retired ones only took room
+    summary["retired_not_shown"] = sorted(set(books) - set(summary["strategies"]))
     return (
-        "You are reviewing one week of RESEARCH strategies for an Indian F&O / MCX / cash trader. They are "
-        "shadow only: no real or paper money, no alerts; each re-runs its rules over daily bars and records what "
-        "it would have traded. Results are in R (1R = 1% of ₹10 lakh). The strategies come from research papers: "
+        "You are reviewing one week of RESEARCH strategies for an Indian F&O / MCX / cash trader. Nothing trades real money. "
+        "Those in MEMORY 'books_now.live_paper_with_telegram' are live paper books: the owner gets Telegram alerts, and that is "
+        "intended. The others only record silently what their rules would have traded. Results are in R (1R = 1% of ₹10 lakh). The strategies come from research papers: "
         "slow trend following (EWMA 20/250 'American' system and time-series momentum, Sepp & Lucic 2026), "
         "pairs trading (Qureshi & Zaman 2024; retired 11 Dec 2026), Clenow cash momentum, and a "
         "NIFTY drawdown-risk switch (Berzal & García). 'latest_backtest' is the history test to compare with "
@@ -146,10 +149,11 @@ def _prompt(summary: dict) -> str:
         "trades.\n"
         "- Never propose anything for a strategy in MEMORY 'books_now.retired'.\n"
         "- Plain words, numbers with units, under 800 words.\n\n"
+        f"{review_memory.notes_block('research')}"
         f"{review_memory.INSTRUCTIONS}\n"
         f"{review_memory.block(_memory_for(summary, 'research'))}\n"
         f"{reasons.prompt_block(why)}"
-        f"SUMMARY (JSON):\n{json.dumps(summary, default=str)[:24000]}\n"
+        f"SUMMARY (JSON):\n{review_memory.fit(summary, 90000)}\n"
     )
 
 
